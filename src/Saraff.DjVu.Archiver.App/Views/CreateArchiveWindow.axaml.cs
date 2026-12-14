@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -20,7 +19,6 @@ public sealed record CreateArchiveResult(
 public partial class CreateArchiveWindow : Window {
 
     private readonly ObservableCollection<string> _sources = new();
-    private readonly AppSettings _appSettings;
 
     public CreateArchiveWindow()
         : this(null, new AppSettings()) {
@@ -28,13 +26,13 @@ public partial class CreateArchiveWindow : Window {
 
     public CreateArchiveWindow(IReadOnlyList<string>? initialSources, AppSettings appSettings) {
         this.InitializeComponent();
-        this._appSettings = appSettings;
         this.SourcesList.ItemsSource = this._sources;
         this.ProfileBox.ItemsSource = CompressionProfileStore.Shared.All;
         this.ProfileBox.SelectedItem = CompressionProfileStore.Shared.All.FirstOrDefault(
             profile => string.Equals(profile.Name, appSettings.DefaultProfile, StringComparison.OrdinalIgnoreCase))
             ?? CompressionProfileStore.Shared.Get("auto");
-        this.DpiBox.Value = appSettings.CreateDpi;
+        this.AutoDpi.IsChecked = appSettings.CreateDpi <= 0;
+        this.DpiBox.Text = (appSettings.CreateDpi > 0 ? appSettings.CreateDpi : 300).ToString();
         this.IncludeRootFolder.IsChecked = appSettings.IncludeRootFolder;
         this.Recursive.IsChecked = appSettings.Recursive;
         this.PreserveHierarchy.IsChecked = appSettings.PreserveHierarchy;
@@ -47,6 +45,7 @@ public partial class CreateArchiveWindow : Window {
                 this.AddSource(source);
             }
         }
+        this.UpdateSourceState();
         this.UpdateProfileDescription();
     }
 
@@ -57,13 +56,31 @@ public partial class CreateArchiveWindow : Window {
                 AllowMultiple = true,
                 FileTypeFilter = new[] {
                     new FilePickerFileType("Изображения") {
-                        Patterns = new[] { "*.tif", "*.tiff", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif", "*.pdf" },
+                        Patterns = new[] { "*.tif", "*.tiff", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif" },
                     },
                     FilePickerFileTypes.All,
                 },
             });
         foreach (IStorageFile file in files) {
             this.AddSource(file.Path.LocalPath);
+        }
+        if (files.Count != 0) {
+            this.UpdateSourceState();
+        }
+    }
+
+    private async void AddPdf_Click(object? sender, RoutedEventArgs e) {
+        IReadOnlyList<IStorageFile> files = await this.StorageProvider.OpenFilePickerAsync(
+            new FilePickerOpenOptions {
+                Title = "Добавить PDF",
+                AllowMultiple = false,
+                FileTypeFilter = new[] {
+                    new FilePickerFileType("PDF") { Patterns = new[] { "*.pdf" } },
+                },
+            });
+        if (files.Count != 0) {
+            this.AddSource(files[0].Path.LocalPath);
+            this.UpdateSourceState();
         }
     }
 
@@ -72,12 +89,14 @@ public partial class CreateArchiveWindow : Window {
             new FolderPickerOpenOptions { Title = "Добавить папку", AllowMultiple = false });
         if (folders.Count != 0) {
             this.AddSource(folders[0].Path.LocalPath);
+            this.UpdateSourceState();
         }
     }
 
     private void RemoveSource_Click(object? sender, RoutedEventArgs e) {
         if (this.SourcesList.SelectedItem is string source) {
             this._sources.Remove(source);
+            this.UpdateSourceState();
         }
     }
 
@@ -112,8 +131,7 @@ public partial class CreateArchiveWindow : Window {
             this.ValidationText.Text = "Добавьте хотя бы один источник.";
             return;
         }
-        if (this._sources.Any(IsPdf) && this._sources.Count != 1) {
-            this.ValidationText.Text = "PDF импортируется только как единственный источник.";
+        if (this.HasPdfConflict()) {
             return;
         }
         string output = this.OutputBox.Text?.Trim() ?? "";
@@ -129,6 +147,13 @@ public partial class CreateArchiveWindow : Window {
             this.ValidationText.Text = "Файл архива должен иметь расширение .djvu или .djv.";
             return;
         }
+        int dpi = 0;
+        if (this.AutoDpi.IsChecked != true
+            && (!int.TryParse(this.DpiBox.Text, out dpi) || dpi < 1 || dpi > 1200)) {
+            this.ValidationText.Text = "Введите целое значение DPI от 1 до 1200 или выберите «Авто».";
+            this.DpiBox.Focus();
+            return;
+        }
         if (File.Exists(output) && this.Overwrite.IsChecked != true) {
             bool overwrite = await new ConfirmWindow(
                 "Перезапись",
@@ -142,7 +167,7 @@ public partial class CreateArchiveWindow : Window {
             ?? CompressionProfileStore.Shared.Get("auto");
         var settings = new ArchiveCreationSettings(
             profile.Name,
-            (int)(this.DpiBox.Value ?? 0),
+            dpi,
             this.IncludeRootFolder.IsChecked == true,
             this.Recursive.IsChecked == true,
             this.PreserveHierarchy.IsChecked == true);
@@ -156,9 +181,20 @@ public partial class CreateArchiveWindow : Window {
         this.Close(null);
     }
 
+    private void UpdateSourceState() {
+        bool hasPdfConflict = this.HasPdfConflict();
+        this.FolderOptions.IsVisible = this._sources.Any(Directory.Exists);
+        this.SourceHint.IsVisible = !hasPdfConflict;
+        this.SourceConflict.IsVisible = hasPdfConflict;
+        this.CreateButton.IsEnabled = !hasPdfConflict;
+        this.ValidationText.Text = "";
+    }
+
+    private bool HasPdfConflict() => this._sources.Count > 1 && this._sources.Any(IsPdf);
+
     private static bool IsPdf(string path) {
-        return string.Equals(
-            System.IO.Path.GetExtension(path),
+        return !Directory.Exists(path) && string.Equals(
+            Path.GetExtension(path),
             ".pdf",
             StringComparison.OrdinalIgnoreCase);
     }

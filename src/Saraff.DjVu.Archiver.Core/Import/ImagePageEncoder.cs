@@ -38,7 +38,7 @@ public static class ImagePageEncoder {
 
         using SKBitmap? image = SKBitmap.Decode(path);
         if (image == null || image.Width <= 0 || image.Height <= 0) {
-            throw new NotSupportedException("The image format is not supported: " + path);
+            throw new ImageDecodeException(path);
         }
 
         SKColor[] pixels = image.Pixels;
@@ -146,5 +146,11 @@ public static class ImagePageEncoder {
         byte green = (byte)((color.Green * alpha + 255 * inverse) / 255);
         byte blue = (byte)((color.Blue * alpha + 255 * inverse) / 255);
         return (red, green, blue);
+    }
+}
+
+internal sealed class ImageDecodeException : NotSupportedException {
+    public ImageDecodeException(string path)
+        : base("The image could not be decoded; it may be damaged or in an unsupported format: " + path) {
     }
 }

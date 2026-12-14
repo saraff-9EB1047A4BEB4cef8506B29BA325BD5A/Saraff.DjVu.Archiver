@@ -9,8 +9,9 @@
   <StackPanel Margin="16" Spacing="12">
     <TextBlock Text="Что извлекать" FontWeight="SemiBold" />
     <StackPanel Spacing="4">
-      <RadioButton x:Name="ScopeSelected" GroupName="Scope" Content="Выбранную папку или страницу" IsChecked="True" />
-      <RadioButton x:Name="ScopeAll" GroupName="Scope" Content="Все страницы архива" />
+      <TextBlock x:Name="ScopeSelectedLabel" IsVisible="{Binding !#ScopeAll.IsChecked}" TextWrapping="Wrap" />
+      <TextBlock Text="Весь архив" IsVisible="{Binding #ScopeAll.IsChecked}" />
+      <CheckBox x:Name="ScopeAll" Content="Все страницы архива" />
     </StackPanel>
 
     <TextBlock Text="Формат" FontWeight="SemiBold" />
@@ -32,7 +33,7 @@
     </StackPanel>
 
     <TextBlock Text="Извлечение в TIFF выполняет рендер страницы; текст и аннотации сохраняются только в sidecar. DjVu-страницы извлекаются без перекодирования."
-               Foreground="#777777"
+               Foreground="{DynamicResource FolioSecondaryTextBrush}"
                FontSize="11"
                TextWrapping="Wrap" />
 

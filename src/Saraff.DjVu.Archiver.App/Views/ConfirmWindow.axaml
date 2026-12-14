@@ -9,8 +9,8 @@
   <StackPanel Margin="16" Spacing="12">
     <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
-      <Button Content="Да" IsDefault="True" Click="Yes_Click" />
+      <Button x:Name="CancelButton" Content="Отмена" IsCancel="True" Click="Cancel_Click" />
+      <Button x:Name="YesButton" Content="Да" IsDefault="True" Click="Yes_Click" />
     </StackPanel>
   </StackPanel>
 </Window>

@@ -9,12 +9,13 @@
   <StackPanel Margin="16" Spacing="10">
     <TextBlock Text="Область" FontWeight="SemiBold" />
     <StackPanel Spacing="4">
-      <RadioButton x:Name="ScopeSelected" GroupName="Scope" Content="Выбранную папку или страницу" IsChecked="True" />
-      <RadioButton x:Name="ScopeAll" GroupName="Scope" Content="Все страницы архива" />
+      <TextBlock x:Name="ScopeSelectedLabel" IsVisible="{Binding !#ScopeAll.IsChecked}" TextWrapping="Wrap" />
+      <TextBlock Text="Весь архив" IsVisible="{Binding #ScopeAll.IsChecked}" />
+      <CheckBox x:Name="ScopeAll" Content="Все страницы архива" />
     </StackPanel>
     <CheckBox x:Name="TextLayerBox" Content="Включить невидимый текстовый слой" IsChecked="True" />
     <TextBlock Text="Оглавление в PDF пока не переносится."
-               Foreground="#777777"
+               Foreground="{DynamicResource FolioSecondaryTextBrush}"
                FontSize="11"
                TextWrapping="Wrap" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">

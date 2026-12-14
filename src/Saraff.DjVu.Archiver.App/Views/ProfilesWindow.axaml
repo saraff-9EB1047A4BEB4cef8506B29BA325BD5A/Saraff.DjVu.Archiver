@@ -42,7 +42,7 @@
           <CheckBox x:Name="CleanBox" Grid.Row="7" Grid.Column="1" Content="Clean" />
         </Grid>
         <Button Content="Сохранить профиль" HorizontalAlignment="Left" Click="Save_Click" />
-        <TextBlock x:Name="ErrorText" Foreground="#B00020" TextWrapping="Wrap" />
+        <TextBlock x:Name="ErrorText" Foreground="{DynamicResource FolioErrorBrush}" TextWrapping="Wrap" />
       </StackPanel>
     </Grid>
 

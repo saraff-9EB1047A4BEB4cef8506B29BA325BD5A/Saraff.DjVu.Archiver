@@ -48,12 +48,12 @@
       </Grid>
     </StackPanel>
 
-    <Border Grid.Row="1" Margin="0,12" Padding="10" Background="#F7F7F7" CornerRadius="4">
+    <Border Grid.Row="1" Margin="0,12" Padding="10" Background="{DynamicResource FolioSurfaceBrush}" CornerRadius="4">
       <StackPanel Spacing="6">
         <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
         <ProgressBar IsIndeterminate="{Binding IsBusy}" Height="4" />
         <TextBlock Text="На Windows используется TwainAux при наличии host, иначе TwainX. На Linux доступен TwainX. Поддерживаются TIFF, PNG, JPEG, BMP."
-                   Foreground="#777777"
+                   Foreground="{DynamicResource FolioSecondaryTextBrush}"
                    FontSize="11"
                    TextWrapping="Wrap" />
       </StackPanel>

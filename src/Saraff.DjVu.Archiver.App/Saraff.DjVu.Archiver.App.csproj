@@ -8,11 +8,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Roslyn embeds the icon in the managed PE; the SDK copies it to Windows apphosts, including cross-publishes. -->
+    <ApplicationIcon Condition="$(RuntimeIdentifier.StartsWith('win-')) Or ('$(RuntimeIdentifier)' == '' And '$(OS)' == 'Windows_NT')">Assets/DjVuFolio.ico</ApplicationIcon>
+    <AvaloniaIncludeApplicationIconAsWindowIcon>false</AvaloniaIncludeApplicationIconAsWindowIcon>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <NoWarn Condition="'$(TargetFramework)' == 'net10.0-windows'">$(NoWarn);NU1902;NU1903;VSTHRD002;VSTHRD003;VSTHRD100;VSTHRD101;VSTHRD103</NoWarn>
   </PropertyGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/DjVuFolio.ico" />
+    <None Update="Assets/DjVuFolio.svg" Condition="$(RuntimeIdentifier.StartsWith('linux-'))"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.7" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.7" />

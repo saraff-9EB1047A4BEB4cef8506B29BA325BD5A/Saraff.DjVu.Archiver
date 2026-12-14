@@ -7,8 +7,14 @@ public sealed record ExportPdfDialogResult(bool AllPages, bool IncludeTextLayer)
 
 public partial class ExportPdfWindow : Window {
 
-    public ExportPdfWindow() {
+    public ExportPdfWindow() : this(null) {
+    }
+
+    public ExportPdfWindow(string? scopeLabel) {
         this.InitializeComponent();
+        this.ScopeSelectedLabel.Text = scopeLabel;
+        this.ScopeAll.IsChecked = scopeLabel is null;
+        this.ScopeAll.IsVisible = scopeLabel is not null;
     }
 
     private void Export_Click(object? sender, RoutedEventArgs e) {

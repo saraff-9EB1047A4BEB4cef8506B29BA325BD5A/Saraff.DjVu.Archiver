@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
+using Saraff.DjVu.Archiver.Extraction;
 using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
@@ -48,6 +49,43 @@ public sealed class M5PdfOcrTests {
         }
         Assert.True(File.Exists(exported));
         Assert.Equal(2, PdfiumRasterizer.GetPageCount(exported));
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_PreservesDecodedPagePixels() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "HELLO PDF");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        const int dpi = 288; // One source pixel is exactly one quarter of a PDF point.
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Dpi = dpi, Lossless = true },
+            });
+
+        using DjVuDocument document = DjVuDocument.Open(archive);
+        Assert.Equal(dpi, document.ReadPageInfo(0).Dpi);
+        DjVuBitmap source = document.RenderPage(0, new DjVuRenderOptions {
+            PixelFormat = DjVuPixelFormat.Rgb24,
+            ApplyInitialRotation = false,
+        });
+        using SKBitmap expected = SkiaPageImageEncoder.ToSkiaBitmap(source);
+
+        string exported = Path.Combine(temp.Root, "export.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            SkiaPdfExporter.Export(archive, stream, includeTextLayer: false);
+        }
+
+        using SKBitmap actual = PdfiumRasterizer.RenderPage(exported, 0, dpi);
+        Assert.Equal(expected.Width, actual.Width);
+        Assert.Equal(expected.Height, actual.Height);
+        Assert.Equal(expected.Pixels, actual.Pixels);
     }
 
     [SkippableFact]

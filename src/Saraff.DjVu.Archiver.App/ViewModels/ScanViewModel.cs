@@ -143,9 +143,11 @@ public sealed partial class ScanViewModel : ObservableObject {
             "dvfolio-scan-ui-" + Guid.NewGuid().ToString("N"));
         try {
             var progress = new Progress<ArchiveProgress>(report => {
-                this.Status = report.Message == null
-                    ? report.Stage
-                    : "Сканирование: " + report.Current + " — " + report.Message;
+                if (this.IsBusy && !cancellationToken.IsCancellationRequested) {
+                    this.Status = settings.MaxPages > 0
+                        ? $"Сканирование · {report.Current} из (не более) {settings.MaxPages}"
+                        : $"Сканирование · получено страниц: {report.Current}";
+                }
             });
             IReadOnlyList<ScannedFile> files = await ScanAcquisitionService.CaptureAsync(
                 this._provider,

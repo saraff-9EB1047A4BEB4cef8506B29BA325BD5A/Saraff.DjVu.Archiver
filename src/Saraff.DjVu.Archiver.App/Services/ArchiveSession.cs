@@ -46,14 +46,15 @@ internal sealed class ArchiveSession {
             cancellationToken);
     }
 
-    public async Task CreateAsync(
+    public async Task<ArchiveCreationResult> CreateAsync(
         IReadOnlyList<string> sources,
         string outputPath,
         ArchiveCreationSettings settings,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        Func<string, CancellationToken, bool>? confirmSkipImage = null) {
 
-        await Task.Run(() => {
+        ArchiveCreationResult result = await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
             var request = new ImportRequest {
                 IncludeRootFolder = settings.IncludeRootFolder,
@@ -64,15 +65,18 @@ internal sealed class ArchiveSession {
                 request.Sources.Add(source);
             }
             ImportPlan plan = ImportPlanner.Create(request);
-            ArchiveCreator.Create(
+            ArchiveCreationOptions options = CreateOptions(settings, cancellationToken);
+            options.ConfirmSkipImage = confirmSkipImage;
+            return ArchiveCreator.Create(
                 plan,
                 outputPath,
-                CreateOptions(settings, cancellationToken),
+                options,
                 cancellationToken,
                 progress);
         }, cancellationToken).ConfigureAwait(false);
         this.CreationSettings = settings;
         this.Load(outputPath);
+        return result;
     }
 
     public async Task CreateFromPdfAsync(
@@ -337,7 +341,26 @@ internal sealed class ArchiveSession {
         }, cancellationToken);
     }
 
-    public Task<Bitmap?> RenderPreviewAsync(
+    public Task<Bitmap> RenderPageAsync(
+        int pageIndex,
+        CancellationToken cancellationToken = default) {
+
+        ArchiveInfo info = this.Info
+            ?? throw new InvalidOperationException("Архив не открыт.");
+        return Task.Run<Bitmap>(() => {
+            cancellationToken.ThrowIfCancellationRequested();
+            using DjVuDocument document = DjVuDocument.Open(info.Path);
+            DjVuBitmap bitmap = document.RenderPage(pageIndex, new DjVuRenderOptions {
+                PixelFormat = DjVuPixelFormat.Rgb24,
+                Timeout = TimeSpan.FromSeconds(30),
+                CancellationToken = cancellationToken,
+            });
+            cancellationToken.ThrowIfCancellationRequested();
+            return BitmapAdapter.ToBitmap(bitmap);
+        }, cancellationToken);
+    }
+
+    public Task<Bitmap?> RenderThumbnailAsync(
         int pageIndex,
         int maxSize,
         CancellationToken cancellationToken = default) {

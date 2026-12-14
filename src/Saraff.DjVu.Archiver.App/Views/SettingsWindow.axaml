@@ -9,7 +9,16 @@
   <Grid RowDefinitions="*,Auto" Margin="16">
     <ScrollViewer Grid.Row="0">
       <StackPanel Spacing="10">
-        <TextBlock Text="Создание архива" FontWeight="SemiBold" />
+        <TextBlock Text="Внешний вид" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <TextBlock Text="Тема" VerticalAlignment="Center" />
+          <ComboBox x:Name="ThemeBox" MinWidth="170" AutomationProperties.Name="Тема">
+            <ComboBoxItem Content="Как в системе" Tag="system" />
+            <ComboBoxItem Content="Светлая" Tag="light" />
+            <ComboBoxItem Content="Тёмная" Tag="dark" />
+          </ComboBox>
+        </StackPanel>
+        <TextBlock Text="Создание архива" FontWeight="SemiBold" Margin="0,8,0,0" />
         <Grid ColumnDefinitions="Auto,220,Auto,120,Auto" ColumnSpacing="10">
           <TextBlock Text="Профиль" VerticalAlignment="Center" />
           <ComboBox x:Name="ProfileBox" Grid.Column="1">

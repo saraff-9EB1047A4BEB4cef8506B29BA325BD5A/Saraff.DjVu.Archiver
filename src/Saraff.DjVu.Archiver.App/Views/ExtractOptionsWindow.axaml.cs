@@ -11,8 +11,14 @@ public sealed record ExtractDialogResult(
 
 public partial class ExtractOptionsWindow : Window {
 
-    public ExtractOptionsWindow() {
+    public ExtractOptionsWindow() : this(null) {
+    }
+
+    public ExtractOptionsWindow(string? scopeLabel) {
         this.InitializeComponent();
+        this.ScopeSelectedLabel.Text = scopeLabel;
+        this.ScopeAll.IsChecked = scopeLabel is null;
+        this.ScopeAll.IsVisible = scopeLabel is not null;
     }
 
     private void Ok_Click(object? sender, RoutedEventArgs e) {

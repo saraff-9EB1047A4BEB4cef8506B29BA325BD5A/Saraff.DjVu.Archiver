@@ -8,60 +8,79 @@
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="*,Auto" Margin="16">
     <ScrollViewer Grid.Row="0">
-      <StackPanel Spacing="12">
-        <TextBlock Text="1. Источники" FontWeight="SemiBold" />
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-          <ListBox x:Name="SourcesList" Height="150" />
-          <StackPanel Grid.Column="1" Spacing="6" Width="150">
-            <Button Content="Добавить файлы..." Click="AddFiles_Click" />
-            <Button Content="Добавить папку..." Click="AddFolder_Click" />
-            <Button Content="Удалить" Click="RemoveSource_Click" />
-          </StackPanel>
-        </Grid>
-        <StackPanel Orientation="Horizontal" Spacing="14">
-          <CheckBox x:Name="IncludeRootFolder" Content="Сохранять корневую папку" IsChecked="True" />
-          <CheckBox x:Name="Recursive" Content="Включать подпапки" IsChecked="True" />
-          <CheckBox x:Name="PreserveHierarchy" Content="Сохранять иерархию" IsChecked="True" />
+      <StackPanel Spacing="14" Margin="0,0,8,0">
+        <StackPanel Spacing="6">
+          <TextBlock Text="1. Источники" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <ListBox x:Name="SourcesList" Height="150" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     AutomationProperties.Name="Источники архива">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" />
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel Grid.Column="1" Spacing="6">
+              <Button Content="Добавить изображения..." HorizontalAlignment="Stretch" Click="AddFiles_Click" />
+              <Button Content="Добавить папку..." HorizontalAlignment="Stretch" Click="AddFolder_Click" />
+              <Button Content="Добавить PDF..." HorizontalAlignment="Stretch" Click="AddPdf_Click" />
+              <Button Content="Удалить выбранное" HorizontalAlignment="Stretch" Click="RemoveSource_Click" />
+            </StackPanel>
+          </Grid>
+          <TextBlock x:Name="SourceHint" Text="PDF можно импортировать только как единственный источник."
+                     FontSize="12" TextWrapping="Wrap" />
+          <TextBlock x:Name="SourceConflict" IsVisible="False" Foreground="{DynamicResource FolioErrorBrush}"
+                     Text="Оставьте один PDF без других источников или удалите все PDF."
+                     FontSize="12" TextWrapping="Wrap" />
         </StackPanel>
 
-        <TextBlock Text="2. Сжатие" FontWeight="SemiBold" />
-        <Grid ColumnDefinitions="Auto,260,Auto,140" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="6">
-          <TextBlock Text="Профиль" VerticalAlignment="Center" />
-          <ComboBox x:Name="ProfileBox" Grid.Column="1" SelectionChanged="Profile_Changed">
+        <StackPanel Spacing="6">
+          <TextBlock Text="2. Профиль сжатия" FontWeight="SemiBold" />
+          <ComboBox x:Name="ProfileBox" Width="320" HorizontalAlignment="Left"
+                    AutomationProperties.Name="Профиль сжатия" SelectionChanged="Profile_Changed">
             <ComboBox.ItemTemplate>
               <DataTemplate>
-                <TextBlock Text="{Binding DisplayName}" />
+                <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
-          <TextBlock Grid.Column="2" Text="DPI" VerticalAlignment="Center" />
-          <NumericUpDown x:Name="DpiBox"
-                         Grid.Column="3"
-                         Minimum="0"
-                         Maximum="1200"
-                         Increment="50"
-                         Value="0" />
-        </Grid>
-        <TextBlock x:Name="ProfileDescription" Foreground="#777777" FontSize="11" TextWrapping="Wrap" />
+          <TextBlock x:Name="ProfileDescription" FontSize="12" TextWrapping="Wrap" />
+        </StackPanel>
 
-        <TextBlock Text="3. Назначение" FontWeight="SemiBold" />
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-          <TextBox x:Name="OutputBox" Watermark="путь к .djvu" />
-          <Button Grid.Column="1" Content="Обзор..." Click="BrowseOutput_Click" />
-        </Grid>
-        <CheckBox x:Name="Overwrite" Content="Перезаписывать существующий файл" />
-        <TextBlock Text="Режим: один документ. Поддерживаются TIFF, PNG, JPEG, BMP, WebP, GIF. PDF импортируется как единственный источник."
-                   Foreground="#777777"
-                   FontSize="11"
-                   TextWrapping="Wrap" />
+        <StackPanel Spacing="6">
+          <TextBlock Text="3. Выходной файл DjVu" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox x:Name="OutputBox" Watermark="путь к .djvu" AutomationProperties.Name="Выходной файл DjVu" />
+            <Button Grid.Column="1" Content="Обзор..." Click="BrowseOutput_Click" />
+          </Grid>
+          <CheckBox x:Name="Overwrite" Content="Перезаписывать существующий файл" />
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <TextBlock Text="Дополнительные параметры" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="10" MinHeight="32">
+            <TextBlock Text="DPI" VerticalAlignment="Center" />
+            <CheckBox x:Name="AutoDpi" Grid.Column="1" Content="Авто" AutomationProperties.Name="Авто DPI" />
+            <TextBox x:Name="DpiBox" Grid.Column="2" Width="105" Watermark="1–1200"
+                     AutomationProperties.Name="DPI вручную" IsVisible="{Binding !#AutoDpi.IsChecked}" />
+          </Grid>
+          <StackPanel x:Name="FolderOptions" IsVisible="False" Spacing="4">
+            <TextBlock Text="Импорт папок" FontWeight="SemiBold" />
+            <WrapPanel>
+              <CheckBox x:Name="IncludeRootFolder" Content="Сохранять корневую папку" Margin="0,0,14,0" />
+              <CheckBox x:Name="Recursive" Content="Включать подпапки" Margin="0,0,14,0" />
+              <CheckBox x:Name="PreserveHierarchy" Content="Сохранять иерархию" />
+            </WrapPanel>
+          </StackPanel>
+        </StackPanel>
       </StackPanel>
     </ScrollViewer>
 
-    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
-      <TextBlock x:Name="ValidationText" Foreground="#B00020" VerticalAlignment="Center" TextWrapping="Wrap" />
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,12,0,0">
+      <TextBlock x:Name="ValidationText" Foreground="{DynamicResource FolioErrorBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
         <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
-        <Button Content="Создать" IsDefault="True" Click="Create_Click" />
+        <Button x:Name="CreateButton" Content="Создать" IsDefault="True" Click="Create_Click" />
       </StackPanel>
     </Grid>
   </Grid>

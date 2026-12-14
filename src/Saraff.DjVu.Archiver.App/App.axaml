@@ -1,7 +1,36 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="Saraff.DjVu.Archiver.App.App"
-             RequestedThemeVariant="Light">
+             x:Class="Saraff.DjVu.Archiver.App.App">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="FolioSurfaceBrush">#F3F4F6</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioPreviewBrush">#F8F9FB</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioThumbnailBrush">#E7EBF0</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioDividerBrush">#CBD2DC</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioToolbarHoverBrush">#E5E9F0</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioToolbarActiveBrush">#D8E0EB</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioSecondaryTextBrush">#555F70</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioErrorBrush">#A51E37</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioDropSurfaceBrush">#DCEBFF</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioDropOutlineBrush">#2763AC</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="FolioSurfaceBrush">#242830</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioPreviewBrush">#191C22</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioThumbnailBrush">#2D333E</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioDividerBrush">#444D5C</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioToolbarHoverBrush">#343B47</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioToolbarActiveBrush">#3E4B5D</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioSecondaryTextBrush">#B6C0CF</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioErrorBrush">#FF9CAD</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioDropSurfaceBrush">#233E5D</SolidColorBrush>
+          <SolidColorBrush x:Key="FolioDropOutlineBrush">#82B9FF</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
   <Application.Styles>
     <FluentTheme />
   </Application.Styles>

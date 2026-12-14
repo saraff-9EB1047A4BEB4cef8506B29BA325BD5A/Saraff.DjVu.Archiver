@@ -41,7 +41,8 @@ public static class SkiaPdfExporter {
         }
 
         using DjVuDocument document = DjVuDocument.Open(archivePath);
-        SKDocumentPdfMetadata metadata = new() {
+        // Use the DPI constructor: the zero-initialized struct sets JPEG quality to 0.
+        SKDocumentPdfMetadata metadata = new(SKDocumentPdfMetadata.DefaultRasterDpi) {
             Title = Path.GetFileNameWithoutExtension(archivePath),
             Creator = "SARAFF DjVuFolio",
         };

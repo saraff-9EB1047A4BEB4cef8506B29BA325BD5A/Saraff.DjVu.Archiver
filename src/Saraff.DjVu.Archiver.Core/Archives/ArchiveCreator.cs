@@ -29,6 +29,12 @@ public sealed class ArchiveCreationOptions {
     /// Gets or sets a value indicating whether an outline is required.
     /// </summary>
     public bool RequireOutline { get; set; } = true;
+
+    /// <summary>
+    /// Decides whether to skip an image that could not be decoded. Returning false cancels creation.
+    /// If unset, decoding failures are reported as errors.
+    /// </summary>
+    public Func<string, CancellationToken, bool>? ConfirmSkipImage { get; set; }
 }
 
 /// <summary>
@@ -37,7 +43,13 @@ public sealed class ArchiveCreationOptions {
 public sealed record ArchiveCreationResult(
     string OutputPath,
     int PageCount,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings) {
+
+    /// <summary>
+    /// Gets the number of source images skipped during creation.
+    /// </summary>
+    public int SkippedSourceCount { get; init; }
+}
 
 /// <summary>
 /// Creates a bundled DjVu document from a planned import.
@@ -76,11 +88,21 @@ public static class ArchiveCreator {
             foreach (SourceFile source in plan.Files) {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!IsTiff(source.FullPath)) {
-                    byte[] pageBytes = ImagePageEncoder.EncodeFile(
-                        source.FullPath,
-                        encoder,
-                        options.EncodeOptions);
-                    conversions.Add(new SourceConversion(source, null, 1, pageBytes));
+                    try {
+                        byte[] pageBytes = ImagePageEncoder.EncodeFile(
+                            source.FullPath,
+                            encoder,
+                            options.EncodeOptions);
+                        conversions.Add(new SourceConversion(source, null, 1, pageBytes));
+                    } catch (ImageDecodeException) when (options.ConfirmSkipImage is { } confirmSkip) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (!confirmSkip(source.FullPath, cancellationToken)) {
+                            throw new OperationCanceledException(cancellationToken);
+                        }
+                        cancellationToken.ThrowIfCancellationRequested();
+                        conversions.Add(new SourceConversion(source, null, 0, null));
+                        warnings.Add("Skipped an image that could not be decoded: " + source.FullPath);
+                    }
                     sourceNumber++;
                     progress?.Report(new ArchiveProgress("encode", sourceNumber, plan.Files.Count, source.Name));
                     continue;
@@ -110,8 +132,15 @@ public static class ArchiveCreator {
                 progress?.Report(new ArchiveProgress("encode", sourceNumber, plan.Files.Count, source.Name));
             }
 
-            var pageMap = new Dictionary<ArchivePage, SourcePageLink>();
+            cancellationToken.ThrowIfCancellationRequested();
+            int totalPages = conversions.Sum(item => item.PageCount);
+            if (totalPages == 0) {
+                throw new InvalidDataException("No readable pages remain to create the archive.");
+            }
+
+            var plannedPages = new List<(ArchivePage Page, SourceConversion Conversion)>();
             var claimed = new HashSet<ArchivePage>();
+            int skippedSourceCount = 0;
             foreach (SourceConversion conversion in conversions) {
                 ArchivePage? page = FindPlannedPage(plan, conversion, claimed);
                 if (page == null) {
@@ -119,7 +148,16 @@ public static class ArchiveCreator {
                         "The planned tree does not contain a page for source: " + conversion.File.FullPath);
                 }
                 claimed.Add(page);
+                if (conversion.PageCount == 0) {
+                    RemoveSkippedPage(page);
+                    skippedSourceCount++;
+                } else {
+                    plannedPages.Add((page, conversion));
+                }
+            }
 
+            var pageMap = new Dictionary<ArchivePage, SourcePageLink>();
+            foreach ((ArchivePage page, SourceConversion conversion) in plannedPages) {
                 if (conversion.PageCount == 1) {
                     pageMap[page] = new SourcePageLink(conversion.TempPath, 0, conversion.SinglePageBytes);
                 } else {
@@ -128,10 +166,9 @@ public static class ArchiveCreator {
             }
 
             plan.Tree.RefreshPageIndices();
-            plan.Tree.Validate(conversions.Sum(item => item.PageCount), allowEmptyFolders: false);
+            plan.Tree.Validate(totalPages, allowEmptyFolders: false);
 
-            var pages = new List<byte[]>(plan.Tree.EnumeratePages().Count());
-            int totalPages = plan.Tree.EnumeratePages().Count();
+            var pages = new List<byte[]>(totalPages);
             foreach (ArchivePage page in plan.Tree.EnumeratePages()) {
                 cancellationToken.ThrowIfCancellationRequested();
                 SourcePageLink link = pageMap[page];
@@ -161,7 +198,9 @@ public static class ArchiveCreator {
             document = writeResult.Document;
             warnings.AddRange(writeResult.Warnings);
             AtomicWrite(outputPath, document);
-            return new ArchiveCreationResult(Path.GetFullPath(outputPath), pages.Count, warnings);
+            return new ArchiveCreationResult(Path.GetFullPath(outputPath), pages.Count, warnings) {
+                SkippedSourceCount = skippedSourceCount,
+            };
         } finally {
             DeleteDirectory(tempDirectory);
         }
@@ -179,6 +218,15 @@ public static class ArchiveCreator {
         return plan.Tree.EnumeratePages().FirstOrDefault(
             page => !claimed.Contains(page)
                 && string.Equals(page.OriginalPath, expected, StringComparison.Ordinal));
+    }
+
+    private static void RemoveSkippedPage(ArchivePage page) {
+        ArchiveFolder? folder = page.Parent;
+        folder?.Remove(page);
+        while (folder is { Parent: { } parent } && folder.Children.Count == 0) {
+            parent.Remove(folder);
+            folder = parent;
+        }
     }
 
     private static void ExpandPage(

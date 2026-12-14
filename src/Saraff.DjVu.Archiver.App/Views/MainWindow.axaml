@@ -4,41 +4,210 @@
         x:Class="Saraff.DjVu.Archiver.App.Views.MainWindow"
         x:CompileBindings="False"
         Title="SARAFF DjVuFolio"
+        Icon="avares://DjVuFolio/Assets/DjVuFolio.ico"
         Width="1360"
         Height="860"
         MinWidth="960"
         MinHeight="600"
         WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <ControlTheme x:Key="ToolbarButtonTheme" TargetType="Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource ButtonForeground}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="MinWidth" Value="36" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter x:Name="PART_ContentPresenter"
+                            Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^.toolbarUtility">
+        <Setter Property="Padding" Value="7,0" />
+      </Style>
+      <Style Selector="^:pointerover">
+        <Setter Property="Background" Value="{DynamicResource FolioToolbarHoverBrush}" />
+      </Style>
+      <Style Selector="^.toolbarPrimary">
+        <Setter Property="Background" Value="{DynamicResource FolioDropSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource FolioDropOutlineBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+      </Style>
+      <Style Selector="^.toolbarPrimary:pointerover">
+        <Setter Property="BorderBrush" Value="{DynamicResource FolioDropOutlineBrush}" />
+      </Style>
+      <Style Selector="^:pressed,^:flyout-open">
+        <Setter Property="Background" Value="{DynamicResource FolioToolbarActiveBrush}" />
+      </Style>
+      <Style Selector="^:focus-visible">
+        <Setter Property="BorderBrush" Value="{DynamicResource FolioDropOutlineBrush}" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Opacity" Value="0.45" />
+      </Style>
+    </ControlTheme>
+    <StreamGeometry x:Key="ToolbarChevron">M 1.5,2 L 5,5.5 L 8.5,2</StreamGeometry>
+  </Window.Resources>
   <Window.Styles>
+    <Style Selector="Path.toolbarGlyph">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Stroke" Value="{Binding $parent[Button].Foreground}" />
+      <Setter Property="StrokeThickness" Value="1.5" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Path.toolbarGlyph.chevron">
+      <Setter Property="Width" Value="10" />
+      <Setter Property="Height" Value="8" />
+      <Setter Property="Data" Value="{StaticResource ToolbarChevron}" />
+    </Style>
+    <Style Selector="Border.startDropZone">
+      <Setter Property="Background" Value="{DynamicResource FolioSurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource FolioDividerBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
     <Style Selector="Border.dropTarget">
-      <Setter Property="Background" Value="#332B7FFF" />
-      <Setter Property="BorderBrush" Value="#2B7FFF" />
+      <Setter Property="Background" Value="{DynamicResource FolioDropSurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource FolioDropOutlineBrush}" />
       <Setter Property="BorderThickness" Value="1" />
     </Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,*,Auto">
-    <Border Grid.Row="0" Padding="10" Background="#F3F3F3" BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <Button Content="Открыть" Click="OpenArchive_Click" />
-        <Button Content="Создать из файлов" Click="CreateFromFiles_Click" />
-        <Button Content="Создать из папки" Click="CreateFromFolder_Click" />
-        <Border Width="1" Background="#CCCCCC" Margin="4,2" />
-        <Button Content="Добавить файлы" Click="AddFiles_Click" />
-        <Button Content="Добавить папку" Click="AddFolder_Click" />
-        <Button Content="Добавить PDF" Click="AddPdf_Click" />
-        <Button Content="Извлечь" Click="Extract_Click" />
-        <Button Content="Сканировать" Click="Scan_Click" />
-        <Button Content="OCR" Click="Ocr_Click" />
-        <Button Content="В PDF" Click="ExportPdf_Click" />
-        <Border Width="1" Background="#CCCCCC" Margin="4,2" />
-        <Button Content="Проверить" Click="Test_Click" />
-        <Button Content="Обновить" Click="Refresh_Click" />
-        <Button Content="Настройки" Click="Settings_Click" />
+    <Border Grid.Row="0" Padding="12,6" Background="{DynamicResource FolioSurfaceBrush}" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,0,1"
+            IsEnabled="{Binding !IsBusy}">
+      <Grid ColumnDefinitions="*,Auto">
+      <StackPanel Orientation="Horizontal" Spacing="4">
+        <Button Theme="{StaticResource ToolbarButtonTheme}" Classes.toolbarPrimary="{Binding !HasArchive}"
+                AutomationProperties.Name="Открыть" Click="OpenArchive_Click">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Path Classes="toolbarGlyph" Data="M 2,13.8 V 5.2 Q 2,4.2 3,4.2 H 6.2 L 7.8,5.8 H 14 Q 15,5.8 15,6.8 V 8 M 2.2,14.2 L 4.2,8 H 16 L 14,14.2 Z" />
+            <TextBlock Text="Открыть" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Создать архив">
+          <Button.Flyout>
+            <MenuFlyout>
+              <MenuItem Header="Новый архив…" Click="CreateArchive_Click" />
+              <MenuItem Header="Из файлов…" Click="CreateFromFiles_Click" />
+              <MenuItem Header="Из папки…" Click="CreateFromFolder_Click" />
+            </MenuFlyout>
+          </Button.Flyout>
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Path Classes="toolbarGlyph" Data="M 10,2.2 H 4 Q 3.2,2.2 3.2,3 V 15 Q 3.2,15.8 4,15.8 H 14 Q 14.8,15.8 14.8,15 V 7 Z M 10,2.2 V 7 H 14.8 M 6.6,11.3 H 11.4 M 9,8.9 V 13.7" />
+            <TextBlock Text="Создать" VerticalAlignment="Center" />
+            <Path Classes="toolbarGlyph chevron" />
+          </StackPanel>
+        </Button>
+        <Border Width="1" Height="22" Margin="6,0" Background="{DynamicResource FolioDividerBrush}" />
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Добавить"
+                IsEnabled="{Binding HasArchive}">
+          <Button.Flyout>
+            <MenuFlyout>
+              <MenuItem Header="Файлы…" Click="AddFiles_Click" />
+              <MenuItem Header="Папку…" Click="AddFolder_Click" />
+              <MenuItem Header="PDF…" Click="AddPdf_Click" />
+            </MenuFlyout>
+          </Button.Flyout>
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Path Classes="toolbarGlyph" Data="M 2.3,9 A 6.7,6.7 0 1 1 15.7,9 A 6.7,6.7 0 1 1 2.3,9 Z M 6,9 H 12 M 9,6 V 12" />
+            <TextBlock Text="Добавить" VerticalAlignment="Center" />
+            <Path Classes="toolbarGlyph chevron" />
+          </StackPanel>
+        </Button>
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Сканировать" Click="Scan_Click">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Path Classes="toolbarGlyph" Data="M 2.2,6 V 2.5 H 5.8 M 12.2,2.5 H 15.8 V 6 M 15.8,12 V 15.5 H 12.2 M 5.8,15.5 H 2.2 V 12 M 2.2,9 H 15.8" />
+            <TextBlock Text="Сканировать" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Извлечь"
+                Click="Extract_Click" IsEnabled="{Binding HasArchive}">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Path Classes="toolbarGlyph" Data="M 9,2.2 V 11 M 5.5,7.5 L 9,11 L 12.5,7.5 M 2.2,11.6 V 15.8 H 15.8 V 11.6" />
+            <TextBlock Text="Извлечь" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
       </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+        <Button Theme="{StaticResource ToolbarButtonTheme}" Classes="toolbarUtility"
+                AutomationProperties.Name="Дополнительные команды" ToolTip.Tip="Дополнительные команды">
+          <Button.Flyout>
+            <MenuFlyout>
+              <MenuItem x:Name="OcrMenuItem" Header="Распознать текст (OCR)…" Click="Ocr_Click" />
+              <MenuItem x:Name="PdfMenuItem" Header="Экспорт в PDF…" Click="ExportPdf_Click" />
+              <Separator />
+              <MenuItem x:Name="TestMenuItem" Header="Проверить архив" Click="Test_Click" />
+              <MenuItem x:Name="RefreshMenuItem" Header="Обновить архив" Click="Refresh_Click" />
+              <MenuItem Header="Диагностика…" Click="Diagnostics_Click" />
+            </MenuFlyout>
+          </Button.Flyout>
+          <Path Classes="toolbarGlyph" Data="M 3.4,9 H 3.9 M 8.75,9 H 9.25 M 14.1,9 H 14.6" StrokeThickness="2.25" />
+        </Button>
+        <Button Theme="{StaticResource ToolbarButtonTheme}" Classes="toolbarUtility"
+                AutomationProperties.Name="Настройки" ToolTip.Tip="Настройки" Click="Settings_Click">
+          <Path Classes="toolbarGlyph"
+                Data="M 7.9,2 H 10.1 L 10.5,4 L 12,4.9 L 13.9,4.2 L 15,6.1 L 13.5,7.5 V 9.3 L 15,10.7 L 13.9,12.6 L 12,12 L 10.5,12.9 L 10.1,15 H 7.9 L 7.5,12.9 L 6,12 L 4.1,12.6 L 3,10.7 L 4.5,9.3 V 7.5 L 3,6.1 L 4.1,4.2 L 6,4.9 L 7.5,4 Z M 6.9,8.5 A 2.1,2.1 0 1 1 11.1,8.5 A 2.1,2.1 0 1 1 6.9,8.5 Z" />
+        </Button>
+      </StackPanel>
+      </Grid>
     </Border>
 
-    <Grid Grid.Row="1" ColumnDefinitions="380,*,440">
-      <Border Grid.Column="0" BorderBrush="#DDDDDD" BorderThickness="0,0,1,0">
+    <Grid Grid.Row="1" IsVisible="{Binding !HasArchive}">
+      <ScrollViewer IsEnabled="{Binding !IsBusy}">
+        <StackPanel Width="510" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" Spacing="16">
+          <TextBlock Text="SARAFF DjVuFolio" FontSize="30" FontWeight="SemiBold" />
+          <TextBlock Text="Откройте архив или соберите новый из изображений, папки или PDF." TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="Открыть DjVu" Click="OpenArchive_Click" Classes="accent" />
+            <Button Content="Создать архив" Click="CreateArchive_Click" />
+          </StackPanel>
+          <Border x:Name="StartDropZone" Classes="startDropZone" Padding="22" CornerRadius="6">
+            <TextBlock Text="Перетащите сюда DjVu, изображения, папку или один PDF" TextWrapping="Wrap" />
+          </Border>
+          <StackPanel x:Name="RecentPanel" Spacing="4" IsVisible="False">
+            <TextBlock Text="Недавние документы" FontWeight="SemiBold" />
+            <ItemsControl x:Name="RecentArchives">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Click="RecentArchive_Click" HorizontalAlignment="Stretch" ToolTip.Tip="{Binding}">
+                    <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+
+    <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding HasArchive}">
+      <Border Padding="10,6" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+          <TextBlock Text="{Binding ArchivePath}" ToolTip.Tip="{Binding ArchivePath}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="DestinationText" Grid.Column="1" TextTrimming="CharacterEllipsis" />
+        </Grid>
+      </Border>
+      <Grid Grid.Row="1" x:Name="Workspace" RowDefinitions="Auto,*" ColumnDefinitions="260,6,240,6,*" IsEnabled="{Binding !IsBusy}">
+      <StackPanel x:Name="CompactTabs" Grid.Column="0" Orientation="Horizontal" Margin="8,6" Spacing="8" IsVisible="False">
+        <RadioButton x:Name="TreeTab" Content="Дерево" GroupName="ArchiveNavigation" IsChecked="True" IsCheckedChanged="NavigationTab_Changed" />
+        <RadioButton x:Name="PagesTab" Content="Миниатюры" GroupName="ArchiveNavigation" IsCheckedChanged="NavigationTab_Changed" />
+      </StackPanel>
+      <Border x:Name="TreePane" Grid.Row="1" Grid.Column="0" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,1,0">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="Дерево архива" />
           <TreeView x:Name="ArchiveTree"
@@ -67,9 +236,9 @@
               <TreeDataTemplate ItemsSource="{Binding Children}">
                 <Border Classes.dropTarget="{Binding IsDropTarget}" CornerRadius="3" Padding="2">
                   <Grid ColumnDefinitions="52,*,Auto">
-                    <TextBlock Text="{Binding KindLabel}" Foreground="#777777" FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="2" Text="{Binding PageLabel}" Foreground="#777777" FontSize="11" />
+                    <TextBlock Grid.Column="2" Text="{Binding PageLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
                   </Grid>
                 </Border>
               </TreeDataTemplate>
@@ -78,31 +247,30 @@
         </DockPanel>
       </Border>
 
-      <Border Grid.Column="1" BorderBrush="#DDDDDD" BorderThickness="0,0,1,0">
+      <GridSplitter x:Name="TreeSplitter" Grid.RowSpan="2" Grid.Column="1" ResizeDirection="Columns"
+                    ResizeBehavior="PreviousAndNext" DragCompleted="PaneSplitter_DragCompleted" />
+      <Border x:Name="PagesPane" Grid.Row="1" Grid.Column="2" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,1,0">
         <DockPanel>
-          <StackPanel DockPanel.Dock="Top" Margin="10" Spacing="2">
-            <TextBlock Text="{Binding ArchivePath}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <TextBlock Text="{Binding PageCount, StringFormat='Страниц: {0}'}" Foreground="#777777" />
-            <TextBlock Text="{Binding TargetFolderPath, StringFormat='Папка для добавления: {0}'}" Foreground="#777777" FontSize="11" TextTrimming="CharacterEllipsis" />
-          </StackPanel>
-          <ListBox Margin="6"
+          <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="{Binding PageCount, StringFormat='Страниц: {0}'}" />
+          <ListBox x:Name="PageList" Margin="6"
                    ItemsSource="{Binding Pages}"
                    SelectedItem="{Binding SelectedPage, Mode=TwoWay}">
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Grid ColumnDefinitions="76,*" Margin="2" ColumnSpacing="6">
-                  <Border Width="64" Height="82" Background="#EEEEEE" CornerRadius="2">
+                  <Border Width="64" Height="82" Background="{DynamicResource FolioThumbnailBrush}" CornerRadius="2">
                     <Panel>
                       <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
-                      <ProgressBar Height="3"
+                  <ProgressBar Height="3"
                                    VerticalAlignment="Bottom"
+                                   IsVisible="{Binding IsThumbnailLoading}"
                                    IsIndeterminate="{Binding IsThumbnailLoading}" />
                     </Panel>
                   </Border>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                    <TextBlock Text="{Binding PageLabel}" Foreground="#777777" FontSize="11" />
+                    <TextBlock Text="{Binding PageLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Path}" Foreground="#999999" FontSize="10" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Path}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </Grid>
               </DataTemplate>
@@ -111,21 +279,46 @@
         </DockPanel>
       </Border>
 
-      <Border Grid.Column="2" Background="#FAFAFA">
+      <GridSplitter x:Name="PagesSplitter" Grid.RowSpan="2" Grid.Column="3" ResizeDirection="Columns"
+                    ResizeBehavior="PreviousAndNext" DragCompleted="PaneSplitter_DragCompleted" />
+      <Border Grid.RowSpan="2" Grid.Column="4" Background="{DynamicResource FolioPreviewBrush}">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="Просмотр" />
-          <TextBlock DockPanel.Dock="Bottom" Margin="10" Foreground="#777777" Text="{Binding PageInfo}" TextTrimming="CharacterEllipsis" />
-          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-            <Image Source="{Binding Preview}" Stretch="Uniform" Margin="10" />
+          <WrapPanel DockPanel.Dock="Top" Margin="8" Orientation="Horizontal">
+            <ComboBox x:Name="PreviewZoom" SelectedIndex="0" Width="170" Margin="0,0,12,0"
+                      AutomationProperties.Name="Масштаб страницы" ToolTip.Tip="Масштаб страницы"
+                      SelectionChanged="PreviewZoom_Changed">
+              <ComboBoxItem Content="Целая страница" Tag="page" />
+              <ComboBoxItem Content="По ширине" Tag="width" />
+              <ComboBoxItem Content="25%" Tag="25" />
+              <ComboBoxItem Content="50%" Tag="50" />
+              <ComboBoxItem Content="75%" Tag="75" />
+              <ComboBoxItem Content="100%" Tag="100" />
+              <ComboBoxItem Content="125%" Tag="125" />
+              <ComboBoxItem Content="150%" Tag="150" />
+              <ComboBoxItem Content="200%" Tag="200" />
+              <ComboBoxItem Content="300%" Tag="300" />
+              <ComboBoxItem Content="400%" Tag="400" />
+            </ComboBox>
+            <TextBox x:Name="PageNumber" Width="64" Watermark="№" AutomationProperties.Name="Номер страницы" KeyDown="PageNumber_KeyDown" />
+            <TextBlock Text="{Binding PageCount, StringFormat='из {0}'}" Margin="6,0" VerticalAlignment="Center" />
+            <Button Content="Перейти" Click="GoToPage_Click" />
+          </WrapPanel>
+          <TextBlock DockPanel.Dock="Bottom" Margin="10" Foreground="{DynamicResource FolioSecondaryTextBrush}" Text="{Binding PageInfo}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PageInfo}" />
+          <ScrollViewer x:Name="PreviewScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" SizeChanged="PreviewScroll_SizeChanged">
+            <Image x:Name="PreviewImage" Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"
+                   HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10" />
           </ScrollViewer>
         </DockPanel>
       </Border>
+      </Grid>
     </Grid>
 
-    <Border Grid.Row="2" Padding="8,5" Background="#F3F3F3" BorderBrush="#DDDDDD" BorderThickness="0,1,0,0">
-      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-        <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+    <Border Grid.Row="2" Padding="8,5" Background="{DynamicResource FolioSurfaceBrush}" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+        <TextBlock Text="{Binding Status}" IsVisible="{Binding !IsBusy}" ToolTip.Tip="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <TextBlock Text="{Binding ProgressText}" IsVisible="{Binding IsBusy}" ToolTip.Tip="{Binding ProgressText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         <ProgressBar Grid.Column="1"
+                     IsVisible="{Binding IsBusy}"
                      Width="180"
                      VerticalAlignment="Center"
                      IsIndeterminate="{Binding IsProgressIndeterminate}"
@@ -136,6 +329,7 @@
                 Content="Отмена"
                 IsVisible="{Binding CanCancel}"
                 Click="CancelOperation_Click" />
+        <Button Grid.Column="3" Content="Открыть диагностику" IsVisible="{Binding HasDependencyError}" Click="Diagnostics_Click" />
       </Grid>
     </Border>
   </Grid>

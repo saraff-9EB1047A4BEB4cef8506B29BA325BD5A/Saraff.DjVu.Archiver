@@ -1,11 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.GestureRecognizers;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -14,6 +18,7 @@ using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Runtime;
 
 namespace Saraff.DjVu.Archiver.App.Views;
 
@@ -25,6 +30,8 @@ public partial class MainWindow : Window {
         DataFormat.CreateStringApplicationFormat("dvfolio-node-path");
 
     private readonly AppSettings _appSettings = AppSettingsService.Load();
+    private bool? _compactLayout;
+    private string? _dropDestination;
 
     private ArchiveNodeViewModel? _contextNode;
     private Point _dragStart;
@@ -41,6 +48,7 @@ public partial class MainWindow : Window {
     }
 
     public MainWindow(string? startupArchivePath) {
+        App.ApplyTheme(this._appSettings.Theme);
         this.InitializeComponent();
         this.DataContext = new MainWindowViewModel();
         this.ViewModel.ApplySettings(this._appSettings);
@@ -51,7 +59,36 @@ public partial class MainWindow : Window {
                 || e.PropertyName == nameof(MainWindowViewModel.HasArchive)) {
                 this._contextNode = null;
             }
+            if (e.PropertyName == nameof(MainWindowViewModel.ArchivePath)) {
+                this.RememberArchive(this.ViewModel.ArchivePath);
+            }
+            if (e.PropertyName is nameof(MainWindowViewModel.SelectedPage) or nameof(MainWindowViewModel.PageCount)) {
+                this.UpdatePageNumber();
+            }
+            if (e.PropertyName == nameof(MainWindowViewModel.TargetFolderPath)) {
+                this.UpdateDestination();
+            }
+            if (e.PropertyName == nameof(MainWindowViewModel.Preview)) {
+                this.PreviewScroll.Offset = default;
+                this.UpdatePreviewSize();
+            }
+            if (e.PropertyName == nameof(MainWindowViewModel.HasArchive)) {
+                this.UpdateArchiveCommands();
+            }
         };
+        this.UpdateArchiveCommands();
+        this.UpdateRecentArchives();
+        this.UpdateDestination();
+        this.UpdatePageNumber();
+        this.Workspace.SizeChanged += (_, e) => {
+            if (e.WidthChanged) {
+                this.UpdateWorkspaceLayout();
+            }
+        };
+        DragDrop.SetAllowDrop(this.StartDropZone, true);
+        DragDrop.AddDragOverHandler(this.StartDropZone, this.StartZone_DragOver);
+        DragDrop.AddDragLeaveHandler(this.StartDropZone, (_, _) => this.StartDropZone.Classes.Remove("dropTarget"));
+        DragDrop.AddDropHandler(this.StartDropZone, this.StartZone_Drop);
         if (this.ArchiveTree.ContextMenu is { } contextMenu) {
             contextMenu.Closed += (_, _) => {
                 ArchiveNodeViewModel? node = this._contextNode;
@@ -88,6 +125,195 @@ public partial class MainWindow : Window {
             this.Opened += async (_, _) => await this.ViewModel.OpenAsync(startupArchivePath!);
         }
     }
+
+    private void UpdateArchiveCommands() {
+        bool hasArchive = this.ViewModel.HasArchive;
+        this.OcrMenuItem.IsEnabled = hasArchive;
+        this.PdfMenuItem.IsEnabled = hasArchive;
+        this.TestMenuItem.IsEnabled = hasArchive;
+        this.RefreshMenuItem.IsEnabled = hasArchive;
+    }
+
+    private void UpdateWorkspaceLayout() {
+        const double minimumPreviewWidth = 350;
+        double width = this.Workspace.Bounds.Width;
+        if (width <= 0) {
+            return;
+        }
+        bool compact = width < 1120;
+        this._compactLayout = compact;
+        var columns = this.Workspace.ColumnDefinitions;
+        columns[0].MinWidth = 180;
+        columns[0].MaxWidth = 440;
+        columns[2].MinWidth = compact ? 0 : 160;
+        columns[2].MaxWidth = 420;
+        columns[4].MinWidth = minimumPreviewWidth;
+        columns[0].Width = new GridLength(Math.Clamp(this._appSettings.TreePaneWidth, 180, 440));
+        columns[1].Width = new GridLength(compact ? 0 : 6);
+        columns[2].Width = new GridLength(compact ? 0 : Math.Clamp(this._appSettings.PagesPaneWidth, 160, 420));
+        columns[3].Width = new GridLength(6);
+        if (!compact) {
+            // Keep both saved panes usable when returning to a smaller wide window.
+            double maxPages = width - columns[0].Width.Value - minimumPreviewWidth - 12;
+            columns[2].Width = new GridLength(Math.Min(columns[2].Width.Value, maxPages));
+        }
+        Grid.SetColumn(this.PagesPane, compact ? 0 : 2);
+        this.TreeSplitter.IsVisible = !compact;
+        this.CompactTabs.IsVisible = compact;
+        this.UpdateNavigationPanes();
+    }
+
+    private void PaneSplitter_DragCompleted(object? sender, VectorEventArgs e) {
+        var columns = this.Workspace.ColumnDefinitions;
+        this._appSettings.TreePaneWidth = columns[0].Width.Value;
+        if (this._compactLayout != true) {
+            this._appSettings.PagesPaneWidth = columns[2].Width.Value;
+        }
+        this.SaveSettingsSafe();
+    }
+
+    private void NavigationTab_Changed(object? sender, RoutedEventArgs e) {
+        if (this._compactLayout.HasValue && sender is RadioButton { IsChecked: true }) {
+            this.UpdateNavigationPanes();
+        }
+    }
+
+    private void UpdateNavigationPanes() {
+        bool compact = this._compactLayout == true;
+        bool showPages = this.PagesTab.IsChecked == true;
+        this.TreePane.IsVisible = !compact || !showPages;
+        this.PagesPane.IsVisible = !compact || showPages;
+    }
+
+    private void PreviewZoom_Changed(object? sender, SelectionChangedEventArgs e) {
+        if (this.DataContext is MainWindowViewModel
+            && sender is ComboBox { SelectedItem: ComboBoxItem { Tag: "page" or "width" } }) {
+            this.PreviewScroll.Offset = default;
+        }
+        this.UpdatePreviewSize();
+    }
+
+    private void PreviewScroll_SizeChanged(object? sender, SizeChangedEventArgs e) {
+        this.UpdatePreviewSize();
+    }
+
+    private void UpdatePreviewSize() {
+        if (this.DataContext is not MainWindowViewModel { Preview: { } bitmap }) {
+            return;
+        }
+        string? zoom = (this.PreviewZoom.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (int.TryParse(zoom, out int percent)) {
+            double scale = percent / 100.0;
+            this.PreviewScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+            this.PreviewImage.Width = bitmap.PixelSize.Width * scale;
+            this.PreviewImage.Height = bitmap.PixelSize.Height * scale;
+            return;
+        }
+
+        this.PreviewScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        double width = Math.Max(0, this.PreviewScroll.Bounds.Width - 20);
+        double height = Math.Max(0, this.PreviewScroll.Bounds.Height - 20);
+        double ratio = (double)bitmap.PixelSize.Width / bitmap.PixelSize.Height;
+        if (zoom == "width") {
+            if (width / ratio > height) {
+                width = Math.Max(0, width - 18); // Leave room for a vertical scrollbar.
+            }
+        } else {
+            width = Math.Min(width, height * ratio);
+        }
+        this.PreviewImage.Width = width;
+        this.PreviewImage.Height = width / ratio;
+    }
+
+    private void UpdatePageNumber() {
+        this.PageNumber.Text = this.ViewModel.SelectedPage is { } page ? (page.PageIndex + 1).ToString() : "";
+    }
+
+    private void GoToPage_Click(object? sender, RoutedEventArgs e) => this.GoToPage();
+
+    private void PageNumber_KeyDown(object? sender, KeyEventArgs e) {
+        if (e.Key == Key.Enter) {
+            this.GoToPage();
+            e.Handled = true;
+        }
+    }
+
+    private void GoToPage() {
+        if (this.ViewModel.IsBusy) {
+            return;
+        }
+        if (!int.TryParse(this.PageNumber.Text, out int pageNumber) || !this.ViewModel.GoToPage(pageNumber)) {
+            this.ViewModel.Status = this.ViewModel.PageCount == 0 ? "В архиве нет страниц."
+                : $"Введите номер страницы от 1 до {this.ViewModel.PageCount}.";
+            return;
+        }
+        if (this.PagesPane.IsVisible && this.ViewModel.SelectedPage is { } page) {
+            this.PageList.ScrollIntoView(page);
+        }
+        this.UpdatePageNumber();
+        this.ViewModel.Status = $"Страница {pageNumber} из {this.ViewModel.PageCount}.";
+    }
+
+    private static StringComparer ArchivePathComparer => OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private void RememberArchive(string path) {
+        if (string.IsNullOrWhiteSpace(path)) {
+            return;
+        }
+        this._appSettings.RecentArchives = new[] { path }
+            .Concat(this._appSettings.RecentArchives ?? Array.Empty<string>())
+            .Where(item => !string.IsNullOrWhiteSpace(item))
+            .Distinct(ArchivePathComparer).Take(5).ToArray();
+        this.UpdateRecentArchives();
+        this.SaveSettingsSafe();
+    }
+
+    private void UpdateRecentArchives() {
+        string[] paths = this._appSettings.RecentArchives ?? Array.Empty<string>();
+        this.RecentArchives.ItemsSource = paths;
+        this.RecentPanel.IsVisible = paths.Length != 0;
+    }
+
+    private async void RecentArchive_Click(object? sender, RoutedEventArgs e) {
+        if (sender is Button { DataContext: string path } && !this.ViewModel.IsBusy) {
+            await this.ViewModel.OpenAsync(path);
+        }
+    }
+
+    private async void CreateArchive_Click(object? sender, RoutedEventArgs e) =>
+        await this.ShowCreateWizardAsync(Array.Empty<string>());
+
+    private void StartZone_DragOver(object? sender, DragEventArgs e) {
+        var files = e.DataTransfer.TryGetFiles() ?? Array.Empty<IStorageItem>();
+        bool valid = !this.ViewModel.IsBusy && !this.ViewModel.HasArchive
+            && (IsSingleDjVu(files) || IsImageImport(files) || IsSinglePdf(files));
+        e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
+        this.StartDropZone.Classes.Set("dropTarget", valid);
+        e.Handled = true;
+    }
+
+    private async void StartZone_Drop(object? sender, DragEventArgs e) {
+        e.Handled = true;
+        this.StartDropZone.Classes.Remove("dropTarget");
+        if (this.ViewModel.IsBusy || this.ViewModel.HasArchive) {
+            return;
+        }
+        IReadOnlyList<IStorageItem> files = e.DataTransfer.TryGetFiles() ?? Array.Empty<IStorageItem>();
+        if (IsSingleDjVu(files)) {
+            await this.ViewModel.OpenAsync(GetLocalPath(files[0]));
+        } else if (IsImageImport(files) || IsSinglePdf(files)) {
+            await this.ShowCreateWizardAsync(files.Select(GetLocalPath).ToArray());
+        } else {
+            this.ViewModel.Status = "Перетащите один DjVu либо источники для нового архива.";
+        }
+    }
+
+    private static bool IsSingleDjVu(IReadOnlyList<IStorageItem> files) => files.Count == 1
+        && files[0] is not IStorageFolder && IsDjVu(GetLocalPath(files[0]));
+
+    private static bool IsDjVu(string path) => Path.GetExtension(path).Equals(".djvu", StringComparison.OrdinalIgnoreCase)
+        || Path.GetExtension(path).Equals(".djv", StringComparison.OrdinalIgnoreCase);
 
     private async void OpenArchive_Click(object? sender, RoutedEventArgs e) {
         IReadOnlyList<IStorageFile> files = await this.StorageProvider.OpenFilePickerAsync(
@@ -143,7 +369,8 @@ public partial class MainWindow : Window {
             created = await this.ViewModel.CreateAsync(
                 result.Sources,
                 result.OutputPath,
-                result.Settings);
+                result.Settings,
+                confirmSkipImage: this.ConfirmSkipImage);
         }
         if (created) {
             this._appSettings.DefaultProfile = result.Settings.ProfileName;
@@ -157,6 +384,25 @@ public partial class MainWindow : Window {
         }
     }
 
+    private bool ConfirmSkipImage(string path, CancellationToken cancellationToken) {
+        return Dispatcher.UIThread.InvokeAsync(async () => {
+            cancellationToken.ThrowIfCancellationRequested();
+            var dialog = new ConfirmWindow(
+                "Не удалось прочитать изображение",
+                "Изображение повреждено или его формат не поддерживается.\n\n" + path
+                    + "\n\nПропустить файл и продолжить создание архива?",
+                yesText: "Пропустить файл",
+                cancelText: "Отменить создание");
+            using CancellationTokenRegistration registration = cancellationToken.Register(() =>
+                Dispatcher.UIThread.Post(() => {
+                    if (dialog.IsVisible) {
+                        dialog.Close(false);
+                    }
+                }));
+            return await dialog.ShowDialog<bool>(this);
+        }).GetAwaiter().GetResult();
+    }
+
     private async void AddFiles_Click(object? sender, RoutedEventArgs e) {
         await this.AddFilesToAsync(this.SelectedTargetFolder());
     }
@@ -166,16 +412,7 @@ public partial class MainWindow : Window {
     }
 
     private async void Extract_Click(object? sender, RoutedEventArgs e) {
-        var dialog = new ExtractOptionsWindow();
-        ExtractDialogResult? options = await dialog.ShowDialog<ExtractDialogResult?>(this);
-        if (options == null) {
-            return;
-        }
-        string? folder = await this.PickFolderAsync("Куда извлечь страницы");
-        if (folder == null) {
-            return;
-        }
-        await this.ViewModel.ExtractAsync(folder, options.Format, options.Options);
+        await this.RunExtractAsync(this.ViewModel.SelectedNode);
     }
 
     private async void Scan_Click(object? sender, RoutedEventArgs e) {
@@ -192,6 +429,7 @@ public partial class MainWindow : Window {
     private async void Settings_Click(object? sender, RoutedEventArgs e) {
         bool saved = await new SettingsWindow(this._appSettings).ShowDialog<bool>(this);
         if (saved) {
+            App.ApplyTheme(this._appSettings.Theme);
             this.ViewModel.ApplySettings(this._appSettings);
             this.SaveSettingsSafe();
         }
@@ -211,6 +449,43 @@ public partial class MainWindow : Window {
 
     private async void Refresh_Click(object? sender, RoutedEventArgs e) {
         await this.ViewModel.RefreshAsync();
+    }
+
+    private async void Diagnostics_Click(object? sender, RoutedEventArgs e) {
+        string text;
+        try {
+            EnvironmentReport report = DjVuEnvironment.Probe();
+            string tessdata;
+            try {
+                tessdata = TesseractOcrEngine.ResolveTessdata(this._appSettings.OcrTessdataPath);
+            } catch (DirectoryNotFoundException exception) {
+                tessdata = exception.Message;
+            }
+            string tools = string.Join(Environment.NewLine,
+                report.Tools.Select(tool => $"{tool.Name}: {tool.Path ?? "не найден"}"));
+            text = $"libdjvulibre: {(report.IsDjVuLibreAvailable ? report.DjVuLibreVersion ?? "доступна" : "не найдена")}\n"
+                + $"Native shim: {(report.IsShimAvailable ? $"ABI {report.ShimAbiVersion}" : "не найден")}\n"
+                + $"Модели OCR: {tessdata}\n\n{tools}\n\n"
+                + "Если не найдена библиотека или утилита, проверьте установку приложения и DjVuLibre. "
+                + "Для полной диагностики из терминала: dvfolio doctor.";
+        } catch (Exception exception) {
+            text = "Не удалось проверить зависимости: " + exception.Message;
+        }
+        var close = new Button { Content = "Закрыть", IsDefault = true, IsCancel = true };
+        var panel = new DockPanel { Margin = new Thickness(16), LastChildFill = true };
+        DockPanel.SetDock(close, Dock.Bottom);
+        close.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        close.Margin = new Thickness(0, 12, 0, 0);
+        panel.Children.Add(close);
+        panel.Children.Add(new ScrollViewer {
+            Content = new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+        });
+        var dialog = new Window {
+            Title = "Диагностика", Width = 620, Height = 410, MinWidth = 360, MinHeight = 250,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel,
+        };
+        close.Click += (_, _) => dialog.Close();
+        await dialog.ShowDialog(this);
     }
 
     private void ArchiveTree_PointerPressed(object? sender, PointerPressedEventArgs e) {
@@ -264,7 +539,8 @@ public partial class MainWindow : Window {
         TreeViewItem? targetItem = FindTreeItem(e.Source);
         ArchiveNodeViewModel? target = targetItem?.DataContext as ArchiveNodeViewModel;
         bool internalDrag = e.DataTransfer.Contains(NodePathFormat);
-        bool externalFiles = e.DataTransfer.Contains(DataFormat.File);
+        var files = e.DataTransfer.TryGetFiles() ?? Array.Empty<IStorageItem>();
+        bool externalFiles = IsImageImport(files) || IsSinglePdf(files);
         DragDropEffects effects = DragDropEffects.None;
         if (internalDrag) {
             string? sourcePath = e.DataTransfer.TryGetValue(NodePathFormat);
@@ -285,6 +561,8 @@ public partial class MainWindow : Window {
             return;
         }
 
+        this._dropDestination = externalFiles ? FormatDestination(TargetFolder(target)) : null;
+        this.UpdateDestination();
         this.SetDropTarget(target, targetItem);
     }
 
@@ -313,6 +591,8 @@ public partial class MainWindow : Window {
     }
 
     private void ClearDropTarget() {
+        this._dropDestination = null;
+        this.UpdateDestination();
         this._expandTimer.Stop();
         this._expandItem = null;
         if (this._dropTarget != null) {
@@ -358,22 +638,22 @@ public partial class MainWindow : Window {
         }
 
         IReadOnlyList<IStorageItem> files = e.DataTransfer.TryGetFiles() ?? Array.Empty<IStorageItem>();
-        if (files.Count == 0) {
+        if (this.ViewModel.IsBusy || !this.ViewModel.HasArchive) {
             return;
         }
-        string? folder = target == null
-            ? null
-            : target.IsFolder
-                ? target.Path
-                : target.Node.Parent?.Path;
-        string[] sources = files
-            .Select(GetLocalPath)
-            .Where(IsSupportedImage)
-            .ToArray();
-        if (sources.Length != 0) {
-            await this.ViewModel.AddToFolderAsync(sources, folder);
+        string? folder = TargetFolder(target);
+        if (IsSinglePdf(files)) {
+            await this.ViewModel.AddPdfAsync(GetLocalPath(files[0]), folder);
+        } else if (IsImageImport(files)) {
+            await this.ViewModel.AddToFolderAsync(files.Select(GetLocalPath).ToArray(), folder);
         }
     }
+
+    private static bool IsImageImport(IReadOnlyList<IStorageItem> files) => files.Count != 0
+        && files.All(item => item is IStorageFolder || IsSupportedImage(GetLocalPath(item)));
+
+    private static bool IsSinglePdf(IReadOnlyList<IStorageItem> files) => files.Count == 1
+        && files[0] is not IStorageFolder && IsPdf(GetLocalPath(files[0]));
 
     private static ArchiveNodeViewModel? FindNode(object? source) {
         return FindTreeItem(source)?.DataContext as ArchiveNodeViewModel;
@@ -478,8 +758,7 @@ public partial class MainWindow : Window {
     }
 
     private async void Ocr_Click(object? sender, RoutedEventArgs e) {
-        ArchiveNodeViewModel? node = this.ViewModel.SelectedNode;
-        await this.RunOcrAsync(node?.Path, node);
+        await this.RunOcrAsync(this.ViewModel.SelectedNode);
     }
 
     private async void OcrNode_Click(object? sender, RoutedEventArgs e) {
@@ -487,12 +766,11 @@ public partial class MainWindow : Window {
         if (node == null) {
             return;
         }
-        await this.RunOcrAsync(node.Path, node);
+        await this.RunOcrAsync(node);
     }
 
     private async void ExportPdf_Click(object? sender, RoutedEventArgs e) {
-        ArchiveNodeViewModel? node = this.ViewModel.SelectedNode;
-        await this.RunExportPdfAsync(node?.Path, node);
+        await this.RunExportPdfAsync(this.ViewModel.SelectedNode);
     }
 
     private async void ExportPdfNode_Click(object? sender, RoutedEventArgs e) {
@@ -500,7 +778,7 @@ public partial class MainWindow : Window {
         if (node == null) {
             return;
         }
-        await this.RunExportPdfAsync(node.Path, node);
+        await this.RunExportPdfAsync(node);
     }
 
     private async void Rename_Click(object? sender, RoutedEventArgs e) {
@@ -526,20 +804,22 @@ public partial class MainWindow : Window {
     }
 
     private async void ExtractNode_Click(object? sender, RoutedEventArgs e) {
-        ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null) {
-            return;
+        if (this.CurrentContextNode() is { } node) {
+            await this.RunExtractAsync(node);
         }
-        ExtractDialogResult? options = await new ExtractOptionsWindow()
+    }
+
+    private async Task RunExtractAsync(ArchiveNodeViewModel? node) {
+        ExtractDialogResult? options = await new ExtractOptionsWindow(DescribeScope(node))
             .ShowDialog<ExtractDialogResult?>(this);
         if (options == null) {
             return;
         }
         string? folder = await this.PickFolderAsync("Куда извлечь страницы");
-        if (folder == null || !this.IsCurrentTreeNode(node)) {
+        if (folder == null || (node != null && !this.IsCurrentTreeNode(node))) {
             return;
         }
-        await this.ViewModel.ExtractAsync(folder, options.Format, options.Options, node.Path);
+        await this.ViewModel.ExtractAsync(folder, options.Format, options.Options, node?.Path);
     }
 
     private async Task RemoveContextNodeAsync(bool keepPages) {
@@ -557,10 +837,26 @@ public partial class MainWindow : Window {
         }
     }
 
-    private string? SelectedTargetFolder() {
-        ArchiveNodeViewModel? node = this.ViewModel.SelectedNode;
-        return node == null ? null : node.IsFolder ? node.Path : node.Node.Parent?.Path;
+    private string? SelectedTargetFolder() => TargetFolder(this.ViewModel.SelectedNode);
+
+    private static string? TargetFolder(ArchiveNodeViewModel? node) => node?.IsFolder == true ? node.Path : node?.Node.Parent?.Path;
+
+    private static string FormatDestination(string? path) => string.IsNullOrEmpty(path)
+        ? "Добавить в: корень архива" : "Добавить в: Архив / " + path.Replace("/", " / ");
+
+    private void UpdateDestination() {
+        string label = this._dropDestination ?? FormatDestination(this.SelectedTargetFolder());
+        this.DestinationText.Text = label;
+        ToolTip.SetTip(this.DestinationText, label);
     }
+
+    private static string? DescribeScope(ArchiveNodeViewModel? node) => node switch {
+        null => null,
+        { IsFolder: true } => $"Папка «{node.Path}» · страниц: {CountPages(node)}",
+        _ => $"Страница {node.PageIndex + 1} · {node.Name}",
+    };
+
+    private static int CountPages(ArchiveNodeViewModel node) => node.IsFolder ? node.Children.Sum(CountPages) : 1;
 
     private ArchiveNodeViewModel? CurrentContextNode() {
         ArchiveNodeViewModel? node = this._contextNode;
@@ -597,7 +893,7 @@ public partial class MainWindow : Window {
         if (contextNode != null && !this.IsCurrentTreeNode(contextNode)) {
             return;
         }
-        IReadOnlyList<string> sources = await this.PickFilesAsync("Добавить изображения");
+        IReadOnlyList<string> sources = await this.PickFilesAsync("Добавить изображения · " + FormatDestination(folderPath));
         if (sources.Count != 0
             && (contextNode == null || this.IsCurrentTreeNode(contextNode))) {
             await this.ViewModel.AddToFolderAsync(sources, folderPath);
@@ -611,7 +907,7 @@ public partial class MainWindow : Window {
         if (contextNode != null && !this.IsCurrentTreeNode(contextNode)) {
             return;
         }
-        string? folder = await this.PickFolderAsync("Добавить папку");
+        string? folder = await this.PickFolderAsync("Добавить папку · " + FormatDestination(folderPath));
         if (folder != null
             && (contextNode == null || this.IsCurrentTreeNode(contextNode))) {
             await this.ViewModel.AddToFolderAsync(new[] { folder }, folderPath);
@@ -625,16 +921,14 @@ public partial class MainWindow : Window {
         if (contextNode != null && !this.IsCurrentTreeNode(contextNode)) {
             return;
         }
-        string? pdf = await this.PickPdfAsync("Добавить PDF");
+        string? pdf = await this.PickPdfAsync("Добавить PDF · " + FormatDestination(folderPath));
         if (pdf != null
             && (contextNode == null || this.IsCurrentTreeNode(contextNode))) {
             await this.ViewModel.AddPdfAsync(pdf, folderPath);
         }
     }
 
-    private async Task RunOcrAsync(
-        string? nodePath,
-        ArchiveNodeViewModel? targetNode = null) {
+    private async Task RunOcrAsync(ArchiveNodeViewModel? targetNode) {
 
         if (!this.ViewModel.HasArchive) {
             this.ViewModel.Status = "Сначала откройте архив.";
@@ -643,20 +937,20 @@ public partial class MainWindow : Window {
         if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
             return;
         }
-        OcrDialogResult? result = await new OcrWindow(this._appSettings)
+        OcrDialogResult? result = await new OcrWindow(this._appSettings, DescribeScope(targetNode))
             .ShowDialog<OcrDialogResult?>(this);
         if (result == null
             || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
             return;
         }
-        string? effectivePath = targetNode?.Path ?? nodePath;
+        string? effectivePath = result.AllPages ? null : targetNode?.Path;
         var options = new OcrOptions {
             Language = result.Language,
             TessdataPath = result.TessdataPath,
             ReplaceExisting = result.ReplaceExisting,
-            NodePath = result.AllPages ? null : effectivePath,
+            NodePath = effectivePath,
         };
-        bool success = await this.ViewModel.OcrAsync(options, result.AllPages ? null : effectivePath);
+        bool success = await this.ViewModel.OcrAsync(options, effectivePath);
         if (success) {
             this._appSettings.OcrLanguage = result.Language;
             this._appSettings.OcrTessdataPath = result.TessdataPath;
@@ -665,9 +959,7 @@ public partial class MainWindow : Window {
         }
     }
 
-    private async Task RunExportPdfAsync(
-        string? nodePath,
-        ArchiveNodeViewModel? targetNode = null) {
+    private async Task RunExportPdfAsync(ArchiveNodeViewModel? targetNode) {
 
         if (!this.ViewModel.HasArchive) {
             this.ViewModel.Status = "Сначала откройте архив.";
@@ -676,7 +968,7 @@ public partial class MainWindow : Window {
         if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
             return;
         }
-        ExportPdfDialogResult? result = await new ExportPdfWindow()
+        ExportPdfDialogResult? result = await new ExportPdfWindow(DescribeScope(targetNode))
             .ShowDialog<ExportPdfDialogResult?>(this);
         if (result == null
             || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
@@ -697,7 +989,7 @@ public partial class MainWindow : Window {
         }
         await this.ViewModel.ExportPdfAsync(
             file.Path.LocalPath,
-            result.AllPages ? null : targetNode?.Path ?? nodePath,
+            result.AllPages ? null : targetNode?.Path,
             result.AllPages,
             result.IncludeTextLayer);
     }
@@ -715,7 +1007,7 @@ public partial class MainWindow : Window {
     }
 
     private static bool IsPdf(string path) {
-        return string.Equals(
+        return !Directory.Exists(path) && string.Equals(
             System.IO.Path.GetExtension(path),
             ".pdf",
             StringComparison.OrdinalIgnoreCase);

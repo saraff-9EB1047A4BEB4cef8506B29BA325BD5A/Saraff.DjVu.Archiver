@@ -72,6 +72,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     [ObservableProperty]
     private bool canCancel;
 
+    [ObservableProperty]
+    private bool hasDependencyError;
+
     public bool HasArchive => this._session.HasArchive;
 
     public string TargetFolderPath {
@@ -122,19 +125,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         IReadOnlyList<string> sources,
         string outputPath,
         ArchiveCreationSettings settings,
-        CancellationToken cancellationToken = default) {
+        CancellationToken cancellationToken = default,
+        Func<string, CancellationToken, bool>? confirmSkipImage = null) {
 
         return await this.RunAsync(
             "Создание архива...",
             async (operationToken, progress) => {
-                await this._session.CreateAsync(
+                ArchiveCreationResult result = await this._session.CreateAsync(
                     sources,
                     outputPath,
                     settings,
                     operationToken,
-                    progress);
+                    progress,
+                    confirmSkipImage);
                 this.Rebuild();
-                this.Status = "Создан: " + outputPath;
+                this.Status = result.SkippedSourceCount == 0
+                    ? "Создан: " + outputPath
+                    : $"Создан: {outputPath}. Пропущено файлов: {result.SkippedSourceCount}.";
             },
             cancellationToken);
     }
@@ -369,6 +376,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
 
     public void CancelOperation() {
         this._operationCancellation?.Cancel();
+        if (this.IsBusy) {
+            this.CanCancel = false;
+            this.ProgressText = "Отмена операции…";
+        }
+    }
+
+    public bool GoToPage(int pageNumber) {
+        if (pageNumber < 1 || pageNumber > this.PageCount) {
+            return false;
+        }
+        PageItemViewModel? page = this.Pages.FirstOrDefault(item => item.PageIndex == pageNumber - 1);
+        if (page == null) {
+            return false;
+        }
+        this.SelectedPage = page;
+        this.SyncNodeFromPage(page);
+        return true;
     }
 
     public void Dispose() {
@@ -469,26 +493,29 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             return;
         }
 
+        Bitmap? previous = this.Preview;
+        this.Preview = null;
+        previous?.Dispose();
+        this.PageInfo = "Загрузка страницы " + (page.PageIndex + 1) + "…";
         int generation = this._generation;
         var cancellation = new CancellationTokenSource();
         this._previewCancellation = cancellation;
         try {
-            Bitmap? bitmap = await this._session.RenderPreviewAsync(
+            Bitmap bitmap = await this._session.RenderPageAsync(
                 page.PageIndex,
-                1400,
                 cancellation.Token);
             if (cancellation.IsCancellationRequested
                 || generation != this._generation) {
-                bitmap?.Dispose();
+                bitmap.Dispose();
                 return;
             }
-            Bitmap? previous = this.Preview;
             this.Preview = bitmap;
-            previous?.Dispose();
             this.PageInfo = page.Path;
         } catch (OperationCanceledException) {
         } catch (Exception exception) {
-            this.PageInfo = exception.Message;
+            if (!cancellation.IsCancellationRequested && generation == this._generation) {
+                this.PageInfo = exception.Message;
+            }
         }
     }
 
@@ -499,7 +526,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             }
             page.IsThumbnailLoading = true;
             try {
-                Bitmap? bitmap = await this._session.RenderPreviewAsync(
+                Bitmap? bitmap = await this._session.RenderThumbnailAsync(
                     page.PageIndex,
                     120,
                     cancellationToken);
@@ -593,6 +620,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             return false;
         }
         this.IsBusy = true;
+        this.HasDependencyError = false;
         this.CanCancel = true;
         this.IsProgressIndeterminate = true;
         this.ProgressValue = 0;
@@ -606,10 +634,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         this._operationCancellation = cancellation;
         int generation = ++this._operationGeneration;
         var progress = new Progress<ArchiveProgress>(report => {
-            if (generation != this._operationGeneration) {
+            if (generation != this._operationGeneration || !this.IsBusy || cancellation.IsCancellationRequested) {
                 return;
             }
-            this.ProgressText = report.Message ?? report.Stage;
+            string stage = report.Stage switch {
+                "encode" => "Кодирование файлов",
+                "pages" => "Подготовка страниц",
+                "read" => "Чтение страниц",
+                "write" => "Запись страниц",
+                "text" => "Запись текстового слоя",
+                "ocr" => "Распознавание",
+                "extract" => "Извлечение файлов",
+                _ => message.TrimEnd('.'),
+            };
+            this.ProgressText = report.Total > 0 ? $"{stage} · {report.Current} из {report.Total}" : stage;
+            if (!string.IsNullOrWhiteSpace(report.Message)) {
+                this.ProgressText += " · " + report.Message;
+            }
             if (report.Total > 0) {
                 this.IsProgressIndeterminate = false;
                 this.ProgressMaximum = Math.Max(1, report.Total);
@@ -627,6 +668,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this.Status = "Отменено.";
             return false;
         } catch (Exception exception) {
+            this.HasDependencyError = IsDependencyError(exception);
             this.Status = "Ошибка: " + exception.Message;
             return false;
         } finally {
@@ -639,5 +681,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             }
             cancellation.Dispose();
         }
+    }
+
+    private static bool IsDependencyError(Exception? exception) {
+        for (; exception != null; exception = exception.InnerException) {
+            if (exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
+                || exception is System.ComponentModel.Win32Exception { NativeErrorCode: 2 }
+                || (exception is System.IO.DirectoryNotFoundException && exception.Message.Contains("tessdata", StringComparison.OrdinalIgnoreCase))
+                || (exception is System.IO.FileNotFoundException && exception.Message.Contains(".traineddata", StringComparison.OrdinalIgnoreCase))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

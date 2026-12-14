@@ -25,6 +25,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 PrivilegesRequired=lowest
 WizardStyle=modern
+SetupIconFile=..\src\Saraff.DjVu.Archiver.App\Assets\DjVuFolio.ico
 UninstallDisplayIcon={app}\DjVuFolio\DjVuFolio.exe
 
 [Languages]

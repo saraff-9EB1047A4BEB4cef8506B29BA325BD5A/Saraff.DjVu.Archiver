@@ -16,8 +16,11 @@ public partial class OcrWindow : Window {
         : this(new AppSettings()) {
     }
 
-    public OcrWindow(AppSettings settings) {
+    public OcrWindow(AppSettings settings, string? scopeLabel = null) {
         this.InitializeComponent();
+        this.ScopeSelectedLabel.Text = scopeLabel;
+        this.ScopeAll.IsChecked = scopeLabel is null;
+        this.ScopeAll.IsVisible = scopeLabel is not null;
         this.LanguageBox.Text = settings.OcrLanguage;
         this.TessdataBox.Text = settings.OcrTessdataPath ?? "";
         this.ReplaceBox.IsChecked = settings.OcrReplaceExisting;

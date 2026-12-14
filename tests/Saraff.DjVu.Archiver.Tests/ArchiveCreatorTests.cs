@@ -92,6 +92,74 @@ public sealed class ArchiveCreatorTests {
     }
 
     [SkippableFact]
+    public void Create_SkipsUnreadableImageAndRemovesItsEmptyFolders() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+
+        using var temp = new TempDirectory();
+        string input = Directory.CreateDirectory(Path.Combine(temp.Root, "input")).FullName;
+        string badFolder = Directory.CreateDirectory(Path.Combine(input, "empty", "nested")).FullName;
+        string badPath = Path.Combine(badFolder, "bad.jpg");
+        File.WriteAllBytes(badPath, new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 });
+        string goodPath = Path.Combine(input, "good.png");
+        using (var bitmap = new SKBitmap(32, 32)) {
+            bitmap.Erase(SKColors.White);
+            using SKImage image = SKImage.FromBitmap(bitmap);
+            using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(goodPath, data.ToArray());
+        }
+        string output = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = true, Recursive = true, PreserveHierarchy = true };
+        request.Sources.Add(input);
+        var prompted = new List<string>();
+
+        ArchiveCreationResult result = ArchiveCreator.Create(ImportPlanner.Create(request), output,
+            new ArchiveCreationOptions {
+                ConfirmSkipImage = (path, _) => {
+                    prompted.Add(path);
+                    return true;
+                },
+            });
+
+        Assert.Equal(badPath, Assert.Single(prompted));
+        Assert.Equal(1, result.PageCount);
+        Assert.Equal(1, result.SkippedSourceCount);
+        Assert.Contains(result.Warnings, warning => warning.Contains(badPath, StringComparison.Ordinal));
+        ArchiveInfo archive = ArchiveInspector.Read(output);
+        Assert.Null(archive.Tree.FindFolder("input/empty"));
+        ArchivePage page = Assert.Single(archive.Tree.EnumeratePages());
+        Assert.Equal("input/good.png", page.Path);
+        Assert.Equal(0, page.PageIndex);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Create_UnreadableOnlySource_DoesNotOverwriteOutput(bool? skip) {
+        using var temp = new TempDirectory();
+        string badPath = Path.Combine(temp.Root, "bad.jpg");
+        File.WriteAllBytes(badPath, new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 });
+        string output = Path.Combine(temp.Root, "archive.djvu");
+        File.WriteAllText(output, "existing archive");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(badPath);
+        var options = new ArchiveCreationOptions {
+            ConfirmSkipImage = skip.HasValue ? (_, _) => skip.Value : null,
+        };
+
+        Exception? error = Record.Exception(() => ArchiveCreator.Create(ImportPlanner.Create(request), output, options));
+
+        if (skip == null) {
+            Assert.IsAssignableFrom<NotSupportedException>(error);
+        } else if (skip.Value) {
+            Assert.IsType<InvalidDataException>(error);
+        } else {
+            Assert.IsType<OperationCanceledException>(error);
+        }
+        Assert.Equal("existing archive", File.ReadAllText(output));
+    }
+
+    [SkippableFact]
     public void Create_ColorPngSource_ProducesPage() {
         EnvironmentReport environment = DjVuEnvironment.Probe();
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");

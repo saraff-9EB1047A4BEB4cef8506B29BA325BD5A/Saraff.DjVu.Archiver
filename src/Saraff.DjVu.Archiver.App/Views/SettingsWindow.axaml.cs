@@ -18,6 +18,8 @@ public partial class SettingsWindow : Window {
     public SettingsWindow(AppSettings settings) {
         this.InitializeComponent();
         this._settings = settings;
+        this.ThemeBox.SelectedItem = this.ThemeBox.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => Equals(item.Tag, settings.Theme)) ?? this.ThemeBox.Items[0];
         this.ProfileBox.ItemsSource = CompressionProfileStore.Shared.All;
         this.ProfileBox.SelectedItem = CompressionProfileStore.Shared.All.FirstOrDefault(
             profile => string.Equals(profile.Name, settings.DefaultProfile, StringComparison.OrdinalIgnoreCase))
@@ -55,6 +57,7 @@ public partial class SettingsWindow : Window {
     }
 
     private void Save_Click(object? sender, RoutedEventArgs e) {
+        this._settings.Theme = (this.ThemeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system";
         CompressionProfile profile = this.ProfileBox.SelectedItem as CompressionProfile
             ?? CompressionProfileStore.Shared.Get("auto");
         this._settings.DefaultProfile = profile.Name;

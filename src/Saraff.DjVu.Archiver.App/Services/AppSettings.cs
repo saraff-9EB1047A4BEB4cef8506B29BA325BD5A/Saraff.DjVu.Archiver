@@ -7,6 +7,8 @@ namespace Saraff.DjVu.Archiver.App.Services;
 
 public sealed class AppSettings {
 
+    public string Theme { get; set; } = "system";
+
     public string DefaultProfile { get; set; } = "auto";
 
     public bool IncludeRootFolder { get; set; } = true;
@@ -16,6 +18,12 @@ public sealed class AppSettings {
     public bool PreserveHierarchy { get; set; } = true;
 
     public string? LastOutputDirectory { get; set; }
+
+    public string[] RecentArchives { get; set; } = Array.Empty<string>();
+
+    public double TreePaneWidth { get; set; } = 260;
+
+    public double PagesPaneWidth { get; set; } = 240;
 
     public int CreateDpi { get; set; }
 

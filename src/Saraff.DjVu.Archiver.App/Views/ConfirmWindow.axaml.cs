@@ -9,10 +9,16 @@ public partial class ConfirmWindow : Window {
         this.InitializeComponent();
     }
 
-    public ConfirmWindow(string title, string message)
+    public ConfirmWindow(string title, string message, string? yesText = null, string? cancelText = null)
         : this() {
         this.Title = title;
         this.MessageText.Text = message;
+        if (yesText != null) {
+            this.YesButton.Content = yesText;
+        }
+        if (cancelText != null) {
+            this.CancelButton.Content = cancelText;
+        }
     }
 
     private void Yes_Click(object? sender, RoutedEventArgs e) {
