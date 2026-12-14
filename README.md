@@ -69,6 +69,31 @@ Windows-сборка CLI (TwainAux):
 dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --list --backend twain-aux
 ```
 
+## Интеграция с системой
+
+Контекстное меню Проводника (папки, фон папки, изображения, PDF, `.djvu`)
+и ассоциация `.djvu`/`.djv` регистрируются в профиле текущего пользователя:
+
+```text
+dvfolio integrate install
+dvfolio integrate status
+dvfolio integrate uninstall
+dvfolio integrate open-default-apps
+```
+
+- `--app <path>` задаёт путь к `DjVuFolio.exe`/`DjVuFolio`, если его не удалось
+  найти рядом с `dvfolio`;
+- `--no-context-menu`, `--no-assoc` отключают соответствующую часть;
+- пункты меню вызывают GUI с `--create <path>` (мастер создания) или
+  `--create-quick <path>` (создать `.djvu` рядом с источником); повторный
+  запуск передаёт запрос уже открытому окну;
+- Windows 10/11 не позволяют тихо менять приложение по умолчанию: установщик
+  и `integrate install` регистрируют ProgID и пункт «Открыть с помощью», а
+  назначение по умолчанию выполняется через «Настройки → Интеграция с
+  системой → Приложение по умолчанию…»;
+- на Linux создаются `.desktop`-файл с `image/vnd.djvu;image/vnd.djvu+multipage`,
+  сервисное меню Dolphin и скрипты Nautilus.
+
 ## PDF, OCR и экспорт в PDF
 
 ```text
@@ -91,7 +116,9 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 - асинхронные миниатюры и предпросмотр;
 - прогресс и отмена операций;
 - настройки в `%AppData%/SARAFF/DjVuFolio/settings.json`;
-- пользовательские профили сжатия в `%AppData%/SARAFF/DjVuFolio/profiles.json`.
+- пользовательские профили сжатия в `%AppData%/SARAFF/DjVuFolio/profiles.json`;
+- интеграция с системой: контекстное меню для файлов/папок и ассоциация
+  `.djvu`/`.djv` (CLI `dvfolio integrate`, установщик и настройки UI).
 
 ## Ограничения
 
@@ -102,7 +129,10 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 - пользовательские профили сжатия хранятся в `profiles.json` и
   редактируются в окне «Настройки → Профили...»;
 - отмена сканирования удаляет уже полученные временные страницы;
-- при редактировании документ пересобирается целиком.
+- при редактировании документ пересобирается целиком;
+- Windows 11 показывает пункты реестра в «Показать дополнительные параметры»;
+  классические команды получают один элемент, а Linux-действия Dolphin
+  передают весь выбор (для быстрого создания берётся первый источник).
 
 ## Издания и поддержка
 

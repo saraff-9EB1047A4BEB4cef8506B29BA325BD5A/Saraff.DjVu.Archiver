@@ -2,8 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.SettingsWindow"
         Title="Настройки"
-        Width="560"
-        Height="620"
+        Width="620"
+        Height="780"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="*,Auto" Margin="16">
@@ -67,6 +67,17 @@
           <TextBox x:Name="OcrTessdataBox" Grid.Row="1" Grid.Column="2" Watermark="пусто — tessdata приложения" />
         </Grid>
         <CheckBox x:Name="OcrReplaceBox" Content="OCR: заменять существующий текстовый слой" />
+
+        <TextBlock Text="Интеграция с системой" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <StackPanel Spacing="6">
+          <CheckBox x:Name="ContextMenuCheck" Content="Контекстное меню Проводника (файлы и папки)" />
+          <CheckBox x:Name="FileAssociationCheck" Content="Связать файлы .djvu/.djv с DjVuFolio" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button x:Name="DefaultAppButton" Content="Приложение по умолчанию…" Click="DefaultApp_Click" />
+            <TextBlock x:Name="IntegrationStatusText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
+          </StackPanel>
+          <TextBlock x:Name="IntegrationErrorText" TextWrapping="Wrap" IsVisible="False" />
+        </StackPanel>
 
         <TextBlock Text="Файл настроек" FontWeight="SemiBold" Margin="0,8,0,0" />
         <TextBox x:Name="SettingsPathBox" IsReadOnly="True" />

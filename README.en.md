@@ -68,6 +68,27 @@ Windows CLI build (TwainAux):
 dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --list --backend twain-aux
 ```
 
+## Shell integration
+
+Explorer context menu entries (files, folders, folder background, `.djvu`)
+and `.djvu`/`.djv` association are registered per user:
+
+```text
+dvfolio integrate install
+dvfolio integrate status
+dvfolio integrate uninstall
+dvfolio integrate open-default-apps
+```
+
+`--app <path>` overrides the GUI executable path; `--no-context-menu` and
+`--no-assoc` toggle individual parts. Menu commands launch the GUI with
+`--create <path>` or `--create-quick <path>`, and a second launch forwards the
+request to the running window. Windows protects the default app choice, so the
+default handler is selected via Settings → System integration → Default app or
+Windows Settings. On Linux a `.desktop` file with
+`image/vnd.djvu;image/vnd.djvu+multipage`, a Dolphin service menu and Nautilus
+scripts are created.
+
 ## PDF, OCR and PDF export
 
 ```text
@@ -90,7 +111,9 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 - asynchronous thumbnails and preview;
 - operation progress and cancellation;
 - settings in `%AppData%/SARAFF/DjVuFolio/settings.json`;
-- user compression profiles in `%AppData%/SARAFF/DjVuFolio/profiles.json`.
+- user compression profiles in `%AppData%/SARAFF/DjVuFolio/profiles.json`;
+- shell integration: context menu for files/folders and `.djvu`/`.djv`
+  association (`dvfolio integrate`, installer and UI settings).
 
 ## Limitations
 
@@ -101,7 +124,10 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 - user compression profiles are stored in `profiles.json` and edited in
   "Settings → Profiles...";
 - cancelling a scan deletes already acquired temporary pages;
-- editing a document rebuilds it completely.
+- editing a document rebuilds it completely;
+- Windows 11 shows registry context-menu verbs under "Show more options";
+  multi-selection uses the first source for classic single-item verbs (Linux
+  Dolphin actions pass the selection).
 
 ## Editions and support
 

@@ -20,7 +20,12 @@ ln -sfn "$APP_DIR/dvfolio/dvfolio" /usr/local/bin/dvfolio
 if [ -f "$SOURCE_DIR/SARAFF.DjVuFolio.desktop" ]; then
     install -m 644 "$SOURCE_DIR/SARAFF.DjVuFolio.desktop" /usr/share/applications/SARAFF.DjVuFolio.desktop
 fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
 
-echo "SARAFF DjVuFolio installed to $APP_DIR"
+echo "SARAFF DjVu Folio installed to $APP_DIR"
 echo "Run: djvufolio [archive.djvu]"
 echo "CLI: dvfolio doctor"
+echo "Per-user context menu and .djvu association: dvfolio integrate install"
+echo "  (run as your desktop user, not with sudo)"

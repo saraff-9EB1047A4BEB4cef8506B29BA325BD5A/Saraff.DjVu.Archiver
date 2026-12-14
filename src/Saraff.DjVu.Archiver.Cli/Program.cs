@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Compression;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Integration;
 using Saraff.DjVu.Archiver.Runtime;
 using Saraff.DjVu.Archiver.Scanning;
 using Saraff.DjVu.Archiver.Scanning.TwainX;
@@ -85,6 +86,7 @@ internal static class Program {
             "scan" => ScanCommand(args.Skip(1).ToArray()),
             "ocr" => OcrCommand(args.Skip(1).ToArray()),
             "export-pdf" => ExportPdfCommand(args.Skip(1).ToArray()),
+            "integrate" => IntegrateCommand(args.Skip(1).ToArray()),
             "tree" => Tree(args.Skip(1).ToArray()),
             "plan" => Plan(args.Skip(1).ToArray()),
             _ => UnknownCommand(args[0]),
@@ -911,6 +913,188 @@ internal static class Program {
         return 0;
     }
 
+    private static int IntegrateCommand(string[] args) {
+        string action = args.Length == 0 ? "status" : args[0].ToLowerInvariant();
+        if (action is not ("install" or "uninstall" or "status" or "open-default-apps")) {
+            Console.Error.WriteLine(
+                "Использование: dvfolio integrate install|uninstall|status|open-default-apps "
+                + "[--app <path>] [--context-menu|--no-context-menu] [--assoc|--no-assoc] [--json]");
+            return 2;
+        }
+
+        ShellIntegration integration = ShellIntegration.CreateDefault();
+        if (!integration.IsSupported) {
+            Console.Error.WriteLine("Интеграция с системой не поддерживается на этой платформе.");
+            return 3;
+        }
+
+        ParsedArguments parsed = ParsedArguments.Parse(args.Skip(1).ToArray());
+        bool json = parsed.Has("--json");
+        if (action == "open-default-apps") {
+            if (!integration.OpenDefaultAppsSettings()) {
+                Console.Error.WriteLine("Не удалось открыть параметры приложений по умолчанию.");
+                return 3;
+            }
+            if (json) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    platform = integration.Platform,
+                    opened = true,
+                }, JsonOptions));
+            } else {
+                Console.Out.WriteLine("Открыты параметры приложений по умолчанию.");
+            }
+            return 0;
+        }
+
+        string? appPath = parsed.GetValue("--app");
+        if (action == "uninstall") {
+            ShellIntegrationOptions uninstallOptions = BuildIntegrationOptions(appPath, allowMissing: true);
+            integration.Uninstall(uninstallOptions);
+            return PrintIntegrationStatus(integration, uninstallOptions, json, "Интеграция удалена.");
+        }
+        if (action == "install") {
+            ShellIntegrationOptions installOptions = BuildIntegrationOptions(appPath, allowMissing: false);
+            bool contextMenu = parsed.Has("--context-menu") || !parsed.Has("--no-context-menu");
+            bool fileAssociation = parsed.Has("--assoc")
+                || parsed.Has("--file-association")
+                || !parsed.Has("--no-assoc");
+            integration.Install(installOptions, contextMenu, fileAssociation);
+            return PrintIntegrationStatus(integration, installOptions, json, "Интеграция обновлена.");
+        }
+
+        ShellIntegrationOptions statusOptions = BuildIntegrationOptions(appPath, allowMissing: true);
+        return PrintIntegrationStatus(integration, statusOptions, json, null);
+    }
+
+    private static int PrintIntegrationStatus(
+        ShellIntegration integration,
+        ShellIntegrationOptions options,
+        bool json,
+        string? message) {
+
+        ShellIntegrationStatus status = integration.GetStatus(options);
+        if (json) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                product = ProductName,
+                platform = integration.Platform,
+                supported = status.IsSupported,
+                contextMenu = status.ContextMenuInstalled,
+                fileAssociation = status.FileAssociationInstalled,
+                matchesCurrentExecutable = status.MatchesCurrentExecutable,
+                registeredExecutable = status.RegisteredExecutablePath,
+                executable = string.IsNullOrWhiteSpace(options.ExecutablePath) ? null : options.ExecutablePath,
+                message,
+            }, JsonOptions));
+            return status.IsSupported ? 0 : 3;
+        }
+
+        if (!string.IsNullOrEmpty(message)) {
+            Console.Out.WriteLine(message);
+        }
+        Console.Out.WriteLine("Платформа: " + integration.Platform);
+        Console.Out.WriteLine("Контекстное меню: " + (status.ContextMenuInstalled ? "установлено" : "не установлено"));
+        Console.Out.WriteLine("Ассоциация .djvu: " + (status.FileAssociationInstalled ? "установлена" : "не установлена"));
+        if (!string.IsNullOrWhiteSpace(status.RegisteredExecutablePath)) {
+            Console.Out.WriteLine("Зарегистрированное приложение: " + status.RegisteredExecutablePath);
+        }
+        if (!string.IsNullOrWhiteSpace(options.ExecutablePath)) {
+            Console.Out.WriteLine("Текущее приложение: " + options.ExecutablePath);
+            if (!status.MatchesCurrentExecutable) {
+                Console.Out.WriteLine(
+                    "Записи указывают на другой путь — выполните integrate install для обновления.");
+            }
+        }
+        return status.IsSupported ? 0 : 3;
+    }
+
+    private static ShellIntegrationOptions BuildIntegrationOptions(string? appPath, bool allowMissing) {
+        string? executable = ResolveApplicationPath(appPath);
+        if (executable == null) {
+            if (allowMissing) {
+                return new ShellIntegrationOptions();
+            }
+            throw new ArgumentException(
+                "Не найдено приложение DjVuFolio рядом с dvfolio. "
+                + "Укажите путь: dvfolio integrate install --app <DjVuFolio.exe>.");
+        }
+        string? iconPath = FindApplicationIcon(executable);
+        return new ShellIntegrationOptions {
+            ExecutablePath = executable,
+            IconPath = iconPath,
+        };
+    }
+
+    private static string? ResolveApplicationPath(string? explicitPath) {
+        if (!string.IsNullOrWhiteSpace(explicitPath)) {
+            string fullPath = Path.GetFullPath(explicitPath!);
+            if (Directory.Exists(fullPath)) {
+                fullPath = Path.Combine(
+                    fullPath,
+                    OperatingSystem.IsWindows()
+                        ? ShellIntegrationOptions.ApplicationFileName
+                        : "DjVuFolio");
+            }
+            if (!File.Exists(fullPath)) {
+                throw new ArgumentException("Приложение не найдено: " + fullPath);
+            }
+            return fullPath;
+        }
+
+        string baseDirectory = AppContext.BaseDirectory;
+        string[] fileNames = OperatingSystem.IsWindows()
+            ? new[] { ShellIntegrationOptions.ApplicationFileName, "DjVuFolio.exe" }
+            : new[] { "DjVuFolio", "djvufolio" };
+        var candidates = new List<string>();
+        foreach (string fileName in fileNames) {
+            candidates.Add(Path.Combine(baseDirectory, fileName));
+            candidates.Add(Path.GetFullPath(Path.Combine(baseDirectory, "..", "DjVuFolio", fileName)));
+            candidates.Add(Path.GetFullPath(Path.Combine(baseDirectory, "..", "..", "DjVuFolio", fileName)));
+        }
+        foreach (string candidate in candidates) {
+            if (File.Exists(candidate)) {
+                return Path.GetFullPath(candidate);
+            }
+        }
+
+        string? pathVariable = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathVariable)) {
+            string[] searchNames = OperatingSystem.IsWindows()
+                ? new[] { "djvufolio.exe", "DjVuFolio.exe" }
+                : new[] { "djvufolio", "DjVuFolio" };
+            foreach (string directory in pathVariable!.Split(Path.PathSeparator)) {
+                if (string.IsNullOrWhiteSpace(directory)) {
+                    continue;
+                }
+                foreach (string name in searchNames) {
+                    string candidate = Path.Combine(directory.Trim(), name);
+                    if (File.Exists(candidate)) {
+                        return Path.GetFullPath(candidate);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string? FindApplicationIcon(string executablePath) {
+        string? directory = Path.GetDirectoryName(executablePath);
+        if (string.IsNullOrEmpty(directory)) {
+            return null;
+        }
+        string[] candidates = {
+            Path.Combine(directory, "Assets", "DjVuFolio.svg"),
+            Path.Combine(directory, "DjVuFolio.svg"),
+            Path.Combine(directory, "Assets", "DjVuFolio.ico"),
+        };
+        foreach (string candidate in candidates) {
+            if (File.Exists(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
     private static int Profiles(string[] args) {
         string command = args.Length == 0 ? "list" : args[0].ToLowerInvariant();
         if (command == "list") {
@@ -1002,6 +1186,7 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio scan --list [--backend twain-aux|twainx] [--host <path>] [--json]");
         Console.Out.WriteLine("  dvfolio scan --source N --dpi 300 --pixel-type color|gray|bilevel [--show-ui] [--duplex] [--max-pages N] --output <file.djvu> | --add-to <archive.djvu> [--at <folder>]");
         Console.Out.WriteLine("  dvfolio doctor");
+        Console.Out.WriteLine("  dvfolio integrate install|uninstall|status|open-default-apps [--app <path>] [--context-menu|--no-context-menu] [--assoc|--no-assoc] [--json]");
         Console.Out.WriteLine("  dvfolio profiles list|show <name>|import <file>|export <file>");
         Console.Out.WriteLine("  dvfolio version");
         Console.Out.WriteLine("  dvfolio help");
@@ -1019,7 +1204,7 @@ internal static class Program {
             "--mode", "--profile", "--dpi", "--out", "--format",
             "--pages", "--node", "--at", "--before", "--after", "--pattern", "--include", "--exclude",
             "--backend", "--source", "--pixel-type", "--max-pages", "--output", "--add-to", "--dsm", "--host",
-            "--pdf", "--password", "--lang", "--tessdata",
+            "--pdf", "--password", "--lang", "--tessdata", "--app",
         };
 
         private readonly Dictionary<string, string?> _options;

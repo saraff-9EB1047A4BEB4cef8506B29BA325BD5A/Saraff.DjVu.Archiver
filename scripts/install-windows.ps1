@@ -1,7 +1,8 @@
 param(
     [string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) "artifacts\win-x64"),
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "SARAFF\DjVuFolio"),
-    [switch]$AddToPath
+    [switch]$AddToPath,
+    [switch]$NoIntegration
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,6 +47,20 @@ if ($AddToPath) {
     }
 }
 
+if (-not $NoIntegration) {
+    $cliExe = Join-Path $cliTarget "dvfolio.exe"
+    $appExe = Join-Path $appTarget "DjVuFolio.exe"
+    & $cliExe integrate install --app $appExe
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Не удалось зарегистрировать интеграцию с системой (код $LASTEXITCODE)."
+    }
+}
+
 Write-Host "Installed to: $InstallRoot"
 Write-Host "App: $(Join-Path $appTarget 'DjVuFolio.exe')"
 Write-Host "CLI: $(Join-Path $cliTarget 'dvfolio.exe')"
+if ($NoIntegration) {
+    Write-Host "System integration skipped (-NoIntegration)."
+} else {
+    Write-Host "Explorer context menu and .djvu association registered for current user."
+}

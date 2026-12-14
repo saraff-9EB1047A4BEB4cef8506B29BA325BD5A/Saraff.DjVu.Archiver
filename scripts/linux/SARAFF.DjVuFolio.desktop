@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=SARAFF DjVuFolio
+Name=SARAFF DjVu Folio
 Comment=DjVu archiver, scanner and converter
 Exec=/opt/saraff-djvufolio/DjVuFolio/DjVuFolio %F
 Icon=/opt/saraff-djvufolio/DjVuFolio/Assets/DjVuFolio.svg
 Terminal=false
-Categories=Office;Utility;
-MimeType=image/vnd.djvu;
+Categories=Office;Graphics;
+MimeType=image/vnd.djvu;image/vnd.djvu+multipage;
+StartupNotify=true

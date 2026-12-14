@@ -2,6 +2,8 @@
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
+using Avalonia.Threading;
+using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.Views;
 
 namespace Saraff.DjVu.Archiver.App;
@@ -24,7 +26,12 @@ public partial class App : Avalonia.Application {
 
     public override void OnFrameworkInitializationCompleted() {
         if (this.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
-            desktop.MainWindow = new MainWindow(Program.StartupArchivePath);
+            var window = new MainWindow(Program.InitialRequest);
+            desktop.MainWindow = window;
+            Program.StartupRequestReceived += request => {
+                Dispatcher.UIThread.Post(() => _ = window.HandleStartupRequestAsync(request));
+            };
+            desktop.Exit += (_, _) => Program.Instance?.Dispose();
         }
         base.OnFrameworkInitializationCompleted();
     }

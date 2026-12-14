@@ -32,8 +32,18 @@ UninstallDisplayIcon={app}\DjVuFolio\DjVuFolio.exe
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+russian.TasksIntegration=Интеграция с системой
+english.TasksIntegration=System integration
+russian.TaskContextMenu=Контекстное меню Проводника для файлов и папок
+english.TaskContextMenu=Explorer context menu for files and folders
+russian.TaskAssociateDjvu=Связать файлы .djvu/.djv с SARAFF DjVuFolio
+english.TaskAssociateDjvu=Associate .djvu/.djv files with SARAFF DjVu Folio
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "contextmenu"; Description: "{cm:TaskContextMenu}"; GroupDescription: "{cm:TasksIntegration}"
+Name: "assoc"; Description: "{cm:TaskAssociateDjvu}"; GroupDescription: "{cm:TasksIntegration}"
 
 [Files]
 Source: "{#SourceRoot}\DjVuFolio\*"; DestDir: "{app}\DjVuFolio"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -50,3 +60,39 @@ Name: "{autoprograms}\SARAFF DjVuFolio CLI"; Filename: "{cmd}"; Parameters: "/k 
 
 [Run]
 Filename: "{app}\DjVuFolio\DjVuFolio.exe"; Description: "{cm:LaunchProgram,SARAFF DjVuFolio}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure RunIntegration(const Parameters: String);
+var
+  ResultCode: Integer;
+  CliPath: String;
+begin
+  CliPath := ExpandConstant('{app}\dvfolio\dvfolio.exe');
+  if FileExists(CliPath) then
+    Exec(CliPath, Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Parameters: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    Parameters := 'integrate install --app ' + AddQuotes(ExpandConstant('{app}\DjVuFolio\DjVuFolio.exe'));
+    if WizardIsTaskSelected('contextmenu') then
+      Parameters := Parameters + ' --context-menu'
+    else
+      Parameters := Parameters + ' --no-context-menu';
+    if WizardIsTaskSelected('assoc') then
+      Parameters := Parameters + ' --assoc'
+    else
+      Parameters := Parameters + ' --no-assoc';
+    RunIntegration(Parameters);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RunIntegration('integrate uninstall');
+end;

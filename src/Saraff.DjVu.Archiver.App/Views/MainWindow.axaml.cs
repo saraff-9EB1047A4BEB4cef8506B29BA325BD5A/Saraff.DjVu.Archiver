@@ -44,10 +44,10 @@ public partial class MainWindow : Window {
     };
 
     public MainWindow()
-        : this(null) {
+        : this(StartupRequest.Empty) {
     }
 
-    public MainWindow(string? startupArchivePath) {
+    public MainWindow(StartupRequest startupRequest) {
         App.ApplyTheme(this._appSettings.Theme);
         this.InitializeComponent();
         this.DataContext = new MainWindowViewModel();
@@ -121,9 +121,94 @@ public partial class MainWindow : Window {
             }
             this._expandTimer.Stop();
         };
-        if (!string.IsNullOrWhiteSpace(startupArchivePath)) {
-            this.Opened += async (_, _) => await this.ViewModel.OpenAsync(startupArchivePath!);
+        if (startupRequest != null && !startupRequest.IsEmpty) {
+            this.Opened += async (_, _) => await this.HandleStartupRequestAsync(startupRequest);
         }
+    }
+
+    public async Task HandleStartupRequestAsync(StartupRequest request) {
+        if (request == null || request.IsEmpty) {
+            this.BringToFront();
+            return;
+        }
+        this.BringToFront();
+        if (this.ViewModel.IsBusy) {
+            this.ViewModel.Status = "Дождитесь завершения текущей операции.";
+            return;
+        }
+        if (request.CreateSources is { Length: > 0 }) {
+            if (request.QuickCreate) {
+                await this.QuickCreateFromShellAsync(request.CreateSources);
+            } else {
+                await this.ShowCreateWizardAsync(request.CreateSources);
+            }
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(request.ArchivePath)) {
+            await this.ViewModel.OpenAsync(request.ArchivePath!);
+        }
+    }
+
+    private void BringToFront() {
+        if (this.WindowState == WindowState.Minimized) {
+            this.WindowState = WindowState.Normal;
+        }
+        this.Activate();
+    }
+
+    private async Task QuickCreateFromShellAsync(IReadOnlyList<string> sources) {
+        string? source = sources.FirstOrDefault(Directory.Exists) ?? sources.FirstOrDefault(File.Exists);
+        if (string.IsNullOrWhiteSpace(source)) {
+            this.ViewModel.Status = "Источник для создания архива не найден.";
+            return;
+        }
+        source = Path.GetFullPath(source!);
+        if (File.Exists(source) && IsDjVuFile(source)) {
+            await this.ViewModel.OpenAsync(source);
+            return;
+        }
+        string outputPath = ArchivePathSuggestions.Suggest(source);
+        if (File.Exists(outputPath)) {
+            bool overwrite = await new ConfirmWindow(
+                "Перезапись",
+                "Файл уже существует. Перезаписать?\n" + outputPath)
+                .ShowDialog<bool>(this);
+            if (!overwrite) {
+                return;
+            }
+        }
+        var settings = new ArchiveCreationSettings(
+            this._appSettings.DefaultProfile,
+            this._appSettings.CreateDpi,
+            this._appSettings.IncludeRootFolder,
+            this._appSettings.Recursive,
+            this._appSettings.PreserveHierarchy);
+        bool created;
+        if (IsPdf(source)) {
+            ArchiveCreationSettings pdfSettings = settings with {
+                Dpi = settings.Dpi > 0
+                    ? settings.Dpi
+                    : (this._appSettings.PdfDpi > 0 ? this._appSettings.PdfDpi : 300),
+            };
+            created = await this.ViewModel.CreateFromPdfAsync(source, outputPath, pdfSettings);
+        } else {
+            created = await this.ViewModel.CreateAsync(
+                new[] { source },
+                outputPath,
+                settings,
+                confirmSkipImage: this.ConfirmSkipImage);
+        }
+        if (created) {
+            this._appSettings.LastOutputDirectory = Path.GetDirectoryName(outputPath);
+            this.ViewModel.ApplySettings(this._appSettings);
+            this.SaveSettingsSafe();
+        }
+    }
+
+    private static bool IsDjVuFile(string path) {
+        string extension = Path.GetExtension(path);
+        return extension.Equals(".djvu", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".djv", StringComparison.OrdinalIgnoreCase);
     }
 
     private void UpdateArchiveCommands() {

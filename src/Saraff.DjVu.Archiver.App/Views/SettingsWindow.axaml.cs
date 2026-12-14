@@ -1,15 +1,23 @@
 ﻿using System;
+using System.IO;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.Compression;
+using Saraff.DjVu.Archiver.Integration;
 
 namespace Saraff.DjVu.Archiver.App.Views;
 
 public partial class SettingsWindow : Window {
 
     private readonly AppSettings _settings;
+    private readonly ShellIntegration _integration;
+    private readonly ShellIntegrationOptions _integrationOptions;
+    private readonly bool _integrationSupported;
+    private bool _contextMenuInstalled;
+    private bool _fileAssociationInstalled;
+    private bool _integrationNeedsUpdate;
 
     public SettingsWindow()
         : this(new AppSettings()) {
@@ -43,6 +51,100 @@ public partial class SettingsWindow : Window {
         this.OcrTessdataBox.Text = settings.OcrTessdataPath ?? "";
         this.OcrReplaceBox.IsChecked = settings.OcrReplaceExisting;
         this.SettingsPathBox.Text = AppSettingsService.FilePath;
+
+        try {
+            this._integration = AppShellIntegration.Create(out this._integrationOptions);
+            this._integrationSupported = this._integration.IsSupported;
+        } catch (Exception) {
+            this._integration = ShellIntegration.CreateDefault();
+            this._integrationOptions = new ShellIntegrationOptions();
+            this._integrationSupported = false;
+        }
+        this.InitializeIntegrationSection();
+    }
+
+    private void InitializeIntegrationSection() {
+        if (!this._integrationSupported) {
+            this.ContextMenuCheck.IsChecked = false;
+            this.FileAssociationCheck.IsChecked = false;
+            this.ContextMenuCheck.IsEnabled = false;
+            this.FileAssociationCheck.IsEnabled = false;
+            this.DefaultAppButton.IsVisible = false;
+            this.IntegrationStatusText.Text = "Интеграция с системой недоступна на этой платформе.";
+            return;
+        }
+        ShellIntegrationStatus status = this._integration.GetStatus(this._integrationOptions);
+        this._contextMenuInstalled = status.ContextMenuInstalled;
+        this._fileAssociationInstalled = status.FileAssociationInstalled;
+        this._integrationNeedsUpdate = !status.MatchesCurrentExecutable;
+        this.ContextMenuCheck.IsChecked = status.ContextMenuInstalled;
+        this.FileAssociationCheck.IsChecked = status.FileAssociationInstalled;
+        this.DefaultAppButton.IsVisible = this._integration.CanOpenDefaultAppsSettings;
+        this.UpdateIntegrationStatusText(status);
+    }
+
+    private void UpdateIntegrationStatusText(ShellIntegrationStatus status) {
+        string menu = status.ContextMenuInstalled ? "установлено" : "не установлено";
+        string association = status.FileAssociationInstalled ? "установлена" : "не установлена";
+        string text = "Меню: " + menu + "; ассоциация .djvu: " + association + ".";
+        if (status.FileAssociationInstalled && !status.MatchesCurrentExecutable) {
+            text += " Записи указывают на другой путь к приложению — сохраните настройки для обновления.";
+        }
+        this.IntegrationStatusText.Text = text;
+    }
+
+    private void ShowIntegrationError(string message) {
+        this.IntegrationErrorText.Text = message;
+        this.IntegrationErrorText.IsVisible = true;
+    }
+
+    private void DefaultApp_Click(object? sender, RoutedEventArgs e) {
+        if (!this._integrationSupported) {
+            return;
+        }
+        if (!this._integration.OpenDefaultAppsSettings()) {
+            this.ShowIntegrationError("Не удалось открыть параметры приложений по умолчанию.");
+        } else {
+            this.IntegrationErrorText.IsVisible = false;
+        }
+    }
+
+    private bool ApplyIntegration() {
+        if (!this._integrationSupported) {
+            return true;
+        }
+        bool wantContextMenu = this.ContextMenuCheck.IsChecked == true;
+        bool wantAssociation = this.FileAssociationCheck.IsChecked == true;
+        try {
+            bool contextMenuChanged = wantContextMenu != this._contextMenuInstalled
+                || (wantContextMenu && this._integrationNeedsUpdate);
+            if (contextMenuChanged) {
+                this._integration.SetContextMenu(this._integrationOptions, wantContextMenu);
+                this._contextMenuInstalled = wantContextMenu;
+            }
+            bool associationChanged = wantAssociation != this._fileAssociationInstalled
+                || (wantAssociation && this._integrationNeedsUpdate);
+            if (associationChanged) {
+                this._integration.SetFileAssociation(this._integrationOptions, wantAssociation);
+                this._fileAssociationInstalled = wantAssociation;
+            }
+            if (contextMenuChanged || associationChanged) {
+                ShellIntegrationStatus status = this._integration.GetStatus(this._integrationOptions);
+                this._contextMenuInstalled = status.ContextMenuInstalled;
+                this._fileAssociationInstalled = status.FileAssociationInstalled;
+                this._integrationNeedsUpdate = !status.MatchesCurrentExecutable;
+                this.UpdateIntegrationStatusText(status);
+            }
+            this.IntegrationErrorText.IsVisible = false;
+            return true;
+        } catch (Exception exception) when (
+            exception is UnauthorizedAccessException
+            || exception is IOException
+            || exception is InvalidOperationException
+            || exception is NotSupportedException) {
+            this.ShowIntegrationError("Не удалось применить интеграцию: " + exception.Message);
+            return false;
+        }
     }
 
     private async void EditProfiles_Click(object? sender, RoutedEventArgs e) {
@@ -57,6 +159,9 @@ public partial class SettingsWindow : Window {
     }
 
     private void Save_Click(object? sender, RoutedEventArgs e) {
+        if (!this.ApplyIntegration()) {
+            return;
+        }
         this._settings.Theme = (this.ThemeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system";
         CompressionProfile profile = this.ProfileBox.SelectedItem as CompressionProfile
             ?? CompressionProfileStore.Shared.Get("auto");

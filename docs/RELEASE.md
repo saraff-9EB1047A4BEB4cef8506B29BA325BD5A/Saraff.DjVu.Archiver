@@ -71,6 +71,7 @@ Smoke-проверки после публикации:
 DjVuFolio.exe archive.djvu
 dvfolio doctor
 dvfolio profiles list
+dvfolio integrate status
 dvfolio create out.djvu --pdf input.pdf --dpi 300
 dvfolio ocr out.djvu --lang rus+eng
 dvfolio export-pdf out.djvu out.pdf
@@ -86,6 +87,9 @@ dvfolio export-pdf out.djvu out.pdf
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -AddToPath
 ```
 
+Скрипт регистрирует контекстное меню и ассоциацию `.djvu` для текущего
+пользователя; отключить это можно параметром `-NoIntegration`.
+
 - Inno Setup (если установлен `iscc` из Inno Setup 6):
 
 ```text
@@ -93,6 +97,9 @@ iscc installer\SARAFF.DjVuFolio.iss
 ```
 
 Результат: `artifacts\installer\SARAFF.DjVuFolio-Setup-x64.exe`.
+Установщик содержит задачи «Контекстное меню Проводника» и «Связать файлы
+.djvu/.djv» и применяет их через `dvfolio integrate install` для текущего
+пользователя; при удалении интеграция очищается через `integrate uninstall`.
 Подпись кода не используется по ограничениям бюджета.
 
 ### Linux
@@ -104,7 +111,9 @@ sudo ./install-linux.sh
 ```
 
 Устанавливается в `/opt/saraff-djvufolio`, создаются symlinks
-`djvufolio`/`dvfolio` и `.desktop`-файл.
+`djvufolio`/`dvfolio` и `.desktop`-файл. Пользовательскую интеграцию
+(контекстное меню Dolphin/Nautilus и выбор обработчика `.djvu`) можно
+включить от имени обычного пользователя: `dvfolio integrate install`.
 
 ## Лицензии
 

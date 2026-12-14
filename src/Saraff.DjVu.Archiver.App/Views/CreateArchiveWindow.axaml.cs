@@ -36,14 +36,18 @@ public partial class CreateArchiveWindow : Window {
         this.IncludeRootFolder.IsChecked = appSettings.IncludeRootFolder;
         this.Recursive.IsChecked = appSettings.Recursive;
         this.PreserveHierarchy.IsChecked = appSettings.PreserveHierarchy;
-        if (!string.IsNullOrWhiteSpace(appSettings.LastOutputDirectory)
-            && Directory.Exists(appSettings.LastOutputDirectory)) {
-            this.OutputBox.Text = Path.Combine(appSettings.LastOutputDirectory!, "archive.djvu");
-        }
         if (initialSources != null) {
             foreach (string source in initialSources) {
                 this.AddSource(source);
             }
+        }
+        string? firstSource = initialSources?.FirstOrDefault(source =>
+            File.Exists(source) || Directory.Exists(source));
+        if (firstSource != null) {
+            this.OutputBox.Text = ArchivePathSuggestions.Suggest(firstSource);
+        } else if (!string.IsNullOrWhiteSpace(appSettings.LastOutputDirectory)
+            && Directory.Exists(appSettings.LastOutputDirectory)) {
+            this.OutputBox.Text = Path.Combine(appSettings.LastOutputDirectory!, "archive.djvu");
         }
         this.UpdateSourceState();
         this.UpdateProfileDescription();
