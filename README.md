@@ -1,4 +1,6 @@
-﻿# SARAFF DjVuFolio
+﻿**Русский** | [English](README.en.md)
+
+# SARAFF DjVuFolio
 
 [![Release](https://img.shields.io/github/v/release/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver?style=flat-square)](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver/releases/latest)
 
