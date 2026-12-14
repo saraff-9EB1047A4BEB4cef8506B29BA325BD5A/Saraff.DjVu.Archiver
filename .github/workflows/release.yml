@@ -127,7 +127,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libdjvulibre21 djvulibre-bin libfontconfig1 libfreetype6
+          sudo apt-get install -y --no-install-recommends libdjvulibre21 djvulibre-bin libgif7 libfontconfig1 libfreetype6
       - name: Test
         run: dotnet test tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
       - name: Publish Linux package

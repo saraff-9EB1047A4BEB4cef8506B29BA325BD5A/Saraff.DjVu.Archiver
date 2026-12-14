@@ -55,7 +55,7 @@ jobs:
       - name: Install DjVuLibre runtime and CLI tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libdjvulibre21 djvulibre-bin libfontconfig1 libfreetype6
+          sudo apt-get install -y --no-install-recommends libdjvulibre21 djvulibre-bin libgif7 libfontconfig1 libfreetype6
       - name: Build tests and Linux targets
         run: |
           dotnet build tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
