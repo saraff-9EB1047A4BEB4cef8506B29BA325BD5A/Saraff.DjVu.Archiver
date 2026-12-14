@@ -44,6 +44,7 @@ dotnet publish src/Saraff.DjVu.Archiver.Cli/Saraff.DjVu.Archiver.Cli.csproj \
   Workflow `.github/workflows/release.yml` тестирует проект, собирает
   Windows/Linux пакеты, Inno Setup установщик, контрольные суммы
   `SHA256SUMS.txt` и создаёт GitHub Release с этими артефактами.
+  Параметр `dry_run` запускает сборку и smoke-тесты без создания релиза.
 - Локальный аналог публикации с версией:
 
 ```powershell
