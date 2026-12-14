@@ -113,6 +113,8 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
   documents. This is a service agreement; the software itself remains under
   GPL, and fixes go into public releases.
 
+Terms, SLA and pricing: [docs/commercial.en.md](docs/commercial.en.md)
+(RU: [docs/commercial.md](docs/commercial.md)).
 How to reach us: GitHub Issues. Donations are welcome.
 
 ## Code signing policy

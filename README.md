@@ -114,6 +114,8 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
   закрывающие документы. Это договор на услуги; само ПО остаётся под GPL,
   а исправления попадают в публичные релизы.
 
+Условия, SLA и тарифы: [docs/commercial.md](docs/commercial.md)
+(EN: [docs/commercial.en.md](docs/commercial.en.md)).
 Порядок обращения: GitHub Issues. Донаты приветствуются.
 
 ## Code signing policy
