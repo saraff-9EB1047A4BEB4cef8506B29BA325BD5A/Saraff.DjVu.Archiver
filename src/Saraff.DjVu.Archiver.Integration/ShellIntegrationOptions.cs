@@ -66,10 +66,20 @@ public sealed class ShellIntegrationOptions {
             if (string.IsNullOrWhiteSpace(this.ExecutablePath)) {
                 return false;
             }
-            string name = Path.GetFileNameWithoutExtension(this.ExecutablePath);
+            string name = GetPortableFileName(this.ExecutablePath);
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) {
+                name = name.Substring(0, name.Length - 4);
+            }
             return string.Equals(name, "dotnet", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(this.AssemblyPath);
         }
+    }
+
+    private static string GetPortableFileName(string path) {
+        int separator = path.LastIndexOfAny(new[] { '/', '\\' });
+        return separator >= 0 && separator + 1 < path.Length
+            ? path.Substring(separator + 1)
+            : path;
     }
 
     /// <summary>
