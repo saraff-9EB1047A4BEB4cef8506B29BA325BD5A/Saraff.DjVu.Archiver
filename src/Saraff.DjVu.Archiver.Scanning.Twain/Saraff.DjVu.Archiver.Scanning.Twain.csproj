@@ -1,0 +1,32 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Saraff.DjVu.Archiver.Scanning.Twain</RootNamespace>
+    <AssemblyName>Saraff.DjVu.Archiver.Scanning.Twain</AssemblyName>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <NoWarn>$(NoWarn);NU1902;NU1903;VSTHRD003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Saraff.Twain" Version="1.1.0" />
+    <PackageReference Include="Saraff.Twain.Aux" Version="2.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Core\Saraff.DjVu.Archiver.Core.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.Twain.Host\Saraff.DjVu.Archiver.Scanning.Twain.Host.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CopyTwainAuxHosts" AfterTargets="Build">
+    <ItemGroup>
+      <TwainAuxHostNet10 Include="..\Saraff.DjVu.Archiver.Scanning.Twain.Host\bin\$(Configuration)\net10.0-windows\**\*" />
+      <TwainAuxHostNet8 Include="..\Saraff.DjVu.Archiver.Scanning.Twain.Host\bin\$(Configuration)\net8.0-windows\**\*" />
+      <TwainAuxHostNet48 Include="..\Saraff.DjVu.Archiver.Scanning.Twain.Host\bin\$(Configuration)\net48\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(TwainAuxHostNet10)" DestinationFolder="$(OutDir)hosts\twain-aux\net10\%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(TwainAuxHostNet8)" DestinationFolder="$(OutDir)hosts\twain-aux\net8\%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(TwainAuxHostNet48)" DestinationFolder="$(OutDir)hosts\twain-aux\net48\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

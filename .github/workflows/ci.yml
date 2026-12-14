@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install DjVuLibre CLI tools
+        shell: pwsh
+        run: |
+          choco install djvu-libre --version=3.5.29.412 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'DjVuLibre installation failed.' }
+          $toolDir = @("${env:ProgramFiles(x86)}\DjVuLibre", "$env:ProgramFiles\DjVuLibre") |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_ 'cjb2.exe') } | Select-Object -First 1
+          if (!$toolDir) { throw 'DjVuLibre CLI directory not found.' }
+          "SARAFF_DJVU_TOOL_DIR=$toolDir" >> $env:GITHUB_ENV
+      - name: Restore
+        run: dotnet restore Saraff.DjVu.Archiver.slnx
+      - name: Build
+        run: dotnet build Saraff.DjVu.Archiver.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
+      - name: Test
+        run: dotnet test tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj -c Release --no-build -p:ContinuousIntegrationBuild=true
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install DjVuLibre runtime and CLI tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdjvulibre21 djvulibre-bin libfontconfig1 libfreetype6
+      - name: Build tests and Linux targets
+        run: |
+          dotnet build tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
+          dotnet build src/Saraff.DjVu.Archiver.App/Saraff.DjVu.Archiver.App.csproj -f net10.0 -c Release -p:ContinuousIntegrationBuild=true
+          dotnet build src/Saraff.DjVu.Archiver.Cli/Saraff.DjVu.Archiver.Cli.csproj -f net10.0 -c Release -p:ContinuousIntegrationBuild=true
+      - name: Test
+        run: dotnet test tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj -c Release --no-build -p:ContinuousIntegrationBuild=true

@@ -1,0 +1,44 @@
+﻿using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Saraff.DjVu.Archiver.Archives;
+
+namespace Saraff.DjVu.Archiver.App.ViewModels;
+
+public sealed partial class ArchiveNodeViewModel : ObservableObject {
+
+    [ObservableProperty]
+    private bool isDropTarget;
+
+    public ArchiveNodeViewModel(ArchiveNode node) {
+        this.Node = node;
+        this.Name = node.Name;
+        this.Path = node.Path;
+        this.IsFolder = node.Kind == ArchiveNodeKind.Folder;
+        this.KindLabel = this.IsFolder ? "DIR" : "PAGE";
+        this.PageIndex = (node as ArchivePage)?.PageIndex ?? -1;
+        this.Children = new ObservableCollection<ArchiveNodeViewModel>();
+        if (node is ArchiveFolder folder) {
+            foreach (ArchiveNode child in folder.Children) {
+                this.Children.Add(new ArchiveNodeViewModel(child));
+            }
+        }
+    }
+
+    public ArchiveNode Node { get; }
+
+    public string Name { get; }
+
+    public string Path { get; }
+
+    public bool IsFolder { get; }
+
+    public string KindLabel { get; }
+
+    public int PageIndex { get; }
+
+    public ObservableCollection<ArchiveNodeViewModel> Children { get; }
+
+    public string PageLabel => this.PageIndex >= 0
+        ? "#" + (this.PageIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+        : "";
+}

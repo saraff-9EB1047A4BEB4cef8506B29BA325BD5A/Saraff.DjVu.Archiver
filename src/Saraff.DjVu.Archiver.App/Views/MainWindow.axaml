@@ -1,0 +1,142 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Saraff.DjVu.Archiver.App.ViewModels"
+        x:Class="Saraff.DjVu.Archiver.App.Views.MainWindow"
+        x:CompileBindings="False"
+        Title="SARAFF DjVuFolio"
+        Width="1360"
+        Height="860"
+        MinWidth="960"
+        MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+  <Window.Styles>
+    <Style Selector="Border.dropTarget">
+      <Setter Property="Background" Value="#332B7FFF" />
+      <Setter Property="BorderBrush" Value="#2B7FFF" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Grid.Row="0" Padding="10" Background="#F3F3F3" BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button Content="Открыть" Click="OpenArchive_Click" />
+        <Button Content="Создать из файлов" Click="CreateFromFiles_Click" />
+        <Button Content="Создать из папки" Click="CreateFromFolder_Click" />
+        <Border Width="1" Background="#CCCCCC" Margin="4,2" />
+        <Button Content="Добавить файлы" Click="AddFiles_Click" />
+        <Button Content="Добавить папку" Click="AddFolder_Click" />
+        <Button Content="Добавить PDF" Click="AddPdf_Click" />
+        <Button Content="Извлечь" Click="Extract_Click" />
+        <Button Content="Сканировать" Click="Scan_Click" />
+        <Button Content="OCR" Click="Ocr_Click" />
+        <Button Content="В PDF" Click="ExportPdf_Click" />
+        <Border Width="1" Background="#CCCCCC" Margin="4,2" />
+        <Button Content="Проверить" Click="Test_Click" />
+        <Button Content="Обновить" Click="Refresh_Click" />
+        <Button Content="Настройки" Click="Settings_Click" />
+      </StackPanel>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="380,*,440">
+      <Border Grid.Column="0" BorderBrush="#DDDDDD" BorderThickness="0,0,1,0">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="Дерево архива" />
+          <TreeView x:Name="ArchiveTree"
+                    Margin="6"
+                    ItemsSource="{Binding Nodes}"
+                    SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
+                    ContextRequested="ArchiveTree_ContextRequested">
+            <TreeView.ContextMenu>
+              <ContextMenu Opening="ArchiveTreeContextMenu_Opening">
+                <MenuItem x:Name="NewFolderMenuItem" Header="Новая папка" Click="NewFolder_Click" />
+                <MenuItem x:Name="AddFilesHereMenuItem" Header="Добавить файлы сюда" Click="AddFilesHere_Click" />
+                <MenuItem x:Name="AddFolderHereMenuItem" Header="Добавить папку сюда" Click="AddFolderHere_Click" />
+                <MenuItem x:Name="AddPdfHereMenuItem" Header="Добавить PDF сюда" Click="AddPdfHere_Click" />
+                <Separator />
+                <MenuItem x:Name="RenameMenuItem" Header="Переименовать" Click="Rename_Click" />
+                <MenuItem x:Name="DeleteMenuItem" Header="Удалить" Click="Delete_Click" />
+                <MenuItem x:Name="DeleteKeepPagesMenuItem" Header="Удалить, сохранив страницы" Click="DeleteKeepPages_Click" />
+                <Separator />
+                <MenuItem x:Name="ExtractNodeMenuItem" Header="Извлечь" Click="ExtractNode_Click" />
+                <Separator />
+                <MenuItem x:Name="OcrNodeMenuItem" Header="Распознать текст (OCR)" Click="OcrNode_Click" />
+                <MenuItem x:Name="ExportPdfNodeMenuItem" Header="Экспорт в PDF..." Click="ExportPdfNode_Click" />
+              </ContextMenu>
+            </TreeView.ContextMenu>
+            <TreeView.ItemTemplate>
+              <TreeDataTemplate ItemsSource="{Binding Children}">
+                <Border Classes.dropTarget="{Binding IsDropTarget}" CornerRadius="3" Padding="2">
+                  <Grid ColumnDefinitions="52,*,Auto">
+                    <TextBlock Text="{Binding KindLabel}" Foreground="#777777" FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="2" Text="{Binding PageLabel}" Foreground="#777777" FontSize="11" />
+                  </Grid>
+                </Border>
+              </TreeDataTemplate>
+            </TreeView.ItemTemplate>
+          </TreeView>
+        </DockPanel>
+      </Border>
+
+      <Border Grid.Column="1" BorderBrush="#DDDDDD" BorderThickness="0,0,1,0">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Margin="10" Spacing="2">
+            <TextBlock Text="{Binding ArchivePath}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding PageCount, StringFormat='Страниц: {0}'}" Foreground="#777777" />
+            <TextBlock Text="{Binding TargetFolderPath, StringFormat='Папка для добавления: {0}'}" Foreground="#777777" FontSize="11" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <ListBox Margin="6"
+                   ItemsSource="{Binding Pages}"
+                   SelectedItem="{Binding SelectedPage, Mode=TwoWay}">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid ColumnDefinitions="76,*" Margin="2" ColumnSpacing="6">
+                  <Border Width="64" Height="82" Background="#EEEEEE" CornerRadius="2">
+                    <Panel>
+                      <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                      <ProgressBar Height="3"
+                                   VerticalAlignment="Bottom"
+                                   IsIndeterminate="{Binding IsThumbnailLoading}" />
+                    </Panel>
+                  </Border>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{Binding PageLabel}" Foreground="#777777" FontSize="11" />
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Path}" Foreground="#999999" FontSize="10" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+
+      <Border Grid.Column="2" Background="#FAFAFA">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="Просмотр" />
+          <TextBlock DockPanel.Dock="Bottom" Margin="10" Foreground="#777777" Text="{Binding PageInfo}" TextTrimming="CharacterEllipsis" />
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <Image Source="{Binding Preview}" Stretch="Uniform" Margin="10" />
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="2" Padding="8,5" Background="#F3F3F3" BorderBrush="#DDDDDD" BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <ProgressBar Grid.Column="1"
+                     Width="180"
+                     VerticalAlignment="Center"
+                     IsIndeterminate="{Binding IsProgressIndeterminate}"
+                     Minimum="0"
+                     Maximum="{Binding ProgressMaximum}"
+                     Value="{Binding ProgressValue}" />
+        <Button Grid.Column="2"
+                Content="Отмена"
+                IsVisible="{Binding CanCancel}"
+                Click="CancelOperation_Click" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

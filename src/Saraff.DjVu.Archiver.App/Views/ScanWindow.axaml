@@ -1,0 +1,68 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ScanWindow"
+        x:CompileBindings="False"
+        Title="Сканирование"
+        Width="560"
+        Height="500"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="16">
+    <StackPanel Grid.Row="0" Spacing="10">
+      <TextBlock Text="Сканер" FontWeight="SemiBold" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <ComboBox ItemsSource="{Binding Devices}"
+                  SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
+                  HorizontalAlignment="Stretch">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Button Grid.Column="1" Content="Обновить" Click="Refresh_Click" />
+      </Grid>
+
+      <Grid ColumnDefinitions="Auto,160,Auto,160" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="6">
+        <TextBlock Text="DPI" VerticalAlignment="Center" />
+        <NumericUpDown Grid.Column="1"
+                       Minimum="50"
+                       Maximum="1200"
+                       Increment="50"
+                       Value="{Binding Dpi, Mode=TwoWay}" />
+        <TextBlock Grid.Column="2" Text="Режим" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="3"
+                  ItemsSource="{Binding PixelTypes}"
+                  SelectedItem="{Binding PixelType, Mode=TwoWay}" />
+        <TextBlock Grid.Row="1" Text="Макс. страниц" VerticalAlignment="Center" />
+        <NumericUpDown Grid.Row="1" Grid.Column="1"
+                       Minimum="0"
+                       Maximum="10000"
+                       Increment="1"
+                       Value="{Binding MaxPages, Mode=TwoWay}" />
+        <StackPanel Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12">
+          <CheckBox Content="Показывать UI" IsChecked="{Binding ShowUi, Mode=TwoWay}" />
+          <CheckBox Content="Duplex" IsChecked="{Binding Duplex, Mode=TwoWay}" />
+          <CheckBox Content="ADF" IsChecked="{Binding UseAdf, Mode=TwoWay}" />
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+
+    <Border Grid.Row="1" Margin="0,12" Padding="10" Background="#F7F7F7" CornerRadius="4">
+      <StackPanel Spacing="6">
+        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+        <ProgressBar IsIndeterminate="{Binding IsBusy}" Height="4" />
+        <TextBlock Text="На Windows используется TwainAux при наличии host, иначе TwainX. На Linux доступен TwainX. Поддерживаются TIFF, PNG, JPEG, BMP."
+                   Foreground="#777777"
+                   FontSize="11"
+                   TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+
+    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="ScanNewButton" Content="Сканировать в новый архив..." Click="ScanNew_Click" />
+      <Button x:Name="ScanAddButton" Content="Добавить в текущий" Click="ScanAdd_Click" />
+      <Button Content="Отмена" Click="Cancel_Click" />
+    </StackPanel>
+  </Grid>
+</Window>

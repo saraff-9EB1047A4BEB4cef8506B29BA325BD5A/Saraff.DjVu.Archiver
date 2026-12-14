@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Saraff.DjVu.Archiver.App/Saraff.DjVu.Archiver.App.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Cli/Saraff.DjVu.Archiver.Cli.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Core/Saraff.DjVu.Archiver.Core.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Ocr/Saraff.DjVu.Archiver.Ocr.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Pdf/Saraff.DjVu.Archiver.Pdf.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Scanning.Twain.Host/Saraff.DjVu.Archiver.Scanning.Twain.Host.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Scanning.Twain/Saraff.DjVu.Archiver.Scanning.Twain.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Scanning.TwainX/Saraff.DjVu.Archiver.Scanning.TwainX.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj" />
+  </Folder>
+</Solution>

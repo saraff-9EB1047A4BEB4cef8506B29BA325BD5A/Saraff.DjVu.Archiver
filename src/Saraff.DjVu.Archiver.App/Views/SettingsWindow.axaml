@@ -1,0 +1,72 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.SettingsWindow"
+        Title="Настройки"
+        Width="560"
+        Height="620"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="*,Auto" Margin="16">
+    <ScrollViewer Grid.Row="0">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Создание архива" FontWeight="SemiBold" />
+        <Grid ColumnDefinitions="Auto,220,Auto,120,Auto" ColumnSpacing="10">
+          <TextBlock Text="Профиль" VerticalAlignment="Center" />
+          <ComboBox x:Name="ProfileBox" Grid.Column="1">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding DisplayName}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Grid.Column="2" Text="DPI" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="CreateDpiBox" Grid.Column="3" Minimum="0" Maximum="1200" Increment="50" />
+          <Button Grid.Column="4" Content="Профили..." Click="EditProfiles_Click" />
+        </Grid>
+        <StackPanel Orientation="Horizontal" Spacing="14">
+          <CheckBox x:Name="IncludeRootFolder" Content="Корневая папка" />
+          <CheckBox x:Name="Recursive" Content="Подпапки" />
+          <CheckBox x:Name="PreserveHierarchy" Content="Иерархия" />
+        </StackPanel>
+
+        <TextBlock Text="Сканирование" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <Grid ColumnDefinitions="Auto,140,Auto,140" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="6">
+          <TextBlock Text="DPI" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="ScanDpiBox" Grid.Column="1" Minimum="50" Maximum="1200" Increment="50" />
+          <TextBlock Grid.Column="2" Text="Режим" VerticalAlignment="Center" />
+          <ComboBox x:Name="ScanPixelTypeBox" Grid.Column="3">
+            <ComboBoxItem Content="color" />
+            <ComboBoxItem Content="gray" />
+            <ComboBoxItem Content="bilevel" />
+          </ComboBox>
+          <TextBlock Grid.Row="1" Text="Макс. страниц" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="ScanMaxPagesBox" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="10000" Increment="1" />
+          <StackPanel Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="10">
+            <CheckBox x:Name="ScanShowUi" Content="UI" />
+            <CheckBox x:Name="ScanDuplex" Content="Duplex" />
+            <CheckBox x:Name="ScanUseAdf" Content="ADF" />
+          </StackPanel>
+        </Grid>
+
+        <TextBlock Text="PDF и OCR" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <Grid ColumnDefinitions="Auto,140,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="6">
+          <TextBlock Text="PDF DPI" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="PdfDpiBox" Grid.Column="1" Minimum="50" Maximum="1200" Increment="50" />
+          <TextBlock Grid.Column="2" Text="OCR языки" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0" />
+          <TextBlock Grid.Row="1" Text="Tessdata" VerticalAlignment="Center" />
+          <TextBox x:Name="OcrLanguageBox" Grid.Row="1" Grid.Column="1" />
+          <TextBox x:Name="OcrTessdataBox" Grid.Row="1" Grid.Column="2" Watermark="пусто — tessdata приложения" />
+        </Grid>
+        <CheckBox x:Name="OcrReplaceBox" Content="OCR: заменять существующий текстовый слой" />
+
+        <TextBlock Text="Файл настроек" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <TextBox x:Name="SettingsPathBox" IsReadOnly="True" />
+      </StackPanel>
+    </ScrollViewer>
+
+    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
+      <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
+      <Button Content="Сохранить" IsDefault="True" Click="Save_Click" />
+    </StackPanel>
+  </Grid>
+</Window>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Saraff.DjVu.Archiver.Scanning.TwainX</RootNamespace>
+    <AssemblyName>Saraff.DjVu.Archiver.Scanning.TwainX</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Saraff.TwainX" Version="1.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Core\Saraff.DjVu.Archiver.Core.csproj" />
+  </ItemGroup>
+
+</Project>

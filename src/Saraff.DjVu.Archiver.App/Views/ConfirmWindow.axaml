@@ -1,0 +1,16 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ConfirmWindow"
+        Title="Подтверждение"
+        Width="420"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="12">
+    <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
+      <Button Content="Да" IsDefault="True" Click="Yes_Click" />
+    </StackPanel>
+  </StackPanel>
+</Window>

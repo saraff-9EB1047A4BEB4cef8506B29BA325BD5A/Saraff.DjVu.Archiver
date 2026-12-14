@@ -1,0 +1,643 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
+using Bitmap = Avalonia.Media.Imaging.Bitmap;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Saraff.DjVu.Archiver.App.Services;
+using Saraff.DjVu.Archiver.Archives;
+using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Ocr;
+using Saraff.DjVu.Archiver.Pdf;
+
+namespace Saraff.DjVu.Archiver.App.ViewModels;
+
+public sealed partial class MainWindowViewModel : ObservableObject, IDisposable {
+
+    private readonly ArchiveSession _session = new();
+    private CancellationTokenSource? _previewCancellation;
+    private CancellationTokenSource? _thumbnailCancellation;
+    private CancellationTokenSource? _operationCancellation;
+    private int _generation;
+    private int _operationGeneration;
+    private bool _syncingSelection;
+
+    public MainWindowViewModel() {
+        this.Status = "Откройте архив или создайте новый.";
+    }
+
+    public ObservableCollection<ArchiveNodeViewModel> Nodes { get; } = new();
+
+    public ObservableCollection<PageItemViewModel> Pages { get; } = new();
+
+    [ObservableProperty]
+    private ArchiveNodeViewModel? selectedNode;
+
+    [ObservableProperty]
+    private PageItemViewModel? selectedPage;
+
+    [ObservableProperty]
+    private Bitmap? preview;
+
+    [ObservableProperty]
+    private string status;
+
+    [ObservableProperty]
+    private string archivePath = "";
+
+    [ObservableProperty]
+    private string pageInfo = "";
+
+    [ObservableProperty]
+    private bool isBusy;
+
+    [ObservableProperty]
+    private int pageCount;
+
+    [ObservableProperty]
+    private bool isProgressIndeterminate = true;
+
+    [ObservableProperty]
+    private double progressValue;
+
+    [ObservableProperty]
+    private double progressMaximum = 1;
+
+    [ObservableProperty]
+    private string progressText = "";
+
+    [ObservableProperty]
+    private bool canCancel;
+
+    public bool HasArchive => this._session.HasArchive;
+
+    public string TargetFolderPath {
+        get {
+            if (this.SelectedNode == null) {
+                return "";
+            }
+            if (this.SelectedNode.IsFolder) {
+                return this.SelectedNode.Path;
+            }
+            return this.SelectedNode.Node.Parent?.Path ?? "";
+        }
+    }
+
+    public void ApplySettings(AppSettings settings) {
+        this._session.CreationSettings = new ArchiveCreationSettings(
+            settings.DefaultProfile,
+            settings.CreateDpi,
+            settings.IncludeRootFolder,
+            settings.Recursive,
+            settings.PreserveHierarchy);
+    }
+
+    public async Task<bool> OpenAsync(string path) {
+        return await this.RunAsync("Открытие архива...", async (cancellationToken, _) => {
+            await Task.Run(() => this._session.Load(path), cancellationToken);
+            this.Rebuild();
+            this.Status = "Открыт: " + path;
+        });
+    }
+
+    public Task<bool> CreateAsync(
+        IReadOnlyList<string> sources,
+        string outputPath,
+        bool includeRootFolder,
+        CancellationToken cancellationToken = default) {
+
+        return this.CreateAsync(
+            sources,
+            outputPath,
+            this._session.CreationSettings with {
+                IncludeRootFolder = includeRootFolder,
+            },
+            cancellationToken);
+    }
+
+    public async Task<bool> CreateAsync(
+        IReadOnlyList<string> sources,
+        string outputPath,
+        ArchiveCreationSettings settings,
+        CancellationToken cancellationToken = default) {
+
+        return await this.RunAsync(
+            "Создание архива...",
+            async (operationToken, progress) => {
+                await this._session.CreateAsync(
+                    sources,
+                    outputPath,
+                    settings,
+                    operationToken,
+                    progress);
+                this.Rebuild();
+                this.Status = "Создан: " + outputPath;
+            },
+            cancellationToken);
+    }
+
+    public async Task<bool> AddAsync(
+        IReadOnlyList<string> sources,
+        CancellationToken cancellationToken = default) {
+
+        string? folder = this.SelectedNode == null
+            ? null
+            : this.SelectedNode.IsFolder
+                ? this.SelectedNode.Path
+                : this.SelectedNode.Node.Parent?.Path;
+        return await this.AddToFolderAsync(sources, folder, cancellationToken);
+    }
+
+    public async Task<bool> CreateFromPdfAsync(
+        string pdfPath,
+        string outputPath,
+        ArchiveCreationSettings settings) {
+
+        return await this.RunAsync("Импорт PDF...", async (cancellationToken, progress) => {
+            var render = new PdfRenderOptions {
+                Dpi = settings.Dpi > 0 ? settings.Dpi : 300,
+            };
+            await this._session.CreateFromPdfAsync(
+                pdfPath,
+                outputPath,
+                render,
+                settings,
+                cancellationToken,
+                progress);
+            this.Rebuild();
+            this.Status = "Создан из PDF: " + outputPath;
+        });
+    }
+
+    public async Task<bool> AddPdfAsync(string pdfPath, string? folderPath) {
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        ArchiveCreationSettings settings = this._session.CreationSettings;
+        return await this.RunAsync("Добавление PDF...", async (cancellationToken, progress) => {
+            string archive = this._session.ArchivePath!;
+            await this._session.AddPdfAsync(
+                archive,
+                pdfPath,
+                folderPath,
+                new PdfRenderOptions { Dpi = settings.Dpi > 0 ? settings.Dpi : 300 },
+                settings,
+                cancellationToken,
+                progress);
+            this.Rebuild(folderPath ?? "");
+            this.Status = "PDF добавлен. Страниц: "
+                + this.PageCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+    }
+
+    public async Task<bool> OcrAsync(OcrOptions options, string? nodePath = null) {
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        options.NodePath ??= nodePath;
+        string archive = this._session.ArchivePath!;
+        return await this.RunAsync("OCR...", async (cancellationToken, progress) => {
+            int count = await this._session.OcrAsync(
+                archive,
+                options,
+                cancellationToken,
+                progress);
+            this.Status = "Распознано страниц: "
+                + count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+    }
+
+    public async Task<bool> ExportPdfAsync(
+        string outputPath,
+        string? nodePath,
+        bool allPages,
+        bool includeTextLayer) {
+
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        string archive = this._session.ArchivePath!;
+        return await this.RunAsync("Экспорт в PDF...", async (cancellationToken, progress) => {
+            int count = await this._session.ExportPdfAsync(
+                archive,
+                outputPath,
+                allPages ? null : nodePath,
+                null,
+                includeTextLayer,
+                cancellationToken,
+                progress);
+            this.Status = "Экспортировано в PDF страниц: "
+                + count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+    }
+
+    public async Task<bool> AddToFolderAsync(
+        IReadOnlyList<string> sources,
+        string? folderPath,
+        CancellationToken cancellationToken = default) {
+
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        return await this.RunAsync(
+            "Добавление страниц...",
+            async (operationToken, progress) => {
+                await this._session.AddAsync(sources, folderPath, operationToken, progress);
+                string select = folderPath ?? "";
+                this.Rebuild(select);
+                this.Status = "Добавлено страниц. Всего: "
+                    + this.PageCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            },
+            cancellationToken);
+    }
+
+    public async Task<bool> CreateFolderAsync(string folderPath) {
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        return await this.RunAsync("Создание папки...", async (cancellationToken, _) => {
+            await this._session.CreateFolderAsync(folderPath, cancellationToken);
+            this.Rebuild(folderPath);
+            this.Status = "Создана папка: " + folderPath;
+        });
+    }
+
+    public async Task<bool> RenameAsync(string path, string newName) {
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        int slash = path.LastIndexOf('/');
+        string newPath = slash < 0 ? newName : path.Substring(0, slash + 1) + newName;
+        return await this.RunAsync("Переименование...", async (cancellationToken, _) => {
+            await this._session.RenameAsync(path, newName, cancellationToken);
+            this.Rebuild(newPath);
+            this.Status = "Переименовано: " + newPath;
+        });
+    }
+
+    public async Task<bool> MoveAsync(
+        string path,
+        string destinationFolder,
+        string? beforePath,
+        string? afterPath) {
+
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        int slash = path.LastIndexOf('/');
+        string name = slash < 0 ? path : path.Substring(slash + 1);
+        string newPath = string.IsNullOrEmpty(destinationFolder)
+            ? name
+            : destinationFolder + "/" + name;
+        return await this.RunAsync("Перемещение...", async (cancellationToken, _) => {
+            await this._session.MoveAsync(path, destinationFolder, beforePath, afterPath, cancellationToken);
+            this.Rebuild(newPath);
+            this.Status = "Перемещено: " + newPath;
+        });
+    }
+
+    public async Task<bool> RemoveAsync(string path, bool keepPages) {
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        int slash = path.LastIndexOf('/');
+        string parentPath = slash < 0 ? "" : path.Substring(0, slash);
+        return await this.RunAsync("Удаление...", async (cancellationToken, _) => {
+            await this._session.RemoveAsync(path, keepPages, cancellationToken);
+            this.Rebuild(parentPath);
+            this.Status = "Удалено: " + path;
+        });
+    }
+
+    public async Task<bool> ExtractAsync(
+        string destinationRoot,
+        ArchiveExtractionFormat format,
+        ExtractionOptions options,
+        string? nodePath = null) {
+
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        string? node = options.AllPages ? null : (nodePath ?? this.SelectedNode?.Path);
+        return await this.RunAsync("Извлечение...", async (cancellationToken, progress) => {
+            int count = await this._session.ExtractAsync(
+                destinationRoot,
+                node,
+                format,
+                options.RestoreOriginalPaths,
+                options.StripRoot,
+                options.Flat,
+                options.Overwrite,
+                cancellationToken,
+                progress);
+            this.Status = "Извлечено файлов: "
+                + count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+    }
+
+    public async Task<bool> TestAsync() {
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        return await this.RunAsync("Проверка архива...", async (cancellationToken, _) => {
+            ArchiveInfo info = await this._session.TestAsync(cancellationToken);
+            this.Status = "Архив корректен. Страниц: "
+                + info.PageCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "; манифест: " + (info.HasManifest ? "да" : "нет");
+        });
+    }
+
+    public async Task<bool> RefreshAsync() {
+        if (!this._session.HasArchive) {
+            return false;
+        }
+        return await this.OpenAsync(this._session.ArchivePath!);
+    }
+
+    public void CancelOperation() {
+        this._operationCancellation?.Cancel();
+    }
+
+    public void Dispose() {
+        this._operationCancellation?.Cancel();
+        this._operationCancellation?.Dispose();
+        this._operationCancellation = null;
+        this._previewCancellation?.Cancel();
+        this._previewCancellation?.Dispose();
+        this._previewCancellation = null;
+        this._thumbnailCancellation?.Cancel();
+        this._thumbnailCancellation?.Dispose();
+        this._thumbnailCancellation = null;
+        this.Preview?.Dispose();
+        this.Preview = null;
+        foreach (PageItemViewModel page in this.Pages) {
+            page.Dispose();
+        }
+    }
+
+    partial void OnSelectedNodeChanged(ArchiveNodeViewModel? value) {
+        this.OnPropertyChanged(nameof(this.TargetFolderPath));
+        if (this._syncingSelection || value == null || value.IsFolder) {
+            return;
+        }
+        PageItemViewModel? page = this.Pages.FirstOrDefault(
+            item => item.PageIndex == value.PageIndex);
+        if (page != null && !ReferenceEquals(page, this.SelectedPage)) {
+            this._syncingSelection = true;
+            try {
+                this.SelectedPage = page;
+            } finally {
+                this._syncingSelection = false;
+            }
+        }
+    }
+
+    partial void OnSelectedPageChanged(PageItemViewModel? value) {
+        this.SyncNodeFromPage(value);
+        _ = this.UpdatePreviewAsync(value);
+    }
+
+    private void SyncNodeFromPage(PageItemViewModel? page) {
+        if (this._syncingSelection || page == null) {
+            return;
+        }
+        ArchiveNodeViewModel? node = FindNodeByPageIndex(this.Nodes, page.PageIndex);
+        if (node != null && !ReferenceEquals(node, this.SelectedNode)) {
+            this._syncingSelection = true;
+            try {
+                this.SelectedNode = node;
+            } finally {
+                this._syncingSelection = false;
+            }
+        }
+    }
+
+    private static ArchiveNodeViewModel? FindNodeByPath(
+        IEnumerable<ArchiveNodeViewModel> nodes,
+        string path) {
+
+        foreach (ArchiveNodeViewModel node in nodes) {
+            if (string.Equals(node.Path, path, StringComparison.Ordinal)) {
+                return node;
+            }
+            ArchiveNodeViewModel? nested = FindNodeByPath(node.Children, path);
+            if (nested != null) {
+                return nested;
+            }
+        }
+        return null;
+    }
+
+    private static ArchiveNodeViewModel? FindNodeByPageIndex(
+        IEnumerable<ArchiveNodeViewModel> nodes,
+        int pageIndex) {
+
+        foreach (ArchiveNodeViewModel node in nodes) {
+            if (!node.IsFolder && node.PageIndex == pageIndex) {
+                return node;
+            }
+            ArchiveNodeViewModel? nested = FindNodeByPageIndex(node.Children, pageIndex);
+            if (nested != null) {
+                return nested;
+            }
+        }
+        return null;
+    }
+
+    private async Task UpdatePreviewAsync(PageItemViewModel? page) {
+        this._previewCancellation?.Cancel();
+        this._previewCancellation?.Dispose();
+        this._previewCancellation = null;
+
+        if (page == null || !this._session.HasArchive) {
+            this.Preview?.Dispose();
+            this.Preview = null;
+            this.PageInfo = "";
+            return;
+        }
+
+        int generation = this._generation;
+        var cancellation = new CancellationTokenSource();
+        this._previewCancellation = cancellation;
+        try {
+            Bitmap? bitmap = await this._session.RenderPreviewAsync(
+                page.PageIndex,
+                1400,
+                cancellation.Token);
+            if (cancellation.IsCancellationRequested
+                || generation != this._generation) {
+                bitmap?.Dispose();
+                return;
+            }
+            Bitmap? previous = this.Preview;
+            this.Preview = bitmap;
+            previous?.Dispose();
+            this.PageInfo = page.Path;
+        } catch (OperationCanceledException) {
+        } catch (Exception exception) {
+            this.PageInfo = exception.Message;
+        }
+    }
+
+    private async Task LoadThumbnailsAsync(int generation, CancellationToken cancellationToken) {
+        foreach (PageItemViewModel page in this.Pages) {
+            if (cancellationToken.IsCancellationRequested || generation != this._generation) {
+                return;
+            }
+            page.IsThumbnailLoading = true;
+            try {
+                Bitmap? bitmap = await this._session.RenderPreviewAsync(
+                    page.PageIndex,
+                    120,
+                    cancellationToken);
+                if (cancellationToken.IsCancellationRequested || generation != this._generation) {
+                    bitmap?.Dispose();
+                    return;
+                }
+                page.Thumbnail?.Dispose();
+                page.Thumbnail = bitmap;
+            } catch (OperationCanceledException) {
+                return;
+            } catch {
+            } finally {
+                page.IsThumbnailLoading = false;
+            }
+        }
+    }
+
+    private void Rebuild(string? selectPath = null) {
+        ArchiveInfo info = this._session.Info
+            ?? throw new InvalidOperationException("Архив не открыт.");
+        string? previousPath = selectPath ?? this.SelectedNode?.Path;
+
+        this._generation++;
+        this._previewCancellation?.Cancel();
+        this._previewCancellation?.Dispose();
+        this._previewCancellation = null;
+        this._thumbnailCancellation?.Cancel();
+        this._thumbnailCancellation?.Dispose();
+        this._thumbnailCancellation = null;
+        this.Preview?.Dispose();
+        this.Preview = null;
+        this.PageInfo = "";
+        foreach (PageItemViewModel page in this.Pages) {
+            page.Dispose();
+        }
+
+        this.Nodes.Clear();
+        foreach (ArchiveNode child in info.Tree.Root.Children) {
+            this.Nodes.Add(new ArchiveNodeViewModel(child));
+        }
+        this.Pages.Clear();
+        foreach (ArchivePage page in info.Tree.EnumeratePages()) {
+            this.Pages.Add(new PageItemViewModel(page));
+        }
+        this.ArchivePath = info.Path;
+        this.PageCount = info.PageCount;
+        this.OnPropertyChanged(nameof(this.HasArchive));
+        this.OnPropertyChanged(nameof(this.TargetFolderPath));
+
+        ArchiveNodeViewModel? desiredNode = previousPath == null
+            ? null
+            : FindNodeByPath(this.Nodes, previousPath);
+        PageItemViewModel? desiredPage = desiredNode != null && !desiredNode.IsFolder
+            ? this.Pages.FirstOrDefault(page => page.PageIndex == desiredNode.PageIndex)
+            : this.Pages.FirstOrDefault();
+
+        this._syncingSelection = true;
+        try {
+            this.SelectedNode = desiredNode ?? this.Nodes.FirstOrDefault();
+            this.SelectedPage = desiredPage;
+        } finally {
+            this._syncingSelection = false;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        this._thumbnailCancellation = cancellation;
+        int generation = this._generation;
+        _ = this.LoadThumbnailsAsync(generation, cancellation.Token);
+    }
+
+    private Task<bool> RunAsync(
+        string message,
+        Func<Task> operation,
+        CancellationToken cancellationToken = default) {
+
+        return this.RunAsync(message, (_, _) => operation(), cancellationToken);
+    }
+
+    private async Task<bool> RunAsync(
+        string message,
+        Func<CancellationToken, IProgress<ArchiveProgress>, Task> operation,
+        CancellationToken cancellationToken = default) {
+
+        if (this.IsBusy) {
+            this.Status = "Дождитесь завершения текущей операции.";
+            return false;
+        }
+        if (cancellationToken.IsCancellationRequested) {
+            this.Status = "Отменено.";
+            return false;
+        }
+        this.IsBusy = true;
+        this.CanCancel = true;
+        this.IsProgressIndeterminate = true;
+        this.ProgressValue = 0;
+        this.ProgressMaximum = 1;
+        this.ProgressText = message;
+        this.Status = message;
+
+        var cancellation = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : new CancellationTokenSource();
+        this._operationCancellation = cancellation;
+        int generation = ++this._operationGeneration;
+        var progress = new Progress<ArchiveProgress>(report => {
+            if (generation != this._operationGeneration) {
+                return;
+            }
+            this.ProgressText = report.Message ?? report.Stage;
+            if (report.Total > 0) {
+                this.IsProgressIndeterminate = false;
+                this.ProgressMaximum = Math.Max(1, report.Total);
+                this.ProgressValue = Math.Min(report.Current, report.Total);
+            } else {
+                this.IsProgressIndeterminate = true;
+            }
+        });
+
+        try {
+            await operation(cancellation.Token, progress);
+            cancellation.Token.ThrowIfCancellationRequested();
+            return true;
+        } catch (OperationCanceledException) {
+            this.Status = "Отменено.";
+            return false;
+        } catch (Exception exception) {
+            this.Status = "Ошибка: " + exception.Message;
+            return false;
+        } finally {
+            if (generation == this._operationGeneration) {
+                this.IsBusy = false;
+                this.CanCancel = false;
+                this.IsProgressIndeterminate = true;
+                this.ProgressText = "";
+                this._operationCancellation = null;
+            }
+            cancellation.Dispose();
+        }
+    }
+}

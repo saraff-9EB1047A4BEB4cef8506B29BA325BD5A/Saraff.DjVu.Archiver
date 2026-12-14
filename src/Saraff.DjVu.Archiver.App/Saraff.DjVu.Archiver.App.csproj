@@ -1,0 +1,42 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks>
+    <RootNamespace>Saraff.DjVu.Archiver.App</RootNamespace>
+    <AssemblyName>DjVuFolio</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <NoWarn Condition="'$(TargetFramework)' == 'net10.0-windows'">$(NoWarn);NU1902;NU1903;VSTHRD002;VSTHRD003;VSTHRD100;VSTHRD101;VSTHRD103</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Diagnostics" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.7" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Core\Saraff.DjVu.Archiver.Core.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.TwainX\Saraff.DjVu.Archiver.Scanning.TwainX.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Pdf\Saraff.DjVu.Archiver.Pdf.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Ocr\Saraff.DjVu.Archiver.Ocr.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.Twain\Saraff.DjVu.Archiver.Scanning.Twain.csproj"
+                      Condition="'$(TargetFramework)' == 'net10.0-windows'" />
+  </ItemGroup>
+  <Target Name="CopyTwainAuxHostsToApp" AfterTargets="Build" Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <ItemGroup>
+      <AppTwainAuxHost Include="..\Saraff.DjVu.Archiver.Scanning.Twain\bin\$(Configuration)\net10.0-windows\hosts\twain-aux\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(AppTwainAuxHost)" DestinationFolder="$(OutDir)hosts\twain-aux\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

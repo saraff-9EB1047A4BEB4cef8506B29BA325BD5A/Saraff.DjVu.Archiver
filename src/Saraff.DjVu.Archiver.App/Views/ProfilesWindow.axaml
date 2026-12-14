@@ -1,0 +1,53 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ProfilesWindow"
+        Title="Пользовательские профили"
+        Width="640"
+        Height="540"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="*,Auto" Margin="16">
+    <Grid Grid.Row="0" ColumnDefinitions="220,*" ColumnSpacing="12">
+      <DockPanel Grid.Column="0">
+        <TextBlock DockPanel.Dock="Top" Text="Профили" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
+          <Button Content="Новый" Click="New_Click" />
+          <Button Content="Удалить" Click="Delete_Click" />
+        </StackPanel>
+        <ListBox x:Name="ProfilesList" SelectionChanged="Profile_Selected">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding DisplayName}" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+
+      <StackPanel Grid.Column="1" Spacing="8">
+        <TextBlock Text="Параметры профиля" FontWeight="SemiBold" />
+        <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="8">
+          <TextBlock Text="Код" VerticalAlignment="Center" />
+          <TextBox x:Name="NameBox" Grid.Column="1" />
+          <TextBlock Grid.Row="1" Text="Название" VerticalAlignment="Center" />
+          <TextBox x:Name="DisplayNameBox" Grid.Row="1" Grid.Column="1" />
+          <TextBlock Grid.Row="2" Text="Описание" VerticalAlignment="Center" />
+          <TextBox x:Name="DescriptionBox" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" AcceptsReturn="True" Height="60" />
+          <TextBlock Grid.Row="3" Text="Quality" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="QualityBox" Grid.Row="3" Grid.Column="1" Minimum="1" Maximum="100" Increment="1" />
+          <TextBlock Grid.Row="4" Text="LossLevel" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="LossLevelBox" Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="1000" Increment="10" />
+          <TextBlock Grid.Row="5" Text="PaletteColors" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="PaletteBox" Grid.Row="5" Grid.Column="1" Minimum="2" Maximum="256" Increment="1" />
+          <CheckBox x:Name="LosslessBox" Grid.Row="6" Grid.Column="1" Content="Lossless" />
+          <CheckBox x:Name="CleanBox" Grid.Row="7" Grid.Column="1" Content="Clean" />
+        </Grid>
+        <Button Content="Сохранить профиль" HorizontalAlignment="Left" Click="Save_Click" />
+        <TextBlock x:Name="ErrorText" Foreground="#B00020" TextWrapping="Wrap" />
+      </StackPanel>
+    </Grid>
+
+    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Content="Закрыть" Click="Close_Click" />
+    </StackPanel>
+  </Grid>
+</Window>

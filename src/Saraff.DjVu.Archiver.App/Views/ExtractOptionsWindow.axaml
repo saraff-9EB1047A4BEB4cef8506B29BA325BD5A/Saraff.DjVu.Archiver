@@ -1,0 +1,44 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ExtractOptionsWindow"
+        Title="Извлечение"
+        Width="460"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="12">
+    <TextBlock Text="Что извлекать" FontWeight="SemiBold" />
+    <StackPanel Spacing="4">
+      <RadioButton x:Name="ScopeSelected" GroupName="Scope" Content="Выбранную папку или страницу" IsChecked="True" />
+      <RadioButton x:Name="ScopeAll" GroupName="Scope" Content="Все страницы архива" />
+    </StackPanel>
+
+    <TextBlock Text="Формат" FontWeight="SemiBold" />
+    <ComboBox x:Name="FormatBox" SelectedIndex="0">
+      <ComboBoxItem Content="TIFF (рендер страниц)" />
+      <ComboBoxItem Content="DjVu (исходные страницы)" />
+      <ComboBoxItem Content="PNG (рендер страниц)" />
+      <ComboBoxItem Content="JPEG (рендер страниц)" />
+      <ComboBoxItem Content="BMP (рендер страниц)" />
+      <ComboBoxItem Content="WebP (рендер страниц)" />
+    </ComboBox>
+
+    <TextBlock Text="Пути и файлы" FontWeight="SemiBold" />
+    <StackPanel Spacing="4">
+      <CheckBox x:Name="RestorePaths" Content="Восстанавливать исходные пути" IsChecked="True" />
+      <CheckBox x:Name="StripRoot" Content="Убрать корневую папку" />
+      <CheckBox x:Name="Flat" Content="Извлечь все файлы в одну папку" />
+      <CheckBox x:Name="Overwrite" Content="Перезаписывать существующие файлы" />
+    </StackPanel>
+
+    <TextBlock Text="Извлечение в TIFF выполняет рендер страницы; текст и аннотации сохраняются только в sidecar. DjVu-страницы извлекаются без перекодирования."
+               Foreground="#777777"
+               FontSize="11"
+               TextWrapping="Wrap" />
+
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Отмена" Click="Cancel_Click" />
+      <Button Content="Продолжить" Click="Ok_Click" />
+    </StackPanel>
+  </StackPanel>
+</Window>

@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks>
+    <RootNamespace>Saraff.DjVu.Archiver.Cli</RootNamespace>
+    <AssemblyName>dvfolio</AssemblyName>
+    <Description>Command-line interface for SARAFF DjVuFolio.</Description>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWindowsForms Condition="'$(TargetFramework)' == 'net10.0-windows'">true</UseWindowsForms>
+    <NoWarn Condition="'$(TargetFramework)' == 'net10.0-windows'">$(NoWarn);NU1902;NU1903;VSTHRD002</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Core\Saraff.DjVu.Archiver.Core.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.TwainX\Saraff.DjVu.Archiver.Scanning.TwainX.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Pdf\Saraff.DjVu.Archiver.Pdf.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Ocr\Saraff.DjVu.Archiver.Ocr.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.Twain\Saraff.DjVu.Archiver.Scanning.Twain.csproj"
+                      Condition="'$(TargetFramework)' == 'net10.0-windows'" />
+  </ItemGroup>
+
+  <Target Name="CopyTwainAuxHost" AfterTargets="Build" Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <ItemGroup>
+      <TwainAuxHostFiles Include="..\Saraff.DjVu.Archiver.Scanning.Twain\bin\$(Configuration)\net10.0-windows\hosts\twain-aux\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(TwainAuxHostFiles)" DestinationFolder="$(OutDir)hosts\twain-aux\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

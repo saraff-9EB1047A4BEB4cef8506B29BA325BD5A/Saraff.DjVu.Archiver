@@ -1,0 +1,117 @@
+﻿using System;
+using System.Collections.Generic;
+using Saraff.DjVu.Archiver.Archives;
+
+namespace Saraff.DjVu.Archiver.Import;
+
+/// <summary>
+/// Defines how a folder is converted to archives.
+/// </summary>
+public enum ImportMode {
+    /// <summary>One document containing all source pages.</summary>
+    OneDocument,
+    /// <summary>One document per source file.</summary>
+    PerFile,
+    /// <summary>Mirror the source folder tree with one document per file.</summary>
+    Mirror,
+    /// <summary>One document per folder.</summary>
+    PerFolder,
+}
+
+/// <summary>
+/// Describes an import request.
+/// </summary>
+public sealed class ImportRequest {
+
+    /// <summary>
+    /// Gets the source files and folders.
+    /// </summary>
+    public List<string> Sources { get; } = new();
+
+    /// <summary>
+    /// Gets or sets the import mode.
+    /// </summary>
+    public ImportMode Mode { get; set; } = ImportMode.OneDocument;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether subfolders are scanned.
+    /// </summary>
+    public bool Recursive { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the source root folder is kept as a tree node.
+    /// </summary>
+    public bool IncludeRootFolder { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the folder hierarchy is preserved.
+    /// </summary>
+    public bool PreserveHierarchy { get; set; } = true;
+
+    /// <summary>
+    /// Gets the accepted file extensions.
+    /// </summary>
+    public HashSet<string> Extensions { get; } = new(StringComparer.OrdinalIgnoreCase) {
+        ".tif", ".tiff",
+        ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif",
+        ".pnm", ".pbm", ".pgm", ".ppm",
+    };
+}
+
+/// <summary>
+/// Describes one source file selected for import.
+/// </summary>
+public sealed record SourceFile(
+    string FullPath,
+    string RelativePath,
+    string Name,
+    long Length,
+    DateTimeOffset LastWriteTimeUtc);
+
+/// <summary>
+/// Describes a planned import.
+/// </summary>
+public sealed class ImportPlan {
+
+    /// <summary>
+    /// Initializes a new import plan.
+    /// </summary>
+    public ImportPlan(
+        ImportRequest request,
+        ArchiveTree tree,
+        IReadOnlyList<SourceFile> files,
+        IReadOnlyList<string> skipped,
+        string? rootName) {
+
+        this.Request = request;
+        this.Tree = tree;
+        this.Files = files;
+        this.Skipped = skipped;
+        this.RootName = rootName;
+    }
+
+    /// <summary>
+    /// Gets the original request.
+    /// </summary>
+    public ImportRequest Request { get; }
+
+    /// <summary>
+    /// Gets the planned archive tree.
+    /// </summary>
+    public ArchiveTree Tree { get; }
+
+    /// <summary>
+    /// Gets the selected source files.
+    /// </summary>
+    public IReadOnlyList<SourceFile> Files { get; }
+
+    /// <summary>
+    /// Gets the skipped paths and reasons.
+    /// </summary>
+    public IReadOnlyList<string> Skipped { get; }
+
+    /// <summary>
+    /// Gets the root folder name, or <see langword="null"/>.
+    /// </summary>
+    public string? RootName { get; }
+}

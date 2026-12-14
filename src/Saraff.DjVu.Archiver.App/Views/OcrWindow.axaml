@@ -1,0 +1,29 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.OcrWindow"
+        Title="Распознавание текста (OCR)"
+        Width="480"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="10">
+    <TextBlock Text="Область" FontWeight="SemiBold" />
+    <StackPanel Spacing="4">
+      <RadioButton x:Name="ScopeSelected" GroupName="Scope" Content="Выбранную папку или страницу" IsChecked="True" />
+      <RadioButton x:Name="ScopeAll" GroupName="Scope" Content="Все страницы архива" />
+    </StackPanel>
+    <TextBlock Text="Языки (например, rus+eng)" FontWeight="SemiBold" />
+    <TextBox x:Name="LanguageBox" />
+    <TextBlock Text="Каталог tessdata (необязательно)" FontWeight="SemiBold" />
+    <TextBox x:Name="TessdataBox" Watermark="пусто — искать в tessdata приложения" />
+    <CheckBox x:Name="ReplaceBox" Content="Заменять существующий текстовый слой" />
+    <TextBlock Text="Для записи текста в многостраничный DjVu требуется native shim."
+               Foreground="#777777"
+               FontSize="11"
+               TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
+      <Button Content="Распознать" IsDefault="True" Click="Start_Click" />
+    </StackPanel>
+  </StackPanel>
+</Window>

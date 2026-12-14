@@ -1,0 +1,449 @@
+﻿using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using Saraff.DjVu;
+using Saraff.DjVu.Archiver.Archives;
+using Saraff.DjVu.Archiver.Import;
+using Saraff.DjVu.Archiver.Ocr;
+using Saraff.DjVu.Archiver.Pdf;
+using Saraff.DjVu.Archiver.Runtime;
+using Saraff.DjVu.Native;
+using SkiaSharp;
+
+namespace Saraff.DjVu.Archiver.Tests;
+
+public sealed class M5PdfOcrTests {
+
+    [SkippableFact]
+    public void Pdf_ImportExport_RoundTripsPageCount() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "input.pdf");
+        CreatePdf(pdf, "HELLO PDF", pages: 2);
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+
+        ArchiveCreationResult imported = PdfArchiveService.CreateArchive(
+            pdf,
+            archive,
+            new PdfRenderOptions { Dpi = 150 },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+
+        Assert.Equal(2, imported.PageCount);
+        Assert.Equal(2, ArchiveInspector.Read(archive).PageCount);
+        using (DjVuDocument check = DjVuDocument.Open(archive)) {
+            Assert.Equal(150, check.ReadPageInfo(0).Dpi);
+        }
+
+        string exported = Path.Combine(temp.Root, "export.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            int count = SkiaPdfExporter.Export(archive, stream);
+            Assert.Equal(2, count);
+        }
+        Assert.True(File.Exists(exported));
+        Assert.Equal(2, PdfiumRasterizer.GetPageCount(exported));
+    }
+
+    [SkippableFact]
+    public void Pdf_Import_ExtractsExistingTextLayer() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "text.pdf");
+        CreatePdf(pdf, "HELLO PDF", pages: 1);
+
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        PdfArchiveService.CreateArchive(
+            pdf,
+            archive,
+            new PdfRenderOptions { Dpi = 150, TextMode = PdfTextMode.PdfText },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+        using (DjVuDocument document = DjVuDocument.Open(archive)) {
+            string? text = document.GetPageTextInfo(0)?.Text;
+            Assert.Contains("HELLO", text ?? "", StringComparison.OrdinalIgnoreCase);
+        }
+
+        string noTextArchive = Path.Combine(temp.Root, "no-text.djvu");
+        PdfArchiveService.CreateArchive(
+            pdf,
+            noTextArchive,
+            new PdfRenderOptions { Dpi = 150, TextMode = PdfTextMode.None },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+        using (DjVuDocument document = DjVuDocument.Open(noTextArchive)) {
+            Assert.True(string.IsNullOrWhiteSpace(document.GetPageTextInfo(0)?.Text));
+        }
+    }
+
+    [SkippableFact]
+    public void TextLayerWriter_CompatibilityMode_PreservesTextAndManifest() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.CanExtractPages, "djvused is not available.");
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WritePng(Path.Combine(input, "page.png"), "HELLO");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = true };
+        request.Sources.Add(input);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        int width;
+        int height;
+        using (DjVuDocument document = DjVuDocument.Open(archive)) {
+            DjVuPageInfo info = document.ReadPageInfo(0);
+            width = info.Width;
+            height = info.Height;
+        }
+        var text = new DjVuPageText(
+            0,
+            0,
+            width,
+            height,
+            new[] {
+                new DjVuTextLine(
+                    10,
+                    10,
+                    width - 20,
+                    height - 20,
+                    new[] { new DjVuTextWord("HELLO", 10, 10, width - 20, height - 20) }),
+            });
+
+        ArchiveTextLayerWriteResult result = ArchiveTextLayerWriter.Apply(
+            archive,
+            new Dictionary<int, DjVuPageText> { [0] = text },
+            forceCompatibilityMode: true);
+
+        Assert.Equal(1, result.PageCount);
+        ArchiveInfo infoAfter = ArchiveInspector.Read(archive);
+        Assert.True(infoAfter.HasManifest);
+        Assert.Single(infoAfter.Tree.EnumeratePages());
+        using (DjVuDocument document = DjVuDocument.Open(archive)) {
+            Assert.Contains("HELLO", document.GetPageTextInfo(0)?.Text ?? "", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [SkippableFact]
+    public void Pdf_ExportTextLayer_IsSearchable() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        using (var bitmap = new SKBitmap(600, 200))
+        using (var canvas = new SKCanvas(bitmap)) {
+            canvas.Clear(SKColors.White);
+            using SKImage image = SKImage.FromBitmap(bitmap);
+            using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using FileStream stream = File.Create(png);
+            data.SaveTo(stream);
+        }
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        int width;
+        int height;
+        using (DjVuDocument document = DjVuDocument.Open(archive)) {
+            DjVuPageInfo info = document.ReadPageInfo(0);
+            width = info.Width;
+            height = info.Height;
+        }
+        var pageText = new DjVuPageText(
+            0,
+            0,
+            width,
+            height,
+            new[] {
+                new DjVuTextLine(
+                    10,
+                    10,
+                    width - 20,
+                    height - 20,
+                    new[] { new DjVuTextWord("HELLO", 10, 10, width - 20, height - 20) }),
+            });
+        var encoder = new DjVuEncoder(DjVuEnvironment.CreateEncoderOptions());
+        File.WriteAllBytes(
+            archive,
+            encoder.SetPageText(File.ReadAllBytes(archive), 0, pageText));
+
+        string withText = Path.Combine(temp.Root, "with-text.pdf");
+        using (FileStream stream = File.Create(withText)) {
+            SkiaPdfExporter.Export(archive, stream, includeTextLayer: true);
+        }
+        string noText = Path.Combine(temp.Root, "no-text.pdf");
+        using (FileStream stream = File.Create(noText)) {
+            SkiaPdfExporter.Export(archive, stream, includeTextLayer: false);
+        }
+
+        Assert.Contains("HELLO", PdfiumRasterizer.ExtractText(withText, 0), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("", PdfiumRasterizer.ExtractText(noText, 0));
+    }
+
+    [SkippableFact]
+    public void Pdf_ImportSparsePages_RendersOnlySelected() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "input.pdf");
+        CreatePdf(pdf, "PAGE", pages: 3);
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+
+        ArchiveCreationResult imported = PdfArchiveService.CreateArchive(
+            pdf,
+            archive,
+            new PdfRenderOptions { Dpi = 120, Pages = new[] { 1, 3 } },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+
+        Assert.Equal(2, imported.PageCount);
+    }
+
+    [SkippableFact]
+    public void Pdf_ImportUnsortedPages_KeepsTextOnMatchingPages() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "input.pdf");
+        CreatePdf(pdf, "PAGE", pages: 2);
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+
+        PdfArchiveService.CreateArchive(
+            pdf,
+            archive,
+            new PdfRenderOptions { Dpi = 120, Pages = new[] { 2, 1 }, TextMode = PdfTextMode.PdfText },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+
+        using DjVuDocument document = DjVuDocument.Open(archive);
+        Assert.Contains(
+            "PAGE #1",
+            document.GetPageTextInfo(0)?.Text ?? "",
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "PAGE #2",
+            document.GetPageTextInfo(1)?.Text ?? "",
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Pdf_RenderPage_DrawsFilledFormWidget() {
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "form.pdf");
+        CreatePdfWithFilledFormWidget(pdf);
+
+        using SKBitmap bitmap = PdfiumRasterizer.RenderPage(pdf, 0, 72);
+
+        Assert.Equal(400, bitmap.Width);
+        Assert.Equal(220, bitmap.Height);
+        SKColor widgetPixel = bitmap.GetPixel(150, 120);
+        Assert.True(
+            widgetPixel.Red > 200 && widgetPixel.Green < 50 && widgetPixel.Blue < 50,
+            "Widget appearance was not rendered: " + widgetPixel);
+        SKColor backgroundPixel = bitmap.GetPixel(10, 10);
+        Assert.True(
+            backgroundPixel.Red > 240 && backgroundPixel.Green > 240 && backgroundPixel.Blue > 240,
+            "Page background changed: " + backgroundPixel);
+    }
+
+    [Fact]
+    public void Ocr_CliStartInfo_UsesUtf8Encoding() {
+        ProcessStartInfo startInfo = TesseractOcrEngine.CreateCliStartInfo(
+            "page.png",
+            "rus+eng",
+            "tessdata");
+
+        Assert.True(startInfo.RedirectStandardOutput);
+        Assert.True(startInfo.RedirectStandardError);
+        Assert.Equal(Encoding.UTF8, startInfo.StandardOutputEncoding);
+        Assert.Equal(Encoding.UTF8, startInfo.StandardErrorEncoding);
+    }
+
+    [Fact]
+    public void Ocr_ParseTsv_ParsesCyrillicText() {
+        const string tsv =
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+            + "5\t1\t1\t1\t1\t1\t10\t20\t100\t30\t95.5\tПривет\n";
+
+        OcrPage page = TesseractOcrEngine.ParseTsv(tsv);
+
+        OcrLine line = Assert.Single(page.Lines);
+        OcrWord word = Assert.Single(line.Words);
+        Assert.Equal("Привет", word.Text);
+        Assert.Equal(10, word.X);
+        Assert.Equal(20, word.Y);
+        Assert.Equal(100, word.Width);
+        Assert.Equal(30, word.Height);
+    }
+
+    [SkippableFact]
+    public void Ocr_EnsureLanguages_RejectsMissingModel() {
+        string? tessdata;
+        try {
+            tessdata = TesseractOcrEngine.ResolveTessdata();
+        } catch (DirectoryNotFoundException) {
+            Skip.If(true, "tessdata is not available.");
+            return;
+        }
+        TesseractOcrEngine.EnsureLanguages(tessdata, "eng");
+        Assert.Throws<FileNotFoundException>(
+            () => TesseractOcrEngine.EnsureLanguages(tessdata, "zzz_missing"));
+    }
+
+    [SkippableFact]
+    public void Ocr_AddsTextLayerToArchive() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        string? tessdata;
+        try {
+            tessdata = TesseractOcrEngine.ResolveTessdata();
+        } catch (DirectoryNotFoundException) {
+            Skip.If(true, "tessdata is not available.");
+            return;
+        }
+
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        using (var bitmap = new SKBitmap(600, 200))
+        using (var canvas = new SKCanvas(bitmap)) {
+            canvas.Clear(SKColors.White);
+            using var paint = new SKPaint {
+                Color = SKColors.Black,
+                TextSize = 64,
+                Typeface = SKTypeface.Default,
+                IsAntialias = true,
+            };
+            canvas.DrawText("HELLO 123", 30, 120, paint);
+            using SKImage image = SKImage.FromBitmap(bitmap);
+            using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using FileStream stream = File.Create(png);
+            data.SaveTo(stream);
+        }
+
+        OcrPage recognized = new TesseractOcrEngine().RecognizePng(png, "eng", tessdata);
+        Assert.NotEmpty(recognized.Lines);
+
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ImportPlan plan = ImportPlanner.Create(request);
+        ArchiveCreator.Create(
+            plan,
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+
+        int count = ArchiveOcrService.Recognize(archive, new OcrOptions {
+            Language = "eng",
+            TessdataPath = tessdata,
+            ReplaceExisting = true,
+        });
+        Assert.Equal(1, count);
+        using DjVuDocument document = DjVuDocument.Open(archive);
+        string? text = document.GetPageText(0);
+        Assert.False(string.IsNullOrWhiteSpace(text));
+        Assert.Contains("HELLO", text!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void WritePng(string path, string text) {
+        using var bitmap = new SKBitmap(600, 200);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.White);
+        using var paint = new SKPaint {
+            Color = SKColors.Black,
+            TextSize = 64,
+            Typeface = SKTypeface.Default,
+            IsAntialias = true,
+        };
+        canvas.DrawText(text, 30, 120, paint);
+        using SKImage image = SKImage.FromBitmap(bitmap);
+        using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using FileStream stream = File.Create(path);
+        data.SaveTo(stream);
+    }
+
+    private static void CreatePdfWithFilledFormWidget(string path) {
+        const string appearance = "1 0 0 rg 0 0 200 100 re f";
+        string[] objects = {
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 220] "
+                + "/Resources << /Font << /Helv 8 0 R >> >> /Contents 4 0 R /Annots [6 0 R] >>",
+            "<< /Length 3 >>\nstream\nq Q\nendstream",
+            "<< /Fields [6 0 R] /DR << /Font << /Helv 8 0 R >> >> /DA (/Helv 24 Tf 0 g) >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Text1) /V (HELLO FIELD) "
+                + "/Rect [50 50 250 150] /F 4 /P 3 0 R /DA (/Helv 24 Tf 0 g) "
+                + "/AP << /N 7 0 R >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources << >> /Length "
+                + Encoding.ASCII.GetByteCount(appearance)
+                + " >>\nstream\n" + appearance + "\nendstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        };
+        var builder = new StringBuilder();
+        builder.Append("%PDF-1.4\n");
+        var offsets = new int[objects.Length];
+        for (int i = 0; i < objects.Length; i++) {
+            offsets[i] = Encoding.ASCII.GetByteCount(builder.ToString());
+            builder.Append(i + 1).Append(" 0 obj\n").Append(objects[i]).Append("\nendobj\n");
+        }
+        int xrefOffset = Encoding.ASCII.GetByteCount(builder.ToString());
+        builder.Append("xref\n0 ").Append(objects.Length + 1).Append('\n');
+        builder.Append("0000000000 65535 f \n");
+        foreach (int offset in offsets) {
+            builder.Append(offset.ToString("0000000000", CultureInfo.InvariantCulture))
+                .Append(" 00000 n \n");
+        }
+        builder.Append("trailer\n<< /Size ").Append(objects.Length + 1)
+            .Append(" /Root 1 0 R >>\nstartxref\n").Append(xrefOffset).Append("\n%%EOF\n");
+        File.WriteAllText(path, builder.ToString(), Encoding.ASCII);
+    }
+
+    private static void CreatePdf(string path, string text, int pages) {
+        using FileStream stream = File.Create(path);
+        using SKDocument pdf = SKDocument.CreatePdf(stream);
+        for (int i = 0; i < pages; i++) {
+            SKCanvas canvas = pdf.BeginPage(400, 220);
+            canvas.Clear(SKColors.White);
+            using var paint = new SKPaint {
+                Color = SKColors.Black,
+                TextSize = 36,
+                Typeface = SKTypeface.Default,
+                IsAntialias = true,
+            };
+            canvas.DrawText(text + " #" + (i + 1), 30, 110, paint);
+            pdf.EndPage();
+        }
+        pdf.Close();
+    }
+}

@@ -1,0 +1,183 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (for example 1.0.0 or 1.0.0-beta1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark the release as a prerelease'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version_pattern='^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$'
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            version="${REQUESTED_VERSION#v}"
+          else
+            tag="$GITHUB_REF_NAME"
+            if [[ ! "$tag" =~ ^v(.+)$ ]]; then
+              echo "Tag '$tag' does not contain a release version." >&2
+              exit 1
+            fi
+            version="${BASH_REMATCH[1]}"
+          fi
+          version="$(printf '%s' "$version" | tr -d '[:space:]')"
+          if [[ ! "$version" =~ $version_pattern ]]; then
+            echo "Version '$version' is not a valid release version." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: $version"
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install DjVuLibre and Inno Setup
+        shell: pwsh
+        run: |
+          choco install djvu-libre --version=3.5.29.412 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'DjVuLibre installation failed.' }
+          choco install innosetup --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          $toolDir = @("${env:ProgramFiles(x86)}\DjVuLibre", "$env:ProgramFiles\DjVuLibre") |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_ 'cjb2.exe') } | Select-Object -First 1
+          if (!$toolDir) { throw 'DjVuLibre CLI directory not found.' }
+          "SARAFF_DJVU_TOOL_DIR=$toolDir" >> $env:GITHUB_ENV
+      - name: Test
+        run: dotnet test tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
+      - name: Publish Windows package
+        shell: pwsh
+        run: ./scripts/publish.ps1 -Runtime win-x64 -Configuration Release -Version $env:APP_VERSION
+      - name: Smoke test published CLI
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-publish.ps1 -CliPath artifacts\win-x64\dvfolio\dvfolio.exe
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$iscc) { throw 'ISCC.exe not found.' }
+          & $iscc "/DAppVersion=$env:APP_VERSION" "installer\SARAFF.DjVuFolio.iss"
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup build failed.' }
+      - name: Stage release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item "artifacts/SARAFF.DjVuFolio-win-x64-Release.zip" "dist/SARAFF.DjVuFolio-$env:APP_VERSION-win-x64.zip"
+          Copy-Item "artifacts/installer/SARAFF.DjVuFolio-Setup-x64.exe" "dist/SARAFF.DjVuFolio-Setup-$env:APP_VERSION-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdjvulibre21 djvulibre-bin libfontconfig1 libfreetype6
+      - name: Test
+        run: dotnet test tests/Saraff.DjVu.Archiver.Tests/Saraff.DjVu.Archiver.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
+      - name: Publish Linux package
+        shell: pwsh
+        run: ./scripts/publish.ps1 -Runtime linux-x64 -Configuration Release -Version $env:APP_VERSION
+      - name: Smoke test published CLI
+        run: bash scripts/smoke-publish.sh artifacts/linux-x64/dvfolio/dvfolio
+      - name: Stage release assets
+        run: |
+          mkdir -p dist
+          cp "artifacts/SARAFF.DjVuFolio-linux-x64-Release.tar.gz" "dist/SARAFF.DjVuFolio-${APP_VERSION}-linux-x64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    needs: [prepare, windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      APP_TAG: ${{ needs.prepare.outputs.tag }}
+      PRERELEASE: ${{ inputs.prerelease }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: dist
+      - name: Create checksums
+        run: |
+          set -euo pipefail
+          ls -la dist
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+      - name: Create GitHub release
+        run: |
+          set -euo pipefail
+          args=(release create "$APP_TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "SARAFF DjVuFolio $APP_TAG" --generate-notes)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            args+=(--target "$GITHUB_SHA")
+          fi
+          if [[ "$APP_VERSION" == *-* || "$PRERELEASE" = "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
