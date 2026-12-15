@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation and product page
+    url: https://saraff-9eb1047a4beb4cef8506b29ba325bd5a.github.io/dvfolio/
+    about: Features, download links, FAQ and documentation.
+  - name: Latest release
+    url: https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver/releases/latest
+    about: Download the latest Windows or Linux build and checksums.

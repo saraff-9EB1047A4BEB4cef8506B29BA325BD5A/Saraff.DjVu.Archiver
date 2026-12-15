@@ -1,11 +1,21 @@
-[Русский](README.md) | **English**
+[Русский](README.md) | **English** | [Product page](https://saraff-9eb1047a4beb4cef8506b29ba325bd5a.github.io/dvfolio/en/)
 
 # SARAFF DjVuFolio
 
 [![Release](https://img.shields.io/github/v/release/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver?style=flat-square)](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver/releases/latest)
+[![Product page](https://img.shields.io/badge/website-SARAFF%20DjVuFolio-2ea44f?style=flat-square)](https://saraff-9eb1047a4beb4cef8506b29ba325bd5a.github.io/dvfolio/en/)
 
 DjVu page archiver: images and folders → `.djvu`, outline management as an
 internal file system, scanning, and extraction with path restoration.
+
+![SARAFF DjVuFolio main window](docs/images/dvufolio-main.webp)
+
+## Download
+
+- [Latest GitHub release](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver/releases/latest) —
+  Windows x64 installer, portable ZIP, Linux x64 archive and `SHA256SUMS.txt`.
+- [Product page](https://saraff-9eb1047a4beb4cef8506b29ba325bd5a.github.io/dvfolio/en/) —
+  features, screenshots, FAQ and documentation.
 
 ## Repository layout
 

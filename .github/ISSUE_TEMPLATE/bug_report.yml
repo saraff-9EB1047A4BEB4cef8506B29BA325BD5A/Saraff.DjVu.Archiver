@@ -1,0 +1,80 @@
+name: Bug report
+description: Report a crash, data corruption, wrong result or other defect.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not upload confidential documents. Use a minimal sample without personal data.
+        For security issues, avoid posting exploit details publicly.
+  - type: input
+    id: version
+    attributes:
+      label: DjVuFolio version
+      description: Version from GitHub Releases (for example 1.3.0) or commit hash.
+      placeholder: "1.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows 10 x64
+        - Windows 11 x64
+        - Linux x64
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - GUI (DjVuFolio)
+        - CLI (dvfolio)
+        - Archive creation / editing
+        - Extraction
+        - PDF import / export
+        - OCR
+        - Scanning (TWAIN)
+        - Shell integration
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Output of `dvfolio doctor`, error messages, settings excerpt. Remove personal data.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I checked the latest release and searched existing issues.
+          required: true
