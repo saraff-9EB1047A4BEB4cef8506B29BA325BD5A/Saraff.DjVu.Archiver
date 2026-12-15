@@ -244,6 +244,29 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         });
     }
 
+    public async Task<bool> ExportTiffAsync(
+        string outputPath,
+        string? nodePath,
+        bool allPages) {
+
+        if (!this._session.HasArchive) {
+            this.Status = "Сначала откройте архив.";
+            return false;
+        }
+        string archive = this._session.ArchivePath!;
+        return await this.RunAsync("Экспорт в TIFF...", async (cancellationToken, progress) => {
+            int count = await this._session.ExportTiffAsync(
+                archive,
+                outputPath,
+                allPages ? null : nodePath,
+                null,
+                cancellationToken,
+                progress);
+            this.Status = "Экспортировано в TIFF страниц: "
+                + count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+    }
+
     public async Task<bool> AddToFolderAsync(
         IReadOnlyList<string> sources,
         string? folderPath,
@@ -291,8 +314,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         });
     }
 
-    public async Task<bool> MoveAsync(
+    public Task<bool> MoveAsync(
         string path,
+        string destinationFolder,
+        string? beforePath,
+        string? afterPath) {
+
+        return this.MoveManyAsync(
+            new[] { path },
+            destinationFolder,
+            beforePath,
+            afterPath);
+    }
+
+    public async Task<bool> MoveManyAsync(
+        IReadOnlyList<string> paths,
         string destinationFolder,
         string? beforePath,
         string? afterPath) {
@@ -301,15 +337,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this.Status = "Сначала откройте архив.";
             return false;
         }
-        int slash = path.LastIndexOf('/');
-        string name = slash < 0 ? path : path.Substring(slash + 1);
+        if (paths.Count == 0) {
+            return false;
+        }
+        string firstPath = paths[0];
+        int slash = firstPath.LastIndexOf('/');
+        string firstName = slash < 0 ? firstPath : firstPath.Substring(slash + 1);
         string newPath = string.IsNullOrEmpty(destinationFolder)
-            ? name
-            : destinationFolder + "/" + name;
+            ? firstName
+            : destinationFolder + "/" + firstName;
         return await this.RunAsync("Перемещение...", async (cancellationToken, _) => {
-            await this._session.MoveAsync(path, destinationFolder, beforePath, afterPath, cancellationToken);
+            await this._session.MoveManyAsync(
+                paths,
+                destinationFolder,
+                beforePath,
+                afterPath,
+                cancellationToken);
             this.Rebuild(newPath);
-            this.Status = "Перемещено: " + newPath;
+            this.Status = paths.Count == 1
+                ? "Перемещено: " + newPath
+                : "Перемещено узлов: " + paths.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
     }
 
@@ -331,7 +378,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         string destinationRoot,
         ArchiveExtractionFormat format,
         ExtractionOptions options,
-        string? nodePath = null) {
+        string? nodePath = null,
+        Func<ExtractionConflict, CancellationToken, ExtractionConflictResolution>? resolveConflict = null) {
 
         if (!this._session.HasArchive) {
             this.Status = "Сначала откройте архив.";
@@ -347,6 +395,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 options.StripRoot,
                 options.Flat,
                 options.Overwrite,
+                resolveConflict,
                 cancellationToken,
                 progress);
             this.Status = "Извлечено файлов: "
@@ -393,6 +442,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         this.SelectedPage = page;
         this.SyncNodeFromPage(page);
         return true;
+    }
+
+    public ArchiveNodeViewModel? FindNode(string? path) {
+        return string.IsNullOrEmpty(path) ? null : FindNodeByPath(this.Nodes, path!);
     }
 
     public void Dispose() {
@@ -549,6 +602,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         ArchiveInfo info = this._session.Info
             ?? throw new InvalidOperationException("Архив не открыт.");
         string? previousPath = selectPath ?? this.SelectedNode?.Path;
+        var expandedPaths = new HashSet<string>(StringComparer.Ordinal);
+        CollectExpandedPaths(this.Nodes, expandedPaths);
+        if (!string.IsNullOrEmpty(previousPath)) {
+            AddAncestorPaths(previousPath!, expandedPaths);
+            expandedPaths.Add(previousPath!);
+        }
 
         this._generation++;
         this._previewCancellation?.Cancel();
@@ -566,7 +625,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
 
         this.Nodes.Clear();
         foreach (ArchiveNode child in info.Tree.Root.Children) {
-            this.Nodes.Add(new ArchiveNodeViewModel(child));
+            this.Nodes.Add(new ArchiveNodeViewModel(child, expandedPaths));
         }
         this.Pages.Clear();
         foreach (ArchivePage page in info.Tree.EnumeratePages()) {
@@ -580,6 +639,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         ArchiveNodeViewModel? desiredNode = previousPath == null
             ? null
             : FindNodeByPath(this.Nodes, previousPath);
+        if (desiredNode is { IsFolder: true } && !desiredNode.IsExpanded) {
+            desiredNode.IsExpanded = true;
+        }
         PageItemViewModel? desiredPage = desiredNode != null && !desiredNode.IsFolder
             ? this.Pages.FirstOrDefault(page => page.PageIndex == desiredNode.PageIndex)
             : this.Pages.FirstOrDefault();
@@ -596,6 +658,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         this._thumbnailCancellation = cancellation;
         int generation = this._generation;
         _ = this.LoadThumbnailsAsync(generation, cancellation.Token);
+    }
+
+    private static void CollectExpandedPaths(
+        IEnumerable<ArchiveNodeViewModel> nodes,
+        ISet<string> expandedPaths) {
+
+        foreach (ArchiveNodeViewModel node in nodes) {
+            if (node.IsFolder && node.IsExpanded) {
+                expandedPaths.Add(node.Path);
+            }
+            CollectExpandedPaths(node.Children, expandedPaths);
+        }
+    }
+
+    private static void AddAncestorPaths(string path, ISet<string> expandedPaths) {
+        int slash = path.LastIndexOf('/');
+        while (slash > 0) {
+            string ancestor = path.Substring(0, slash);
+            expandedPaths.Add(ancestor);
+            slash = ancestor.LastIndexOf('/');
+        }
     }
 
     private Task<bool> RunAsync(

@@ -9,6 +9,7 @@ using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Compression;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Exporting;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Import;
@@ -181,6 +182,50 @@ internal sealed class ArchiveSession {
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<int> ExportTiffAsync(
+        string archivePath,
+        string outputPath,
+        string? nodePath,
+        IReadOnlyList<int>? pageIndices,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        return await Task.Run(() => {
+            cancellationToken.ThrowIfCancellationRequested();
+            string fullOutput = Path.GetFullPath(outputPath);
+            string? directory = Path.GetDirectoryName(fullOutput);
+            if (!string.IsNullOrEmpty(directory)) {
+                Directory.CreateDirectory(directory);
+            }
+            string temporary = fullOutput + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try {
+                int count;
+                using (FileStream stream = File.Create(temporary)) {
+                    count = MultiPageTiffExporter.Export(
+                        archivePath,
+                        stream,
+                        nodePath,
+                        pageIndices,
+                        cancellationToken: cancellationToken,
+                        progress: progress);
+                }
+                if (File.Exists(fullOutput)) {
+                    File.Replace(temporary, fullOutput, null);
+                } else {
+                    File.Move(temporary, fullOutput);
+                }
+                return count;
+            } catch {
+                try {
+                    File.Delete(temporary);
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+                throw;
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task AddAsync(
         IReadOnlyList<string> sources,
         string? folderPath,
@@ -231,11 +276,26 @@ internal sealed class ArchiveSession {
         string? afterPath,
         CancellationToken cancellationToken = default) {
 
+        await this.MoveManyAsync(
+            new[] { path },
+            destinationFolder,
+            beforePath,
+            afterPath,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task MoveManyAsync(
+        IReadOnlyList<string> paths,
+        string destinationFolder,
+        string? beforePath,
+        string? afterPath,
+        CancellationToken cancellationToken = default) {
+
         ArchiveInfo info = this.Info
             ?? throw new InvalidOperationException("Архив не открыт.");
-        await Task.Run(() => ArchiveEditor.MoveRelative(
+        await Task.Run(() => ArchiveEditor.MoveMany(
             info.Path,
-            path,
+            paths,
             destinationFolder,
             beforePath,
             afterPath,
@@ -268,6 +328,7 @@ internal sealed class ArchiveSession {
         bool stripRoot,
         bool flat,
         bool overwrite,
+        Func<ExtractionConflict, CancellationToken, ExtractionConflictResolution>? resolveConflict = null,
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null) {
 
@@ -275,6 +336,27 @@ internal sealed class ArchiveSession {
             ?? throw new InvalidOperationException("Архив не открыт.");
         return await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
+            bool skipAll = false;
+            bool overwriteAll = false;
+            Func<ExtractionConflict, ExtractionConflictResolution>? resolver = null;
+            if (resolveConflict != null) {
+                resolver = conflict => {
+                    if (skipAll) {
+                        return new ExtractionConflictResolution(ExtractionConflictAction.Skip);
+                    }
+                    if (overwriteAll && !conflict.IsSourceArchive) {
+                        return new ExtractionConflictResolution(ExtractionConflictAction.Overwrite);
+                    }
+                    ExtractionConflictResolution resolution =
+                        resolveConflict(conflict, cancellationToken);
+                    if (resolution.Action == ExtractionConflictAction.SkipAll) {
+                        skipAll = true;
+                    } else if (resolution.Action == ExtractionConflictAction.OverwriteAll) {
+                        overwriteAll = true;
+                    }
+                    return resolution;
+                };
+            }
             var request = new ExtractionRequest {
                 Tree = info.Tree,
                 DestinationRoot = destinationRoot,
@@ -292,16 +374,14 @@ internal sealed class ArchiveSession {
                     ArchiveExtractionFormat.WebPImage => ".webp",
                     _ => ".tif",
                 },
+                ResolveConflict = resolver,
             };
             ExtractionPlan plan = ExtractionPlanner.Create(request);
-            if (!overwrite) {
-                string? existing = plan.Items
-                    .Select(item => item.FullOutputPath)
-                    .FirstOrDefault(File.Exists);
-                if (existing != null) {
-                    throw new IOException("Файл уже существует: " + existing);
-                }
-            }
+            plan = ExtractionConflictResolver.ResolveExistingFiles(
+                plan,
+                overwrite,
+                request.ResolveConflict,
+                cancellationToken);
             string[] preexisting = plan.Items
                 .Select(item => item.FullOutputPath)
                 .Where(File.Exists)

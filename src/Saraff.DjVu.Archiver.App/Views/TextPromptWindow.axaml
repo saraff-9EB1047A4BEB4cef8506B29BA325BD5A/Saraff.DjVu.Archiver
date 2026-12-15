@@ -9,6 +9,10 @@
   <StackPanel Margin="16" Spacing="10">
     <TextBlock x:Name="PromptText" TextWrapping="Wrap" />
     <TextBox x:Name="NameBox" />
+    <TextBlock x:Name="ErrorText"
+               Foreground="{DynamicResource FolioErrorBrush}"
+               TextWrapping="Wrap"
+               IsVisible="False" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
       <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
       <Button Content="OK" IsDefault="True" Click="Ok_Click" />

@@ -1,0 +1,25 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ExportTiffWindow"
+        Title="Экспорт в многостраничный TIFF"
+        Width="440"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="10">
+    <TextBlock Text="Область" FontWeight="SemiBold" />
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="ScopeSelectedLabel" IsVisible="{Binding !#ScopeAll.IsChecked}" TextWrapping="Wrap" />
+      <TextBlock Text="Весь архив" IsVisible="{Binding #ScopeAll.IsChecked}" />
+      <CheckBox x:Name="ScopeAll" Content="Все страницы архива" />
+    </StackPanel>
+    <TextBlock Text="Выбранные страницы будут записаны в один многостраничный TIFF."
+               Foreground="{DynamicResource FolioSecondaryTextBrush}"
+               FontSize="11"
+               TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
+      <Button Content="Экспортировать..." Click="Export_Click" />
+    </StackPanel>
+  </StackPanel>
+</Window>

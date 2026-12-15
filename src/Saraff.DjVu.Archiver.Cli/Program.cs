@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Compression;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Exporting;
 using Saraff.DjVu.Archiver.Integration;
 using Saraff.DjVu.Archiver.Runtime;
 using Saraff.DjVu.Archiver.Scanning;
@@ -86,6 +87,7 @@ internal static class Program {
             "scan" => ScanCommand(args.Skip(1).ToArray()),
             "ocr" => OcrCommand(args.Skip(1).ToArray()),
             "export-pdf" => ExportPdfCommand(args.Skip(1).ToArray()),
+            "export-tiff" => ExportTiffCommand(args.Skip(1).ToArray()),
             "integrate" => IntegrateCommand(args.Skip(1).ToArray()),
             "tree" => Tree(args.Skip(1).ToArray()),
             "plan" => Plan(args.Skip(1).ToArray()),
@@ -287,6 +289,59 @@ internal static class Program {
                     parsed.GetValue("--node"),
                     ParsePageSelection(parsed.GetValue("--pages")),
                     includeTextLayer: !parsed.Has("--no-text"));
+            }
+            if (File.Exists(fullOutput)) {
+                File.Replace(temporary, fullOutput, null);
+            } else {
+                File.Move(temporary, fullOutput);
+            }
+            if (parsed.Has("--json")) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    archive,
+                    output = fullOutput,
+                    pages = count,
+                }, JsonOptions));
+            } else {
+                Console.Out.WriteLine("Экспортировано страниц: " + count + " → " + output);
+            }
+        } catch {
+            try {
+                File.Delete(temporary);
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
+            throw;
+        }
+        return 0;
+    }
+
+    private static int ExportTiffCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count != 2) {
+            Console.Error.WriteLine("Использование: dvfolio export-tiff <archive.djvu> <out.tif> [--node <path>] [--pages 1-5] [--overwrite] [--json]");
+            return 2;
+        }
+        string archive = parsed.Positionals[0];
+        string output = parsed.Positionals[1];
+        if (File.Exists(output) && !parsed.Has("--overwrite")) {
+            Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + output);
+            return 5;
+        }
+        string fullOutput = Path.GetFullPath(output);
+        string? directory = Path.GetDirectoryName(fullOutput);
+        if (!string.IsNullOrEmpty(directory)) {
+            Directory.CreateDirectory(directory);
+        }
+        string temporary = fullOutput + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            int count;
+            using (FileStream stream = File.Create(temporary)) {
+                count = MultiPageTiffExporter.Export(
+                    archive,
+                    stream,
+                    parsed.GetValue("--node"),
+                    ParsePageSelection(parsed.GetValue("--pages")));
             }
             if (File.Exists(fullOutput)) {
                 File.Replace(temporary, fullOutput, null);
@@ -1178,6 +1233,7 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio create <out.djvu> <sources...> [--profile auto] [--dpi N] [--no-root] [--no-recursive] [--flat] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio tree <archive.djvu> [--json]");
         Console.Out.WriteLine("  dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--overwrite] [--dry-run] [--json]");
+        Console.Out.WriteLine("  dvfolio export-tiff <archive.djvu> <out.tif> [--node <path>] [--pages 1-5] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio add <archive.djvu> <sources...> [--at <folder>] [--before <page>] [--after <page>] [--profile auto] [--dpi N]");
         Console.Out.WriteLine("  dvfolio mkdir <archive.djvu> <folder-path>");
         Console.Out.WriteLine("  dvfolio rename <archive.djvu> <path> <new-name>");

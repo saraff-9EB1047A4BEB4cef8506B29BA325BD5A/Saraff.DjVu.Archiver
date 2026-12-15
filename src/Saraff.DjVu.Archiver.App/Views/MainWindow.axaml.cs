@@ -18,6 +18,7 @@ using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Paths;
 using Saraff.DjVu.Archiver.Runtime;
 
 namespace Saraff.DjVu.Archiver.App.Views;
@@ -26,8 +27,8 @@ public partial class MainWindow : Window {
 
     private MainWindowViewModel ViewModel => (MainWindowViewModel)this.DataContext!;
 
-    private static readonly DataFormat<string> NodePathFormat =
-        DataFormat.CreateStringApplicationFormat("dvfolio-node-path");
+    private static readonly DataFormat<string> NodePathsFormat =
+        DataFormat.CreateStringApplicationFormat("dvfolio-node-paths");
 
     private readonly AppSettings _appSettings = AppSettingsService.Load();
     private bool? _compactLayout;
@@ -36,7 +37,12 @@ public partial class MainWindow : Window {
     private ArchiveNodeViewModel? _contextNode;
     private Point _dragStart;
     private ArchiveNodeViewModel? _dragCandidate;
+    private IReadOnlyList<string>? _dragTreeSelection;
     private bool _dragging;
+    private Point _pageDragStart;
+    private PageItemViewModel? _pageDragCandidate;
+    private IReadOnlyList<string>? _pageDragSelection;
+    private bool _pageDragging;
     private ArchiveNodeViewModel? _dropTarget;
     private TreeViewItem? _expandItem;
     private readonly DispatcherTimer _expandTimer = new() {
@@ -115,6 +121,18 @@ public partial class MainWindow : Window {
         DragDrop.AddDragOverHandler(this.ArchiveTree, this.ArchiveTree_DragOver);
         DragDrop.AddDragLeaveHandler(this.ArchiveTree, this.ArchiveTree_DragLeave);
         DragDrop.AddDropHandler(this.ArchiveTree, this.ArchiveTree_Drop);
+        this.PageList.AddHandler(
+            InputElement.PointerPressedEvent,
+            this.PageList_PointerPressed,
+            RoutingStrategies.Tunnel);
+        this.PageList.AddHandler(
+            InputElement.PointerMovedEvent,
+            this.PageList_PointerMoved,
+            RoutingStrategies.Tunnel);
+        this.PageList.AddHandler(
+            InputElement.PointerReleasedEvent,
+            this.PageList_PointerReleased,
+            RoutingStrategies.Tunnel);
         this._expandTimer.Tick += (_, _) => {
             if (this._expandItem != null) {
                 this._expandItem.IsExpanded = true;
@@ -576,10 +594,14 @@ public partial class MainWindow : Window {
     private void ArchiveTree_PointerPressed(object? sender, PointerPressedEventArgs e) {
         if (!e.GetCurrentPoint(this.ArchiveTree).Properties.IsLeftButtonPressed) {
             this._dragCandidate = null;
+            this._dragTreeSelection = null;
             return;
         }
         this._dragStart = e.GetPosition(this.ArchiveTree);
         this._dragCandidate = FindNode(e.Source);
+        this._dragTreeSelection = this._dragCandidate == null
+            ? null
+            : this.CaptureTreeNodeSelection(this._dragCandidate);
     }
 
     private async void ArchiveTree_PointerMoved(object? sender, PointerEventArgs e) {
@@ -595,10 +617,12 @@ public partial class MainWindow : Window {
         }
 
         ArchiveNodeViewModel source = this._dragCandidate;
+        IReadOnlyList<string> paths = this._dragTreeSelection
+            ?? this.GetDraggedTreeNodePaths(source);
         this._dragging = true;
         try {
             var data = new DataTransfer();
-            data.Add(DataTransferItem.Create(NodePathFormat, source.Path));
+            data.Add(DataTransferItem.Create(NodePathsFormat, FormatNodePaths(paths)));
             await DragDrop.DoDragDropAsync(
                 e,
                 data,
@@ -606,12 +630,112 @@ public partial class MainWindow : Window {
         } finally {
             this._dragging = false;
             this._dragCandidate = null;
+            this._dragTreeSelection = null;
             this.ClearDropTarget();
         }
     }
 
     private void ArchiveTree_PointerReleased(object? sender, PointerReleasedEventArgs e) {
         this._dragCandidate = null;
+        this._dragTreeSelection = null;
+    }
+
+    private void PageList_PointerPressed(object? sender, PointerPressedEventArgs e) {
+        if (!e.GetCurrentPoint(this.PageList).Properties.IsLeftButtonPressed) {
+            this._pageDragCandidate = null;
+            this._pageDragSelection = null;
+            return;
+        }
+        this._pageDragStart = e.GetPosition(this.PageList);
+        this._pageDragCandidate = FindPageItem(e.Source);
+        this._pageDragSelection = this._pageDragCandidate == null
+            ? null
+            : this.CapturePageSelection(this._pageDragCandidate);
+    }
+
+    private async void PageList_PointerMoved(object? sender, PointerEventArgs e) {
+        if (this._pageDragCandidate == null
+            || this._pageDragging
+            || !e.GetCurrentPoint(this.PageList).Properties.IsLeftButtonPressed) {
+            return;
+        }
+        Point point = e.GetPosition(this.PageList);
+        if (Math.Abs(point.X - this._pageDragStart.X) < 6
+            && Math.Abs(point.Y - this._pageDragStart.Y) < 6) {
+            return;
+        }
+
+        PageItemViewModel source = this._pageDragCandidate;
+        IReadOnlyList<string> paths = this._pageDragSelection
+            ?? this.GetDraggedPagePaths(source);
+        this._pageDragging = true;
+        try {
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.Create(NodePathsFormat, FormatNodePaths(paths)));
+            await DragDrop.DoDragDropAsync(
+                e,
+                data,
+                DragDropEffects.Move | DragDropEffects.Copy);
+        } finally {
+            this._pageDragging = false;
+            this._pageDragCandidate = null;
+            this._pageDragSelection = null;
+        }
+    }
+
+    private void PageList_PointerReleased(object? sender, PointerReleasedEventArgs e) {
+        this._pageDragCandidate = null;
+        this._pageDragSelection = null;
+    }
+
+    private IReadOnlyList<string>? CaptureTreeNodeSelection(ArchiveNodeViewModel source) {
+        var paths = new List<string>();
+        if (this.ArchiveTree.SelectedItems is System.Collections.IEnumerable selected) {
+            foreach (object? item in selected) {
+                if (item is ArchiveNodeViewModel node) {
+                    paths.Add(node.Path);
+                }
+            }
+        }
+        return paths.Count > 1 && paths.Contains(source.Path, StringComparer.Ordinal)
+            ? paths
+            : null;
+    }
+
+    private IReadOnlyList<string>? CapturePageSelection(PageItemViewModel source) {
+        var paths = new List<string>();
+        if (this.PageList.SelectedItems is System.Collections.IEnumerable selected) {
+            foreach (object? item in selected) {
+                if (item is PageItemViewModel page) {
+                    paths.Add(page.Path);
+                }
+            }
+        }
+        return paths.Count > 1 && paths.Contains(source.Path, StringComparer.Ordinal)
+            ? paths
+            : null;
+    }
+
+    private IReadOnlyList<string> GetDraggedTreeNodePaths(ArchiveNodeViewModel source) {
+        return this.CaptureTreeNodeSelection(source) ?? new[] { source.Path };
+    }
+
+    private IReadOnlyList<string> GetDraggedPagePaths(PageItemViewModel source) {
+        return this.CapturePageSelection(source) ?? new[] { source.Path };
+    }
+
+    private static string FormatNodePaths(IReadOnlyList<string> paths) => string.Join("\0", paths);
+
+    private static IReadOnlyList<string> ParseNodePaths(string? value) {
+        return string.IsNullOrEmpty(value)
+            ? Array.Empty<string>()
+            : value.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private static PageItemViewModel? FindPageItem(object? source) {
+        return source is Visual visual
+            ? visual.GetSelfAndVisualAncestors().OfType<ListBoxItem>().FirstOrDefault()?.DataContext as PageItemViewModel
+            : null;
     }
 
     private void ArchiveTree_DragOver(object? sender, DragEventArgs e) {
@@ -623,16 +747,17 @@ public partial class MainWindow : Window {
 
         TreeViewItem? targetItem = FindTreeItem(e.Source);
         ArchiveNodeViewModel? target = targetItem?.DataContext as ArchiveNodeViewModel;
-        bool internalDrag = e.DataTransfer.Contains(NodePathFormat);
+        bool internalDrag = e.DataTransfer.Contains(NodePathsFormat);
         var files = e.DataTransfer.TryGetFiles() ?? Array.Empty<IStorageItem>();
         bool externalFiles = IsImageImport(files) || IsSinglePdf(files);
         DragDropEffects effects = DragDropEffects.None;
         if (internalDrag) {
-            string? sourcePath = e.DataTransfer.TryGetValue(NodePathFormat);
-            bool valid = !string.IsNullOrWhiteSpace(sourcePath)
+            IReadOnlyList<string> sourcePaths = ParseNodePaths(e.DataTransfer.TryGetValue(NodePathsFormat));
+            bool valid = sourcePaths.Count != 0
                 && (target == null
-                    || (!string.Equals(target.Path, sourcePath, StringComparison.Ordinal)
-                        && !target.Path.StartsWith(sourcePath + "/", StringComparison.Ordinal)));
+                    || !sourcePaths.Any(sourcePath =>
+                        string.Equals(target.Path, sourcePath, StringComparison.Ordinal)
+                        || target.Path.StartsWith(sourcePath + "/", StringComparison.Ordinal)));
             if (valid) {
                 effects = DragDropEffects.Move;
             }
@@ -690,12 +815,14 @@ public partial class MainWindow : Window {
         this.ClearDropTarget();
         TreeViewItem? targetItem = FindTreeItem(e.Source);
         ArchiveNodeViewModel? target = targetItem?.DataContext as ArchiveNodeViewModel;
-        if (e.DataTransfer.TryGetValue(NodePathFormat) is string sourcePath) {
-            if (string.IsNullOrWhiteSpace(sourcePath) || this.ViewModel.IsBusy) {
+        if (e.DataTransfer.TryGetValue(NodePathsFormat) is string nodeData) {
+            IReadOnlyList<string> sourcePaths = ParseNodePaths(nodeData);
+            if (sourcePaths.Count == 0 || this.ViewModel.IsBusy) {
                 return;
             }
             if (target != null
-                && (string.Equals(target.Path, sourcePath, StringComparison.Ordinal)
+                && sourcePaths.Any(sourcePath =>
+                    string.Equals(target.Path, sourcePath, StringComparison.Ordinal)
                     || target.Path.StartsWith(sourcePath + "/", StringComparison.Ordinal))) {
                 return;
             }
@@ -715,9 +842,11 @@ public partial class MainWindow : Window {
                     afterPath = target.Path;
                 }
             }
-            if (!string.Equals(sourcePath, beforePath, StringComparison.Ordinal)
-                && !string.Equals(sourcePath, afterPath, StringComparison.Ordinal)) {
-                await this.ViewModel.MoveAsync(sourcePath, destination, beforePath, afterPath);
+            if ((beforePath == null || !sourcePaths.Contains(beforePath, StringComparer.Ordinal))
+                && (afterPath == null || !sourcePaths.Contains(afterPath, StringComparer.Ordinal))) {
+                if (await this.ViewModel.MoveManyAsync(sourcePaths, destination, beforePath, afterPath)) {
+                    this.RevealTreeNode(this.ViewModel.SelectedNode?.Path);
+                }
             }
             return;
         }
@@ -783,40 +912,92 @@ public partial class MainWindow : Window {
 
     private void ArchiveTreeContextMenu_Opening(object? sender, CancelEventArgs e) {
         ArchiveNodeViewModel? node = this.CurrentContextNode();
+        bool hasArchive = this.ViewModel.HasArchive;
         bool hasNode = node != null;
         bool isFolder = node?.IsFolder == true;
-        this.NewFolderMenuItem.IsEnabled = isFolder;
-        this.AddFilesHereMenuItem.IsEnabled = isFolder;
-        this.AddFolderHereMenuItem.IsEnabled = isFolder;
-        this.AddPdfHereMenuItem.IsEnabled = isFolder;
+        this.NewFolderMenuItem.IsEnabled = hasArchive;
+        this.NewRootFolderMenuItem.IsEnabled = hasArchive;
+        this.AddFilesHereMenuItem.IsEnabled = hasArchive && (!hasNode || isFolder);
+        this.AddFolderHereMenuItem.IsEnabled = hasArchive && (!hasNode || isFolder);
+        this.AddPdfHereMenuItem.IsEnabled = hasArchive && (!hasNode || isFolder);
         this.RenameMenuItem.IsEnabled = hasNode;
         this.DeleteMenuItem.IsEnabled = hasNode;
         this.DeleteKeepPagesMenuItem.IsEnabled = isFolder;
         this.ExtractNodeMenuItem.IsEnabled = hasNode;
         this.OcrNodeMenuItem.IsEnabled = hasNode;
         this.ExportPdfNodeMenuItem.IsEnabled = hasNode;
+        this.ExportTiffNodeMenuItem.IsEnabled = hasNode;
     }
 
     private async void NewFolder_Click(object? sender, RoutedEventArgs e) {
         ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null) {
+        string parent = node == null
+            ? ""
+            : node.IsFolder
+                ? node.Path
+                : node.Node.Parent?.Path ?? "";
+        await this.CreateFolderAsync(parent, node);
+    }
+
+    private async void NewRootFolder_Click(object? sender, RoutedEventArgs e) {
+        await this.CreateFolderAsync("", null);
+    }
+
+    private async Task CreateFolderAsync(string parent, ArchiveNodeViewModel? contextNode) {
+        if (!this.ViewModel.HasArchive) {
             return;
         }
-        string parent = node.IsFolder ? node.Path : node.Node.Parent?.Path ?? "";
+        string archivePath = this.ViewModel.ArchivePath;
         TextPromptResult? result = await new TextPromptWindow(
             "Новая папка",
             "Имя папки:",
             "new-folder").ShowDialog<TextPromptResult?>(this);
-        if (result == null || !this.IsCurrentTreeNode(node)) {
+        if (result == null) {
+            return;
+        }
+        if (contextNode != null && !this.IsCurrentTreeNode(contextNode)) {
+            return;
+        }
+        if (!string.Equals(this.ViewModel.ArchivePath, archivePath, StringComparison.Ordinal)) {
             return;
         }
         string path = string.IsNullOrEmpty(parent) ? result.Value : parent + "/" + result.Value;
-        await this.ViewModel.CreateFolderAsync(path);
+        if (await this.ViewModel.CreateFolderAsync(path)) {
+            this.RevealTreeNode(path);
+        }
+    }
+
+    private void RevealTreeNode(string? path, int attempt = 0) {
+        if (string.IsNullOrEmpty(path)) {
+            return;
+        }
+        Dispatcher.UIThread.Post(() => {
+            ArchiveNodeViewModel? node = this.ViewModel.FindNode(path);
+            if (node == null) {
+                return;
+            }
+            this.ArchiveTree.UnselectAll();
+            this.ArchiveTree.SelectedItem = node;
+            TreeViewItem? container = this.ArchiveTree.GetVisualDescendants()
+                .OfType<TreeViewItem>()
+                .FirstOrDefault(item => ReferenceEquals(item.DataContext, node));
+            if (container != null) {
+                container.BringIntoView();
+            } else if (attempt < 3) {
+                this.RevealTreeNode(path, attempt + 1);
+            }
+        }, attempt == 0 ? DispatcherPriority.Loaded : DispatcherPriority.Background);
     }
 
     private async void AddFilesHere_Click(object? sender, RoutedEventArgs e) {
         ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null || !node.IsFolder) {
+        if (node == null) {
+            if (this.ViewModel.HasArchive) {
+                await this.AddFilesToAsync("");
+            }
+            return;
+        }
+        if (!node.IsFolder) {
             return;
         }
         await this.AddFilesToAsync(node.Path, node);
@@ -824,7 +1005,13 @@ public partial class MainWindow : Window {
 
     private async void AddFolderHere_Click(object? sender, RoutedEventArgs e) {
         ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null || !node.IsFolder) {
+        if (node == null) {
+            if (this.ViewModel.HasArchive) {
+                await this.AddFolderToAsync("");
+            }
+            return;
+        }
+        if (!node.IsFolder) {
             return;
         }
         await this.AddFolderToAsync(node.Path, node);
@@ -836,7 +1023,13 @@ public partial class MainWindow : Window {
 
     private async void AddPdfHere_Click(object? sender, RoutedEventArgs e) {
         ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null || !node.IsFolder) {
+        if (node == null) {
+            if (this.ViewModel.HasArchive) {
+                await this.AddPdfToAsync("");
+            }
+            return;
+        }
+        if (!node.IsFolder) {
             return;
         }
         await this.AddPdfToAsync(node.Path, node);
@@ -864,6 +1057,18 @@ public partial class MainWindow : Window {
             return;
         }
         await this.RunExportPdfAsync(node);
+    }
+
+    private async void ExportTiff_Click(object? sender, RoutedEventArgs e) {
+        await this.RunExportTiffAsync(this.ViewModel.SelectedNode);
+    }
+
+    private async void ExportTiffNode_Click(object? sender, RoutedEventArgs e) {
+        ArchiveNodeViewModel? node = this.CurrentContextNode();
+        if (node == null) {
+            return;
+        }
+        await this.RunExportTiffAsync(node);
     }
 
     private async void Rename_Click(object? sender, RoutedEventArgs e) {
@@ -895,16 +1100,120 @@ public partial class MainWindow : Window {
     }
 
     private async Task RunExtractAsync(ArchiveNodeViewModel? node) {
-        ExtractDialogResult? options = await new ExtractOptionsWindow(DescribeScope(node))
-            .ShowDialog<ExtractDialogResult?>(this);
-        if (options == null) {
-            return;
+        try {
+            ExtractDialogResult? options = await new ExtractOptionsWindow(DescribeScope(node))
+                .ShowDialog<ExtractDialogResult?>(this);
+            if (options == null) {
+                return;
+            }
+            string? folder = await this.PickFolderAsync("Куда извлечь страницы");
+            if (folder == null || (node != null && !this.IsCurrentTreeNode(node))) {
+                return;
+            }
+            string archivePath = this.ViewModel.ArchivePath;
+            bool overwrite = options.Options.Overwrite;
+            await this.ViewModel.ExtractAsync(
+                folder,
+                options.Format,
+                options.Options,
+                node?.Path,
+                (conflict, cancellationToken) => this.ResolveExtractionConflict(
+                    conflict,
+                    cancellationToken,
+                    archivePath,
+                    overwrite));
+        } catch (Exception exception) {
+            this.ViewModel.Status = "Ошибка: " + exception.Message;
         }
-        string? folder = await this.PickFolderAsync("Куда извлечь страницы");
-        if (folder == null || (node != null && !this.IsCurrentTreeNode(node))) {
-            return;
+    }
+
+    private ExtractionConflictResolution ResolveExtractionConflict(
+        ExtractionConflict conflict,
+        CancellationToken cancellationToken,
+        string archivePath,
+        bool overwrite) {
+
+        return Dispatcher.UIThread.InvokeAsync(async () => {
+            cancellationToken.ThrowIfCancellationRequested();
+            string directory = Path.GetDirectoryName(conflict.RelativeOutputPath)?
+                .Replace('\\', '/') ?? "";
+            string initial = Path.GetFileName(conflict.RelativeOutputPath);
+            string originalExtension = Path.GetExtension(initial);
+            string fullDirectory = Path.GetDirectoryName(conflict.FullOutputPath) ?? "";
+            string message = (conflict.IsSourceArchive
+                    ? "Имя извлекаемого файла совпадает с исходным архивом:\n"
+                    : "Файл с таким именем уже существует:\n")
+                + conflict.FullOutputPath
+                + "\n\nВведите другое имя или выберите действие:";
+            var dialog = new ExtractionConflictWindow(
+                conflict.IsSourceArchive ? "Конфликт с исходным архивом" : "Файл уже существует",
+                message,
+                initial,
+                allowOverwrite: !conflict.IsSourceArchive,
+                value => ValidateExtractionFileName(
+                    value,
+                    originalExtension,
+                    fullDirectory,
+                    archivePath,
+                    overwrite));
+            using CancellationTokenRegistration registration = cancellationToken.Register(() =>
+                Dispatcher.UIThread.Post(() => {
+                    if (dialog.IsVisible) {
+                        dialog.Close(new ExtractionConflictDialogResult(
+                            ExtractionConflictAction.Cancel));
+                    }
+                }));
+            ExtractionConflictDialogResult? result =
+                await dialog.ShowDialog<ExtractionConflictDialogResult?>(this);
+            if (result == null) {
+                return new ExtractionConflictResolution(ExtractionConflictAction.Cancel);
+            }
+            if (result.Action != ExtractionConflictAction.Rename) {
+                return new ExtractionConflictResolution(result.Action);
+            }
+            string name = NormalizeExtractionFileName(
+                result.FileName ?? initial,
+                originalExtension);
+            string relative = string.IsNullOrEmpty(directory)
+                ? name
+                : directory + "/" + name;
+            return new ExtractionConflictResolution(
+                ExtractionConflictAction.Rename,
+                relative);
+        }).GetAwaiter().GetResult();
+    }
+
+    private static string NormalizeExtractionFileName(string value, string originalExtension) {
+        return string.IsNullOrEmpty(Path.GetExtension(value))
+            && !string.IsNullOrEmpty(originalExtension)
+                ? value + originalExtension
+                : value;
+    }
+
+    private static string? ValidateExtractionFileName(
+        string value,
+        string originalExtension,
+        string directory,
+        string archivePath,
+        bool overwrite) {
+
+        if (value.IndexOf('/') >= 0 || value.IndexOf('\\') >= 0) {
+            return "Укажите только имя файла без пути.";
         }
-        await this.ViewModel.ExtractAsync(folder, options.Format, options.Options, node?.Path);
+        string candidate = NormalizeExtractionFileName(value, originalExtension);
+        string sanitized = ArchivePathSanitizer.SanitizeSegment(candidate);
+        if (!string.Equals(sanitized, candidate, StringComparison.Ordinal)) {
+            return "Имя содержит недопустимые символы или зарезервированное имя.";
+        }
+        string fullPath = Path.GetFullPath(Path.Combine(directory, candidate));
+        if (!string.IsNullOrEmpty(archivePath)
+            && ArchivePathSanitizer.AreSamePath(fullPath, archivePath)) {
+            return "Это имя совпадает с исходным архивом. Введите другое имя.";
+        }
+        if (!overwrite && File.Exists(fullPath)) {
+            return "Файл с таким именем уже существует. Введите другое имя.";
+        }
+        return null;
     }
 
     private async Task RemoveContextNodeAsync(bool keepPages) {
@@ -1077,6 +1386,40 @@ public partial class MainWindow : Window {
             result.AllPages ? null : targetNode?.Path,
             result.AllPages,
             result.IncludeTextLayer);
+    }
+
+    private async Task RunExportTiffAsync(ArchiveNodeViewModel? targetNode) {
+
+        if (!this.ViewModel.HasArchive) {
+            this.ViewModel.Status = "Сначала откройте архив.";
+            return;
+        }
+        if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
+            return;
+        }
+        ExportTiffDialogResult? result = await new ExportTiffWindow(DescribeScope(targetNode))
+            .ShowDialog<ExportTiffDialogResult?>(this);
+        if (result == null
+            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            return;
+        }
+        IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
+            new FilePickerSaveOptions {
+                Title = "Экспорт в многостраничный TIFF",
+                SuggestedFileName = "export.tif",
+                DefaultExtension = "tif",
+                FileTypeChoices = new[] {
+                    new FilePickerFileType("TIFF") { Patterns = new[] { "*.tif", "*.tiff" } },
+                },
+            });
+        if (file == null
+            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            return;
+        }
+        await this.ViewModel.ExportTiffAsync(
+            file.Path.LocalPath,
+            result.AllPages ? null : targetNode?.Path,
+            result.AllPages);
     }
 
     private async Task<string?> PickPdfAsync(string title) {

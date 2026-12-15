@@ -89,13 +89,14 @@ Windows Settings. On Linux a `.desktop` file with
 `image/vnd.djvu;image/vnd.djvu+multipage`, a Dolphin service menu and Nautilus
 scripts are created.
 
-## PDF, OCR and PDF export
+## PDF, OCR, PDF and multipage TIFF export
 
 ```text
 dvfolio create out.djvu --pdf input.pdf --pages 1-10 --dpi 300
 dvfolio add archive.djvu --pdf input.pdf --at "Документы"
 dvfolio ocr archive.djvu --pages all --lang rus+eng
 dvfolio export-pdf archive.djvu out.pdf --text-layer
+dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5,8
 ```
 
 ## Features
@@ -106,7 +107,7 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 - adding, inserting, renaming, moving, and deleting nodes;
 - extraction to DjVu, TIFF, PNG, JPEG, BMP, WebP with path restoration;
 - PDF import via PDFium with existing text layer preservation,
-  OCR via Tesseract, and PDF export via SkiaSharp;
+  OCR via Tesseract, PDF export via SkiaSharp, and multipage TIFF export;
 - scanning via TwainAux/TwainX;
 - asynchronous thumbnails and preview;
 - operation progress and cancellation;
@@ -118,7 +119,7 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 ## Limitations
 
 - folder modes other than "single document" are not implemented yet;
-- PDF/OCR/PDF export are available in Core, CLI, and UI;
+- PDF/OCR/PDF and multipage TIFF export are available in Core, CLI, and UI;
 - OCR requires the native shim or fallback via `djvused` + tessdata;
   `rus` and `eng` languages are bundled; PDF export does not carry the outline;
 - user compression profiles are stored in `profiles.json` and edited in

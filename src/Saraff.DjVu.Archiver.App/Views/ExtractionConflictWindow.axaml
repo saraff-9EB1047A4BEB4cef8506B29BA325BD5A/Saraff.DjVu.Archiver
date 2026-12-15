@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ExtractionConflictWindow"
+        Title="Конфликт имени файла"
+        Width="640"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="12">
+    <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
+    <TextBlock Text="Новое имя файла:" />
+    <TextBox x:Name="NameBox" />
+    <TextBlock x:Name="ErrorText"
+               Foreground="{DynamicResource FolioErrorBrush}"
+               TextWrapping="Wrap"
+               IsVisible="False" />
+    <StackPanel Spacing="8">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button x:Name="SkipButton" Content="Пропустить" Click="Skip_Click" />
+        <Button x:Name="SkipAllButton" Content="Пропустить все" Click="SkipAll_Click" />
+        <Button x:Name="OverwriteButton" Content="Перезаписать" Click="Overwrite_Click" />
+        <Button x:Name="OverwriteAllButton" Content="Перезаписать все" Click="OverwriteAll_Click" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
+        <Button Content="Переименовать" IsDefault="True" Click="Rename_Click" />
+      </StackPanel>
+    </StackPanel>
+  </StackPanel>
+</Window>

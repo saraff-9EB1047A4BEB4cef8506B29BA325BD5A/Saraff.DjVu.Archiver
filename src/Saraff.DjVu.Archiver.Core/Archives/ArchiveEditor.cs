@@ -120,7 +120,11 @@ public static class ArchiveEditor {
         if (parent.Children.Any(child => string.Equals(child.Name, name, StringComparison.Ordinal))) {
             throw new InvalidOperationException("The folder already exists: " + normalized);
         }
-        parent.AddFolder(name);
+        int index = 0;
+        while (index < parent.Children.Count && parent.Children[index].Kind == ArchiveNodeKind.Folder) {
+            index++;
+        }
+        parent.Insert(index, new ArchiveFolder(name));
         return Save(context, archivePath, options, cancellationToken);
     }
 
@@ -188,30 +192,92 @@ public static class ArchiveEditor {
         ArchiveCreationOptions? options = null,
         CancellationToken cancellationToken = default) {
 
+        return MoveMany(
+            archivePath,
+            new[] { path },
+            destinationFolderPath,
+            beforePath,
+            afterPath,
+            options,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Moves multiple folders and/or pages into a folder at a specific position.
+    /// </summary>
+    public static ArchiveEditResult MoveMany(
+        string archivePath,
+        IReadOnlyList<string> paths,
+        string destinationFolderPath,
+        string? beforePath = null,
+        string? afterPath = null,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default) {
+
+        if (paths == null || paths.Count == 0) {
+            throw new ArgumentException("At least one source node is required.", nameof(paths));
+        }
         if (!string.IsNullOrWhiteSpace(beforePath) && !string.IsNullOrWhiteSpace(afterPath)) {
             throw new ArgumentException("Specify either beforePath or afterPath, not both.");
         }
         options ??= new ArchiveCreationOptions();
         EditContext context = Load(archivePath, options, cancellationToken);
-        ArchiveNode node = context.Tree.FindNode(path)
-            ?? throw new InvalidOperationException("The archive node was not found: " + path);
+
+        var requested = new HashSet<ArchiveNode>();
+        foreach (string path in paths) {
+            if (string.IsNullOrWhiteSpace(path)) {
+                throw new ArgumentException("A source node path is required.", nameof(paths));
+            }
+            ArchiveNode node = context.Tree.FindNode(path)
+                ?? throw new InvalidOperationException("The archive node was not found: " + path);
+            if (node.Parent == null) {
+                throw new InvalidOperationException("The root folder cannot be moved.");
+            }
+            requested.Add(node);
+        }
+
+        var moving = new List<ArchiveNode>();
+        var movingSet = new HashSet<ArchiveNode>();
+        foreach (ArchiveNode node in OrderNodes(context.Tree.Root, requested)) {
+            bool hasSelectedAncestor = false;
+            for (ArchiveNode? parent = node.Parent; parent != null; parent = parent.Parent) {
+                if (requested.Contains(parent)) {
+                    hasSelectedAncestor = true;
+                    break;
+                }
+            }
+            if (!hasSelectedAncestor) {
+                moving.Add(node);
+                movingSet.Add(node);
+            }
+        }
+
         ArchiveFolder destination = string.IsNullOrWhiteSpace(destinationFolderPath)
             ? context.Tree.Root
             : context.Tree.FindFolder(destinationFolderPath)
                 ?? throw new InvalidOperationException("The destination folder was not found: " + destinationFolderPath);
-        if (node.Parent == null) {
-            throw new InvalidOperationException("The root folder cannot be moved.");
-        }
-        if (ReferenceEquals(node, destination) || IsDescendant(destination, node)) {
-            throw new InvalidOperationException("A folder cannot be moved into itself or its descendant.");
-        }
-        if (destination.Children.Any(
-            child => !ReferenceEquals(child, node)
-                && string.Equals(child.Name, node.Name, StringComparison.Ordinal))) {
-            throw new InvalidOperationException("The destination already contains a node with this name.");
+
+        foreach (ArchiveNode node in moving) {
+            if (ReferenceEquals(node, destination) || IsDescendant(destination, node)) {
+                throw new InvalidOperationException("A folder cannot be moved into itself or its descendant.");
+            }
         }
 
-        int position = destination.Children.Count;
+        List<ArchiveNode> destinationChildren = destination.Children.ToList();
+        var movingNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ArchiveNode node in moving) {
+            if (destinationChildren.Any(
+                child => !ReferenceEquals(child, node)
+                    && !movingSet.Contains(child)
+                    && string.Equals(child.Name, node.Name, StringComparison.Ordinal))) {
+                throw new InvalidOperationException("The destination already contains a node with this name.");
+            }
+            if (!movingNames.Add(node.Name)) {
+                throw new InvalidOperationException("The destination already contains a node with this name.");
+            }
+        }
+
+        int position = destinationChildren.Count;
         string? anchorPath = !string.IsNullOrWhiteSpace(beforePath) ? beforePath : afterPath;
         if (!string.IsNullOrWhiteSpace(anchorPath)) {
             ArchiveNode anchor = context.Tree.FindNode(anchorPath!)
@@ -219,23 +285,32 @@ public static class ArchiveEditor {
             if (!ReferenceEquals(anchor.Parent, destination)) {
                 throw new InvalidOperationException("The anchor node is not in the destination folder.");
             }
-            position = destination.Children.ToList().IndexOf(anchor);
+            if (movingSet.Contains(anchor)) {
+                if (moving.Count == 1 && ReferenceEquals(moving[0], anchor)) {
+                    return Save(context, archivePath, options, cancellationToken);
+                }
+                throw new InvalidOperationException("The anchor node cannot be moved.");
+            }
+            position = destinationChildren.IndexOf(anchor);
             if (!string.IsNullOrWhiteSpace(afterPath)) {
                 position++;
             }
         }
 
-        ArchiveFolder oldParent = node.Parent;
-        int oldPosition = oldParent.Children.ToList().IndexOf(node);
-        oldParent.Remove(node);
-        if (ReferenceEquals(oldParent, destination) && oldPosition < position) {
-            position--;
+        int removedBefore = moving.Count(
+            node => ReferenceEquals(node.Parent, destination)
+                && destinationChildren.IndexOf(node) < position);
+        foreach (ArchiveNode node in moving) {
+            node.Parent!.Remove(node);
         }
+        position -= removedBefore;
         if (position < 0 || position > destination.Children.Count) {
             position = destination.Children.Count;
         }
-        destination.Insert(position, node);
-        SyncOriginalPaths(node);
+        foreach (ArchiveNode node in moving) {
+            destination.Insert(position++, node);
+            SyncOriginalPaths(node);
+        }
         return Save(context, archivePath, options, cancellationToken);
     }
 
@@ -563,6 +638,27 @@ public static class ArchiveEditor {
             }
         }
         return result;
+    }
+
+    private static List<ArchiveNode> OrderNodes(ArchiveFolder folder, HashSet<ArchiveNode> selected) {
+        var result = new List<ArchiveNode>();
+        CollectOrderedNodes(folder, selected, result);
+        return result;
+    }
+
+    private static void CollectOrderedNodes(
+        ArchiveFolder folder,
+        HashSet<ArchiveNode> selected,
+        List<ArchiveNode> result) {
+
+        foreach (ArchiveNode child in folder.Children) {
+            if (selected.Contains(child)) {
+                result.Add(child);
+            }
+            if (child is ArchiveFolder childFolder) {
+                CollectOrderedNodes(childFolder, selected, result);
+            }
+        }
     }
 
     private static bool IsDescendant(ArchiveFolder candidate, ArchiveNode node) {

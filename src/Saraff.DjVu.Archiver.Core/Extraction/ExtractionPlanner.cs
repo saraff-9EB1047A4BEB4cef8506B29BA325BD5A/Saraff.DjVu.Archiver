@@ -34,6 +34,7 @@ public static class ExtractionPlanner {
         var warnings = new List<string>();
         var used = new HashSet<string>(ArchivePathSanitizer.OutputPathComparer);
 
+        bool skipAll = false;
         foreach (ArchivePage page in pages) {
             string sourcePath = request.RestoreOriginalPaths
                 ? page.OriginalPath
@@ -46,23 +47,69 @@ public static class ExtractionPlanner {
             string sanitized = ArchivePathSanitizer.SanitizeRelativePath(relative);
             bool wasSanitized = !string.Equals(relative, sanitized, StringComparison.Ordinal);
             string unique = ArchivePathSanitizer.MakeUniqueRelativePath(sanitized, used);
+            string fullPath = ArchivePathSanitizer.ResolveUnderRoot(request.DestinationRoot, unique);
+            bool skip = false;
+
+            while (!string.IsNullOrWhiteSpace(request.SourceArchivePath)
+                && ArchivePathSanitizer.AreSamePath(fullPath, request.SourceArchivePath)) {
+                if (skipAll) {
+                    used.Remove(unique);
+                    warnings.Add(
+                        $"The output file '{fullPath}' was skipped because it conflicts with the source archive.");
+                    skip = true;
+                    break;
+                }
+                if (request.ResolveConflict == null) {
+                    throw new InvalidOperationException(
+                        $"The extraction output path '{fullPath}' matches the source archive. "
+                        + "Choose a different destination or output name.");
+                }
+                used.Remove(unique);
+                ExtractionConflictResolution resolution = request.ResolveConflict(
+                    new ExtractionConflict(unique, fullPath, IsSourceArchive: true));
+                switch (resolution.Action) {
+                    case ExtractionConflictAction.Cancel:
+                        throw new OperationCanceledException("The extraction was canceled.");
+                    case ExtractionConflictAction.Skip:
+                    case ExtractionConflictAction.SkipAll:
+                        if (resolution.Action == ExtractionConflictAction.SkipAll) {
+                            skipAll = true;
+                        }
+                        warnings.Add(
+                            $"The output file '{fullPath}' was skipped because it conflicts with the source archive.");
+                        skip = true;
+                        break;
+                    case ExtractionConflictAction.Overwrite:
+                    case ExtractionConflictAction.OverwriteAll:
+                        throw new InvalidOperationException(
+                            $"The extraction output path '{fullPath}' matches the source archive. "
+                            + "Choose a different destination or output name.");
+                    case ExtractionConflictAction.Rename:
+                        if (string.IsNullOrWhiteSpace(resolution.RelativeOutputPath)) {
+                            throw new InvalidOperationException(
+                                "A new output name is required to resolve the conflict.");
+                        }
+                        string replacementRelative = ArchivePathSanitizer.SanitizeRelativePath(
+                            resolution.RelativeOutputPath!.Replace('\\', '/'));
+                        unique = ArchivePathSanitizer.MakeUniqueRelativePath(replacementRelative, used);
+                        fullPath = ArchivePathSanitizer.ResolveUnderRoot(request.DestinationRoot, unique);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(resolution));
+                }
+                if (skip) {
+                    break;
+                }
+            }
+            if (skip) {
+                continue;
+            }
             if (!string.Equals(unique, sanitized, StringComparison.Ordinal)) {
                 warnings.Add(
                     $"The output path '{sanitized}' was renamed to '{unique}' to avoid a collision.");
             }
 
-            string fullPath = ArchivePathSanitizer.ResolveUnderRoot(request.DestinationRoot, unique);
             items.Add(new ExtractionItem(page, unique, fullPath, wasSanitized));
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.SourceArchivePath)) {
-            foreach (ExtractionItem item in items) {
-                if (ArchivePathSanitizer.AreSamePath(item.FullOutputPath, request.SourceArchivePath)) {
-                    throw new InvalidOperationException(
-                        $"The extraction output path '{item.FullOutputPath}' matches the source archive. "
-                        + "Choose a different destination or output name.");
-                }
-            }
         }
 
         var directories = new List<string>();

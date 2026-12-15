@@ -58,7 +58,46 @@ public sealed class ExtractionRequest {
     /// Gets or sets an optional output extension (for example, <c>.png</c>).
     /// </summary>
     public string? OutputExtension { get; set; }
+
+    /// <summary>
+    /// Gets or sets a callback that resolves an output path conflict with the source archive.
+    /// </summary>
+    public Func<ExtractionConflict, ExtractionConflictResolution>? ResolveConflict { get; set; }
 }
+
+/// <summary>
+/// Describes an extraction output conflict.
+/// </summary>
+/// <param name="RelativeOutputPath">The conflicting relative output path.</param>
+/// <param name="FullOutputPath">The conflicting absolute output path.</param>
+/// <param name="IsSourceArchive">Whether the output path matches the source archive.</param>
+public sealed record ExtractionConflict(
+    string RelativeOutputPath,
+    string FullOutputPath,
+    bool IsSourceArchive);
+
+/// <summary>
+/// Describes the user's response to an extraction conflict.
+/// </summary>
+public enum ExtractionConflictAction {
+    Rename,
+    Skip,
+    SkipAll,
+    Overwrite,
+    OverwriteAll,
+    Cancel,
+}
+
+/// <summary>
+/// Describes how an extraction conflict should be resolved.
+/// </summary>
+/// <param name="Action">The chosen action.</param>
+/// <param name="RelativeOutputPath">
+/// The replacement relative path for <see cref="ExtractionConflictAction.Rename"/>.
+/// </param>
+public sealed record ExtractionConflictResolution(
+    ExtractionConflictAction Action,
+    string? RelativeOutputPath = null);
 
 /// <summary>
 /// Describes one planned output file.

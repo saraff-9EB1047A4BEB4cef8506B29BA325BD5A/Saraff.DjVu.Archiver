@@ -94,13 +94,14 @@ dvfolio integrate open-default-apps
 - на Linux создаются `.desktop`-файл с `image/vnd.djvu;image/vnd.djvu+multipage`,
   сервисное меню Dolphin и скрипты Nautilus.
 
-## PDF, OCR и экспорт в PDF
+## PDF, OCR, экспорт в PDF и многостраничный TIFF
 
 ```text
 dvfolio create out.djvu --pdf input.pdf --pages 1-10 --dpi 300
 dvfolio add archive.djvu --pdf input.pdf --at "Документы"
 dvfolio ocr archive.djvu --pages all --lang rus+eng
 dvfolio export-pdf archive.djvu out.pdf --text-layer
+dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5,8
 ```
 
 ## Возможности
@@ -111,7 +112,8 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 - добавление, вставка, переименование, перемещение и удаление узлов;
 - извлечение в DjVu, TIFF, PNG, JPEG, BMP, WebP с восстановлением путей;
 - импорт PDF через PDFium с переносом существующего текстового слоя,
-  OCR через Tesseract, экспорт в PDF через SkiaSharp;
+  OCR через Tesseract, экспорт в PDF через SkiaSharp и в многостраничный
+  TIFF;
 - сканирование через TwainAux/TwainX;
 - асинхронные миниатюры и предпросмотр;
 - прогресс и отмена операций;
@@ -123,7 +125,7 @@ dvfolio export-pdf archive.djvu out.pdf --text-layer
 ## Ограничения
 
 - режимы папки кроме «один документ» пока не реализованы;
-- PDF/OCR/export PDF доступны в Core, CLI и UI;
+- PDF/OCR/экспорт в PDF и многостраничный TIFF доступны в Core, CLI и UI;
 - OCR требует native shim или fallback через `djvused` + tessdata;
   поставляются языки `rus` и `eng`; экспорт PDF не переносит оглавление;
 - пользовательские профили сжатия хранятся в `profiles.json` и

@@ -150,6 +150,7 @@
             <MenuFlyout>
               <MenuItem x:Name="OcrMenuItem" Header="Распознать текст (OCR)…" Click="Ocr_Click" />
               <MenuItem x:Name="PdfMenuItem" Header="Экспорт в PDF…" Click="ExportPdf_Click" />
+              <MenuItem x:Name="TiffMenuItem" Header="Экспорт в многостраничный TIFF…" Click="ExportTiff_Click" />
               <Separator />
               <MenuItem x:Name="TestMenuItem" Header="Проверить архив" Click="Test_Click" />
               <MenuItem x:Name="RefreshMenuItem" Header="Обновить архив" Click="Refresh_Click" />
@@ -213,11 +214,19 @@
           <TreeView x:Name="ArchiveTree"
                     Margin="6"
                     ItemsSource="{Binding Nodes}"
+                    SelectionMode="Multiple"
                     SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
+                    AutoScrollToSelectedItem="True"
                     ContextRequested="ArchiveTree_ContextRequested">
+            <TreeView.Styles>
+              <Style Selector="TreeViewItem">
+                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+              </Style>
+            </TreeView.Styles>
             <TreeView.ContextMenu>
               <ContextMenu Opening="ArchiveTreeContextMenu_Opening">
                 <MenuItem x:Name="NewFolderMenuItem" Header="Новая папка" Click="NewFolder_Click" />
+                <MenuItem x:Name="NewRootFolderMenuItem" Header="Новая папка в корне" Click="NewRootFolder_Click" />
                 <MenuItem x:Name="AddFilesHereMenuItem" Header="Добавить файлы сюда" Click="AddFilesHere_Click" />
                 <MenuItem x:Name="AddFolderHereMenuItem" Header="Добавить папку сюда" Click="AddFolderHere_Click" />
                 <MenuItem x:Name="AddPdfHereMenuItem" Header="Добавить PDF сюда" Click="AddPdfHere_Click" />
@@ -230,6 +239,7 @@
                 <Separator />
                 <MenuItem x:Name="OcrNodeMenuItem" Header="Распознать текст (OCR)" Click="OcrNode_Click" />
                 <MenuItem x:Name="ExportPdfNodeMenuItem" Header="Экспорт в PDF..." Click="ExportPdfNode_Click" />
+                <MenuItem x:Name="ExportTiffNodeMenuItem" Header="Экспорт в многостраничный TIFF..." Click="ExportTiffNode_Click" />
               </ContextMenu>
             </TreeView.ContextMenu>
             <TreeView.ItemTemplate>
@@ -253,6 +263,7 @@
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="{Binding PageCount, StringFormat='Страниц: {0}'}" />
           <ListBox x:Name="PageList" Margin="6"
+                   SelectionMode="Multiple"
                    ItemsSource="{Binding Pages}"
                    SelectedItem="{Binding SelectedPage, Mode=TwoWay}">
             <ListBox.ItemTemplate>
