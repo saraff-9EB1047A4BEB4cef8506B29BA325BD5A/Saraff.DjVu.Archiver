@@ -39,7 +39,7 @@ public partial class ScanWindow : Window {
         this._captureOnly = captureOnly;
         this.DataContext = new ScanViewModel(appSettings);
         if (captureOnly) {
-            this.Title = "Сканирование для нового архива";
+            this.Title = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РґР»СЏ РЅРѕРІРѕРіРѕ Р°СЂС…РёРІР°";
             this.ScanCaptureButton.IsVisible = true;
             this.ScanNewButton.IsVisible = false;
             this.ScanAddButton.IsVisible = false;
@@ -68,7 +68,7 @@ public partial class ScanWindow : Window {
             ScanCapture capture = await this.ViewModel.AcquireAsync(cancellation.Token);
             if (cancellation.IsCancellationRequested || this._closed) {
                 capture.Dispose();
-                this.ViewModel.Status = "Сканирование отменено.";
+                this.ViewModel.Status = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РѕС‚РјРµРЅРµРЅРѕ.";
                 return;
             }
             if (!this._closed) {
@@ -77,9 +77,9 @@ public partial class ScanWindow : Window {
                 capture.Dispose();
             }
         } catch (OperationCanceledException) {
-            this.ViewModel.Status = "Сканирование отменено.";
+            this.ViewModel.Status = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РѕС‚РјРµРЅРµРЅРѕ.";
         } catch (Exception exception) {
-            this.ViewModel.Status = "Ошибка: " + exception.Message;
+            this.ViewModel.Status = "РћС€РёР±РєР°: " + exception.Message;
         } finally {
             if (ReferenceEquals(this._scanCancellation, cancellation)) {
                 this._scanCancellation = null;
@@ -98,7 +98,7 @@ public partial class ScanWindow : Window {
         }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
-                Title = "Сохранить отсканированный архив",
+                Title = "РЎРѕС…СЂР°РЅРёС‚СЊ РѕС‚СЃРєР°РЅРёСЂРѕРІР°РЅРЅС‹Р№ Р°СЂС…РёРІ",
                 SuggestedFileName = "scan.djvu",
                 DefaultExtension = "djvu",
                 FileTypeChoices = new[] {
@@ -116,7 +116,7 @@ public partial class ScanWindow : Window {
             return;
         }
         if (!this._mainViewModel.HasArchive) {
-            this.ViewModel.Status = "Сначала откройте архив.";
+            this.ViewModel.Status = "РЎРЅР°С‡Р°Р»Р° РѕС‚РєСЂРѕР№С‚Рµ Р°СЂС…РёРІ.";
             return;
         }
         await this.AcquireAndImportAsync(null, addToCurrent: true);
@@ -142,7 +142,7 @@ public partial class ScanWindow : Window {
                     includeRootFolder: false,
                     cancellationToken: cancellation.Token);
             if (cancellation.IsCancellationRequested) {
-                this.ViewModel.Status = "Сканирование отменено.";
+                this.ViewModel.Status = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РѕС‚РјРµРЅРµРЅРѕ.";
                 return;
             }
             if (success) {
@@ -153,9 +153,9 @@ public partial class ScanWindow : Window {
                 this.ViewModel.Status = this._mainViewModel.Status;
             }
         } catch (OperationCanceledException) {
-            this.ViewModel.Status = "Сканирование отменено.";
+            this.ViewModel.Status = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РѕС‚РјРµРЅРµРЅРѕ.";
         } catch (Exception exception) {
-            this.ViewModel.Status = "Ошибка: " + exception.Message;
+            this.ViewModel.Status = "РћС€РёР±РєР°: " + exception.Message;
         } finally {
             if (ReferenceEquals(this._scanCancellation, cancellation)) {
                 this._scanCancellation = null;
