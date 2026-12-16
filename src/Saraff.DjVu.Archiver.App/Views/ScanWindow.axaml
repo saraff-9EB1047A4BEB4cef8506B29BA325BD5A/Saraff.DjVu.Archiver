@@ -4,8 +4,10 @@
         x:CompileBindings="False"
         Title="Сканирование"
         Width="560"
-        Height="500"
-        CanResize="False"
+        Height="520"
+        MinWidth="520"
+        MinHeight="420"
+        CanResize="True"
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="Auto,*,Auto" Margin="16">
     <StackPanel Grid.Row="0" Spacing="10">
@@ -23,7 +25,7 @@
         <Button Grid.Column="1" Content="Обновить" Click="Refresh_Click" IsEnabled="{Binding !IsBusy}" />
       </Grid>
 
-      <Grid ColumnDefinitions="Auto,160,Auto,160" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="6">
+      <Grid ColumnDefinitions="Auto,140,Auto,*" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="6">
         <TextBlock Text="DPI" VerticalAlignment="Center" />
         <ComboBox Grid.Column="1"
                   HorizontalAlignment="Stretch"
@@ -38,23 +40,26 @@
                   IsEnabled="{Binding IsPixelTypeEnabled}" />
         <TextBlock Grid.Row="1" Text="Макс. страниц" VerticalAlignment="Center" />
         <NumericUpDown Grid.Row="1" Grid.Column="1"
+                       HorizontalAlignment="Stretch"
                        Minimum="0"
                        Maximum="10000"
                        Increment="1"
                        Value="{Binding MaxPages, Mode=TwoWay}"
                        IsEnabled="{Binding IsMaxPagesEnabled}" />
-        <StackPanel Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12">
-          <CheckBox Content="Показывать UI"
-                    IsChecked="{Binding ShowUi, Mode=TwoWay}"
-                    IsEnabled="{Binding IsShowUiEnabled}" />
-          <CheckBox Content="Duplex"
-                    IsChecked="{Binding Duplex, Mode=TwoWay}"
-                    IsEnabled="{Binding IsDuplexEnabled}" />
-          <CheckBox Content="ADF"
-                    IsChecked="{Binding UseAdf, Mode=TwoWay}"
-                    IsEnabled="{Binding IsAdfEnabled}" />
-        </StackPanel>
       </Grid>
+      <WrapPanel Orientation="Horizontal">
+        <CheckBox Content="Показывать UI"
+                  Margin="0,0,16,0"
+                  IsChecked="{Binding ShowUi, Mode=TwoWay}"
+                  IsEnabled="{Binding IsShowUiEnabled}" />
+        <CheckBox Content="Duplex"
+                  Margin="0,0,16,0"
+                  IsChecked="{Binding Duplex, Mode=TwoWay}"
+                  IsEnabled="{Binding IsDuplexEnabled}" />
+        <CheckBox Content="ADF"
+                  IsChecked="{Binding UseAdf, Mode=TwoWay}"
+                  IsEnabled="{Binding IsAdfEnabled}" />
+      </WrapPanel>
     </StackPanel>
 
     <Border Grid.Row="1" Margin="0,12" Padding="10" Background="{DynamicResource FolioSurfaceBrush}" CornerRadius="4">
