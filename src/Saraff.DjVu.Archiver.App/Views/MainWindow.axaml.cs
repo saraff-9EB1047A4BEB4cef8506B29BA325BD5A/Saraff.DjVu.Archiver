@@ -451,39 +451,43 @@ public partial class MainWindow : Window {
     private async Task ShowCreateWizardAsync(IReadOnlyList<string> initialSources) {
         CreateArchiveResult? result = await new CreateArchiveWindow(initialSources, this._appSettings)
             .ShowDialog<CreateArchiveResult?>(this);
+        this.SaveSettingsSafe();
         if (result == null) {
             return;
         }
-        string? pdf = result.Sources.FirstOrDefault(IsPdf);
-        if (pdf != null && result.Sources.Count != 1) {
-            this.ViewModel.Status = "PDF импортируется только как единственный источник.";
-            return;
-        }
-        bool created;
-        if (pdf != null) {
-            ArchiveCreationSettings pdfSettings = result.Settings with {
-                Dpi = result.Settings.Dpi > 0 ? result.Settings.Dpi : 300,
-            };
-            created = await this.ViewModel.CreateFromPdfAsync(pdf, result.OutputPath, pdfSettings);
-            if (created) {
-                this._appSettings.PdfDpi = pdfSettings.Dpi;
+        using (result) {
+            string? pdf = result.Sources.FirstOrDefault(IsPdf);
+            if (pdf != null && result.Sources.Count + result.LogicalSources.Count != 1) {
+                this.ViewModel.Status = "PDF импортируется только как единственный источник.";
+                return;
             }
-        } else {
-            created = await this.ViewModel.CreateAsync(
-                result.Sources,
-                result.OutputPath,
-                result.Settings,
-                confirmSkipImage: this.ConfirmSkipImage);
-        }
-        if (created) {
-            this._appSettings.DefaultProfile = result.Settings.ProfileName;
-            this._appSettings.CreateDpi = result.Settings.Dpi;
-            this._appSettings.IncludeRootFolder = result.Settings.IncludeRootFolder;
-            this._appSettings.Recursive = result.Settings.Recursive;
-            this._appSettings.PreserveHierarchy = result.Settings.PreserveHierarchy;
-            this._appSettings.LastOutputDirectory = System.IO.Path.GetDirectoryName(result.OutputPath);
-            this.ViewModel.ApplySettings(this._appSettings);
-            this.SaveSettingsSafe();
+            bool created;
+            if (pdf != null) {
+                ArchiveCreationSettings pdfSettings = result.Settings with {
+                    Dpi = result.Settings.Dpi > 0 ? result.Settings.Dpi : 300,
+                };
+                created = await this.ViewModel.CreateFromPdfAsync(pdf, result.OutputPath, pdfSettings);
+                if (created) {
+                    this._appSettings.PdfDpi = pdfSettings.Dpi;
+                }
+            } else {
+                created = await this.ViewModel.CreateAsync(
+                    result.Sources,
+                    result.OutputPath,
+                    result.Settings,
+                    confirmSkipImage: this.ConfirmSkipImage,
+                    logicalSources: result.LogicalSources);
+            }
+            if (created) {
+                this._appSettings.DefaultProfile = result.Settings.ProfileName;
+                this._appSettings.CreateDpi = result.Settings.Dpi;
+                this._appSettings.IncludeRootFolder = result.Settings.IncludeRootFolder;
+                this._appSettings.Recursive = result.Settings.Recursive;
+                this._appSettings.PreserveHierarchy = result.Settings.PreserveHierarchy;
+                this._appSettings.LastOutputDirectory = System.IO.Path.GetDirectoryName(result.OutputPath);
+                this.ViewModel.ApplySettings(this._appSettings);
+                this.SaveSettingsSafe();
+            }
         }
     }
 

@@ -1,7 +1,8 @@
-п»їusing System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -18,7 +19,18 @@ namespace Saraff.DjVu.Archiver.App.ViewModels;
 public sealed partial class ScanViewModel : ObservableObject {
 
     private readonly AppSettings? _appSettings;
+    private readonly SemaphoreSlim _operationGate = new(1, 1);
     private IScannerProvider _provider;
+    private CancellationTokenSource? _capabilitiesCancellation;
+    private int _capabilitiesVersion;
+    private bool _showUiRestricted;
+    private bool _showUiPreference;
+    private bool _duplexRestricted;
+    private bool _duplexPreference;
+    private bool _adfRestricted;
+    private bool _adfPreference;
+    private bool _maxPagesRestricted;
+    private int _maxPagesPreference;
 
     public ScanViewModel(AppSettings? appSettings = null) {
         this._appSettings = appSettings;
@@ -31,16 +43,20 @@ public sealed partial class ScanViewModel : ObservableObject {
             this.UseAdf = appSettings.ScanUseAdf;
             this.MaxPages = appSettings.ScanMaxPages;
         }
-        this.Status = "Р’С‹Р±РµСЂРёС‚Рµ СЃРєР°РЅРµСЂ (" + this._provider.Id + ").";
+        this.Status = "Выберите сканер (" + this._provider.Id + ").";
     }
 
     public void SaveSettings(AppSettings settings) {
         settings.ScanDpi = this.Dpi;
         settings.ScanPixelType = this.PixelType;
-        settings.ScanShowUi = this.ShowUi;
-        settings.ScanDuplex = this.Duplex;
-        settings.ScanUseAdf = this.UseAdf;
-        settings.ScanMaxPages = this.MaxPages;
+        settings.ScanShowUi = this._showUiRestricted ? this._showUiPreference : this.ShowUi;
+        settings.ScanDuplex = this._duplexRestricted ? this._duplexPreference : this.Duplex;
+        settings.ScanUseAdf = this._adfRestricted ? this._adfPreference : this.UseAdf;
+        settings.ScanMaxPages = this._maxPagesRestricted ? this._maxPagesPreference : this.MaxPages;
+    }
+
+    public void CancelPendingOperations() {
+        this.CancelCapabilitiesLoad();
     }
 
     public string BackendName => this._provider.Id;
@@ -57,7 +73,9 @@ public sealed partial class ScanViewModel : ObservableObject {
 
     public ObservableCollection<ScannerDevice> Devices { get; } = new();
 
-    public IReadOnlyList<string> PixelTypes { get; } = new[] { "color", "gray", "bilevel" };
+    public ObservableCollection<int> SupportedDpis { get; } = new();
+
+    public ObservableCollection<string> SupportedPixelTypes { get; } = new();
 
     [ObservableProperty]
     private ScannerDevice? selectedDevice;
@@ -86,21 +104,354 @@ public sealed partial class ScanViewModel : ObservableObject {
     [ObservableProperty]
     private bool isBusy;
 
+    [ObservableProperty]
+    private bool isLoadingCapabilities;
+
+    [ObservableProperty]
+    private bool isDpiEnabled;
+
+    [ObservableProperty]
+    private bool isPixelTypeEnabled;
+
+    [ObservableProperty]
+    private bool isShowUiEnabled;
+
+    [ObservableProperty]
+    private bool isDuplexEnabled;
+
+    [ObservableProperty]
+    private bool isAdfEnabled;
+
+    [ObservableProperty]
+    private bool isMaxPagesEnabled;
+
     public bool HasDevices => this.Devices.Count != 0;
 
+    partial void OnSelectedDeviceChanged(ScannerDevice? value) {
+        this.StartCapabilitiesLoad(value);
+    }
+
+    private void CancelCapabilitiesLoad() {
+        this._capabilitiesVersion++;
+        CancellationTokenSource? cancellation = this._capabilitiesCancellation;
+        this._capabilitiesCancellation = null;
+        if (cancellation != null) {
+            try {
+                cancellation.Cancel();
+            } catch (ObjectDisposedException) {
+            }
+        }
+        this.IsLoadingCapabilities = false;
+    }
+
+    private void StartCapabilitiesLoad(ScannerDevice? device) {
+        int version = ++this._capabilitiesVersion;
+        this._capabilitiesCancellation?.Cancel();
+        this._capabilitiesCancellation = null;
+        if (device == null) {
+            this.IsLoadingCapabilities = false;
+            this.ApplyCapabilitiesUnavailable(enabled: false);
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        this._capabilitiesCancellation = cancellation;
+        this.IsLoadingCapabilities = true;
+        this.SetCapabilityControlsEnabled(false);
+        this.Status = "Запрос возможностей сканера...";
+        _ = this.LoadCapabilitiesAsync(device, this._provider, version, cancellation);
+    }
+
+    private async Task LoadCapabilitiesAsync(
+        ScannerDevice device,
+        IScannerProvider provider,
+        int version,
+        CancellationTokenSource cancellation) {
+
+        CancellationToken cancellationToken = cancellation.Token;
+        try {
+            await this._operationGate.WaitAsync(cancellationToken).ConfigureAwait(true);
+            try {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (version != this._capabilitiesVersion || !ReferenceEquals(this._provider, provider)) {
+                    return;
+                }
+
+                ScannerCapabilities capabilities;
+                try {
+                    capabilities = await provider.GetCapabilitiesAsync(device, cancellationToken).ConfigureAwait(true);
+                } catch (OperationCanceledException) {
+                    throw;
+                } catch (Exception exception) {
+                    if (version != this._capabilitiesVersion || !ReferenceEquals(this._provider, provider)) {
+                        return;
+                    }
+                    this.ApplyCapabilitiesUnavailable(enabled: true);
+                    this.Status = "Не удалось получить возможности сканера: " + exception.Message;
+                    return;
+                }
+
+                if (cancellationToken.IsCancellationRequested
+                    || version != this._capabilitiesVersion
+                    || !ReferenceEquals(this._provider, provider)) {
+                    return;
+                }
+
+                this.ApplyCapabilities(capabilities);
+                this.Status = "Возможности сканера загружены (" + provider.Id + ").";
+            } finally {
+                this._operationGate.Release();
+            }
+        } catch (OperationCanceledException) {
+        } catch (Exception exception) {
+            if (version == this._capabilitiesVersion) {
+                this.ApplyCapabilitiesUnavailable(enabled: true);
+                this.Status = "Не удалось получить возможности сканера: " + exception.Message;
+            }
+        } finally {
+            if (version == this._capabilitiesVersion) {
+                this.IsLoadingCapabilities = false;
+            }
+            if (ReferenceEquals(this._capabilitiesCancellation, cancellation)) {
+                this._capabilitiesCancellation = null;
+            }
+            cancellation.Dispose();
+        }
+    }
+
+    private void SetCapabilityControlsEnabled(bool enabled) {
+        this.IsDpiEnabled = enabled;
+        this.IsPixelTypeEnabled = enabled;
+        this.IsShowUiEnabled = enabled;
+        this.IsDuplexEnabled = enabled;
+        this.IsAdfEnabled = enabled;
+        this.IsMaxPagesEnabled = enabled;
+    }
+
+    private void ApplyCapabilitiesUnavailable(bool enabled) {
+        this.RestoreRestrictedSettings();
+        int previousDpi = this.Dpi;
+        var dpis = new SortedSet<int> { 75, 100, 150, 200, 300, 400, 600, 1200 };
+        if (previousDpi > 0) {
+            dpis.Add(previousDpi);
+        }
+        this.SupportedDpis.Clear();
+        foreach (int dpi in dpis) {
+            this.SupportedDpis.Add(dpi);
+        }
+        this.Dpi = previousDpi;
+        this.OnPropertyChanged(nameof(this.Dpi));
+
+        string previousPixelType = this.PixelType;
+        var pixelTypes = new List<string> { "color", "gray", "bilevel" };
+        if (!string.IsNullOrWhiteSpace(previousPixelType) && !pixelTypes.Contains(previousPixelType)) {
+            pixelTypes.Add(previousPixelType);
+        }
+        this.SupportedPixelTypes.Clear();
+        foreach (string pixelType in pixelTypes) {
+            this.SupportedPixelTypes.Add(pixelType);
+        }
+        this.PixelType = previousPixelType;
+        this.OnPropertyChanged(nameof(this.PixelType));
+        this.SetCapabilityControlsEnabled(enabled);
+    }
+
+    private void RestoreRestrictedSettings() {
+        if (this._showUiRestricted) {
+            this._showUiRestricted = false;
+            this.ShowUi = this._showUiPreference;
+        }
+        if (this._duplexRestricted) {
+            this._duplexRestricted = false;
+            this.Duplex = this._duplexPreference;
+        }
+        if (this._adfRestricted) {
+            this._adfRestricted = false;
+            this.UseAdf = this._adfPreference;
+        }
+        if (this._maxPagesRestricted) {
+            this._maxPagesRestricted = false;
+            this.MaxPages = this._maxPagesPreference;
+        }
+    }
+
+    private void ApplyCapabilities(ScannerCapabilities capabilities) {
+        int previousDpi = this.Dpi;
+        this.SupportedDpis.Clear();
+        foreach (int dpi in capabilities.SupportedDpi) {
+            this.SupportedDpis.Add(dpi);
+        }
+
+        if (capabilities.SupportsDpi) {
+            int resolvedDpi = ResolveDpi(capabilities, previousDpi);
+            this.Dpi = resolvedDpi;
+            if (resolvedDpi == previousDpi) {
+                this.OnPropertyChanged(nameof(this.Dpi));
+            }
+        } else {
+            this.Dpi = previousDpi;
+            this.OnPropertyChanged(nameof(this.Dpi));
+        }
+        this.IsDpiEnabled = capabilities.SupportsDpi;
+
+        string previousPixelType = this.PixelType;
+        this.SupportedPixelTypes.Clear();
+        foreach (ScanPixelType pixelType in capabilities.SupportedPixelTypes) {
+            this.SupportedPixelTypes.Add(ToPixelTypeText(pixelType));
+        }
+
+        if (capabilities.SupportsPixelType) {
+            string resolvedPixelType = ResolvePixelType(capabilities, previousPixelType);
+            this.PixelType = resolvedPixelType;
+            if (string.Equals(resolvedPixelType, previousPixelType, StringComparison.Ordinal)) {
+                this.OnPropertyChanged(nameof(this.PixelType));
+            }
+        } else {
+            this.PixelType = previousPixelType;
+            this.OnPropertyChanged(nameof(this.PixelType));
+        }
+        this.IsPixelTypeEnabled = capabilities.SupportsPixelType;
+
+        this.IsShowUiEnabled = capabilities.SupportsHideUi;
+        if (capabilities.SupportsHideUi) {
+            if (this._showUiRestricted) {
+                this._showUiRestricted = false;
+                this.ShowUi = this._showUiPreference;
+            }
+        } else {
+            if (!this._showUiRestricted) {
+                this._showUiPreference = this.ShowUi;
+                this._showUiRestricted = true;
+            }
+            this.ShowUi = true;
+        }
+
+        this.IsDuplexEnabled = capabilities.SupportsDuplex;
+        if (capabilities.SupportsDuplex) {
+            if (this._duplexRestricted) {
+                this._duplexRestricted = false;
+                this.Duplex = this._duplexPreference;
+            }
+        } else {
+            if (!this._duplexRestricted) {
+                this._duplexPreference = this.Duplex;
+                this._duplexRestricted = true;
+            }
+            this.Duplex = false;
+        }
+
+        this.IsAdfEnabled = capabilities.SupportsAdf;
+        if (capabilities.SupportsAdf) {
+            if (this._adfRestricted) {
+                this._adfRestricted = false;
+                this.UseAdf = this._adfPreference;
+            }
+        } else {
+            if (!this._adfRestricted) {
+                this._adfPreference = this.UseAdf;
+                this._adfRestricted = true;
+            }
+            this.UseAdf = false;
+        }
+
+        this.IsMaxPagesEnabled = capabilities.SupportsMaxPages;
+        if (capabilities.SupportsMaxPages) {
+            if (this._maxPagesRestricted) {
+                this._maxPagesRestricted = false;
+                this.MaxPages = this._maxPagesPreference;
+            }
+        } else {
+            if (!this._maxPagesRestricted) {
+                this._maxPagesPreference = this.MaxPages;
+                this._maxPagesRestricted = true;
+            }
+            this.MaxPages = 0;
+        }
+    }
+
+    private static int ResolveDpi(ScannerCapabilities capabilities, int desired) {
+        IReadOnlyList<int> values = capabilities.SupportedDpi;
+        if (values.Contains(desired)) {
+            return desired;
+        }
+        if (capabilities.CurrentDpi.HasValue && values.Contains(capabilities.CurrentDpi.Value)) {
+            return capabilities.CurrentDpi.Value;
+        }
+        if (capabilities.DefaultDpi.HasValue && values.Contains(capabilities.DefaultDpi.Value)) {
+            return capabilities.DefaultDpi.Value;
+        }
+
+        int nearest = values[0];
+        long bestDistance = Math.Abs((long)nearest - desired);
+        foreach (int candidate in values) {
+            long distance = Math.Abs((long)candidate - desired);
+            if (distance < bestDistance) {
+                nearest = candidate;
+                bestDistance = distance;
+            }
+        }
+        return nearest;
+    }
+
+    private static string ResolvePixelType(ScannerCapabilities capabilities, string desired) {
+        IReadOnlyList<ScanPixelType> supported = capabilities.SupportedPixelTypes;
+        if (TryParsePixelType(desired, out ScanPixelType desiredType) && supported.Contains(desiredType)) {
+            return desired;
+        }
+        if (capabilities.CurrentPixelType.HasValue && supported.Contains(capabilities.CurrentPixelType.Value)) {
+            return ToPixelTypeText(capabilities.CurrentPixelType.Value);
+        }
+        if (capabilities.DefaultPixelType.HasValue && supported.Contains(capabilities.DefaultPixelType.Value)) {
+            return ToPixelTypeText(capabilities.DefaultPixelType.Value);
+        }
+        return ToPixelTypeText(supported[0]);
+    }
+
+    private static bool TryParsePixelType(string value, out ScanPixelType pixelType) {
+        switch (value) {
+            case "gray":
+                pixelType = ScanPixelType.Gray;
+                return true;
+            case "bilevel":
+                pixelType = ScanPixelType.Bilevel;
+                return true;
+            case "color":
+                pixelType = ScanPixelType.Color;
+                return true;
+            default:
+                pixelType = ScanPixelType.Color;
+                return false;
+        }
+    }
+
+    private static ScanPixelType ParsePixelType(string value) {
+        return TryParsePixelType(value, out ScanPixelType pixelType) ? pixelType : ScanPixelType.Color;
+    }
+
+    private static string ToPixelTypeText(ScanPixelType pixelType) {
+        return pixelType switch {
+            ScanPixelType.Gray => "gray",
+            ScanPixelType.Bilevel => "bilevel",
+            _ => "color",
+        };
+    }
+
     public async Task LoadDevicesAsync() {
+        this.CancelCapabilitiesLoad();
         this.IsBusy = true;
+        await this._operationGate.WaitAsync().ConfigureAwait(true);
         try {
             try {
                 await this.LoadDevicesFromAsync(this._provider);
             } catch (Exception exception) when (this._provider.Id == "twain-aux") {
-                this.Status = "TwainAux РЅРµРґРѕСЃС‚СѓРїРµРЅ, РїРµСЂРµРєР»СЋС‡РµРЅРёРµ РЅР° TwainX: " + exception.Message;
+                this.Status = "TwainAux недоступен, переключение на TwainX: " + exception.Message;
                 this._provider = new TwainXScannerProvider();
                 await this.LoadDevicesFromAsync(this._provider);
             }
         } catch (Exception exception) {
-            this.Status = "РћС€РёР±РєР° TWAIN: " + exception.Message;
+            this.Status = "Ошибка TWAIN: " + exception.Message;
         } finally {
+            this._operationGate.Release();
             this.IsBusy = false;
         }
     }
@@ -113,60 +464,66 @@ public sealed partial class ScanViewModel : ObservableObject {
         }
         this.SelectedDevice = this.Devices.Count == 0 ? null : this.Devices[0];
         this.Status = this.Devices.Count == 0
-            ? "РЈСЃС‚СЂРѕР№СЃС‚РІР° РЅРµ РЅР°Р№РґРµРЅС‹ (" + provider.Id + ")."
-            : "РќР°Р№РґРµРЅРѕ СѓСЃС‚СЂРѕР№СЃС‚РІ: " + this.Devices.Count + " (" + provider.Id + ")";
+            ? "Устройства не найдены (" + provider.Id + ")."
+            : "Найдено устройств: " + this.Devices.Count + " (" + provider.Id + ")";
         this.OnPropertyChanged(nameof(this.HasDevices));
     }
 
     public async Task<ScanCapture> AcquireAsync(CancellationToken cancellationToken = default) {
         if (this.SelectedDevice == null) {
-            throw new InvalidOperationException("РЎРєР°РЅРµСЂ РЅРµ РІС‹Р±СЂР°РЅ.");
+            throw new InvalidOperationException("Сканер не выбран.");
         }
 
-        var settings = new ScanSettings {
-            Dpi = this.Dpi,
-            PixelType = this.PixelType switch {
-                "gray" => ScanPixelType.Gray,
-                "bilevel" => ScanPixelType.Bilevel,
-                _ => ScanPixelType.Color,
-            },
-            ShowUi = this.ShowUi,
-            Duplex = this.Duplex,
-            UseAdf = this.UseAdf,
-            MaxPages = this.MaxPages,
-        };
-
-        this.IsBusy = true;
-        this.Status = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ...";
-        string directory = Path.Combine(
-            Path.GetTempPath(),
-            "dvfolio-scan-ui-" + Guid.NewGuid().ToString("N"));
+        await this._operationGate.WaitAsync(cancellationToken).ConfigureAwait(true);
         try {
-            var progress = new Progress<ArchiveProgress>(report => {
-                if (this.IsBusy && !cancellationToken.IsCancellationRequested) {
-                    this.Status = settings.MaxPages > 0
-                        ? $"РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ В· {report.Current} РёР· (РЅРµ Р±РѕР»РµРµ) {settings.MaxPages}"
-                        : $"РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ В· РїРѕР»СѓС‡РµРЅРѕ СЃС‚СЂР°РЅРёС†: {report.Current}";
-                }
-            });
-            IReadOnlyList<ScannedFile> files = await ScanAcquisitionService.CaptureAsync(
-                this._provider,
-                this.SelectedDevice,
-                settings,
-                directory,
-                cancellationToken,
-                progress);
-            if (files.Count == 0) {
-                throw new InvalidOperationException("РЎРєР°РЅРµСЂ РЅРµ РІРµСЂРЅСѓР» РЅРё РѕРґРЅРѕР№ СЃС‚СЂР°РЅРёС†С‹.");
+            ScannerDevice? device = this.SelectedDevice;
+            if (device == null) {
+                throw new InvalidOperationException("Сканер не выбран.");
             }
-            this.Status = "РџРѕР»СѓС‡РµРЅРѕ СЃС‚СЂР°РЅРёС†: " + files.Count;
-            return new ScanCapture(directory, files);
-        } catch {
-            TryDelete(directory);
-            this.Status = "РћС€РёР±РєР° СЃРєР°РЅРёСЂРѕРІР°РЅРёСЏ.";
-            throw;
+
+            var settings = new ScanSettings {
+                Dpi = this.Dpi,
+                PixelType = ParsePixelType(this.PixelType),
+                ShowUi = this.ShowUi,
+                Duplex = this.Duplex,
+                UseAdf = this.UseAdf,
+                MaxPages = this.MaxPages,
+            };
+
+            this.IsBusy = true;
+            this.Status = "Сканирование...";
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "dvfolio-scan-ui-" + Guid.NewGuid().ToString("N"));
+            try {
+                var progress = new Progress<ArchiveProgress>(report => {
+                    if (this.IsBusy && !cancellationToken.IsCancellationRequested) {
+                        this.Status = settings.MaxPages > 0
+                            ? $"Сканирование · {report.Current} из (не более) {settings.MaxPages}"
+                            : $"Сканирование · получено страниц: {report.Current}";
+                    }
+                });
+                IReadOnlyList<ScannedFile> files = await ScanAcquisitionService.CaptureAsync(
+                    this._provider,
+                    device,
+                    settings,
+                    directory,
+                    cancellationToken,
+                    progress);
+                if (files.Count == 0) {
+                    throw new InvalidOperationException("Сканер не вернул ни одной страницы.");
+                }
+                this.Status = "Получено страниц: " + files.Count;
+                return new ScanCapture(directory, files);
+            } catch {
+                TryDelete(directory);
+                this.Status = "Ошибка сканирования.";
+                throw;
+            } finally {
+                this.IsBusy = false;
+            }
         } finally {
-            this.IsBusy = false;
+            this._operationGate.Release();
         }
     }
 

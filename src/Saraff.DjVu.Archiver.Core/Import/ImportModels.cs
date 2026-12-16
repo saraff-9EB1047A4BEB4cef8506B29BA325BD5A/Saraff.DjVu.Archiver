@@ -29,6 +29,11 @@ public sealed class ImportRequest {
     public List<string> Sources { get; } = new();
 
     /// <summary>
+    /// Gets the sources whose archive-relative paths are defined independently of <see cref="Sources"/>.
+    /// </summary>
+    public List<ImportSource> LogicalSources { get; } = new();
+
+    /// <summary>
     /// Gets or sets the import mode.
     /// </summary>
     public ImportMode Mode { get; set; } = ImportMode.OneDocument;
@@ -57,6 +62,11 @@ public sealed class ImportRequest {
         ".pnm", ".pbm", ".pgm", ".ppm",
     };
 }
+
+/// <summary>
+/// Describes a source file with an explicit logical path relative to the import root.
+/// </summary>
+public sealed record ImportSource(string Path, string RelativePath);
 
 /// <summary>
 /// Describes one source file selected for import.

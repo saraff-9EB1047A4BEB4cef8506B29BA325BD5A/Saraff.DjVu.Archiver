@@ -16,7 +16,7 @@
                      AutomationProperties.Name="Источники архива">
               <ListBox.ItemTemplate>
                 <DataTemplate>
-                  <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" />
+                  <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayName}" />
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
@@ -24,10 +24,11 @@
               <Button Content="Добавить изображения..." HorizontalAlignment="Stretch" Click="AddFiles_Click" />
               <Button Content="Добавить папку..." HorizontalAlignment="Stretch" Click="AddFolder_Click" />
               <Button Content="Добавить PDF..." HorizontalAlignment="Stretch" Click="AddPdf_Click" />
+              <Button Content="Добавить со сканера..." HorizontalAlignment="Stretch" Click="AddScanner_Click" />
               <Button Content="Удалить выбранное" HorizontalAlignment="Stretch" Click="RemoveSource_Click" />
             </StackPanel>
           </Grid>
-          <TextBlock x:Name="SourceHint" Text="PDF можно импортировать только как единственный источник."
+          <TextBlock x:Name="SourceHint" Text="PDF можно импортировать только как единственный источник. Сканер добавляет страницы как источник архива."
                      FontSize="12" TextWrapping="Wrap" />
           <TextBlock x:Name="SourceConflict" IsVisible="False" Foreground="{DynamicResource FolioErrorBrush}"
                      Text="Оставьте один PDF без других источников или удалите все PDF."

@@ -13,13 +13,33 @@ public sealed class FakeScannerProvider : IScannerProvider {
 
     private readonly List<byte[]> _pages;
     private readonly ScannerDevice _device;
+    private readonly ScannerCapabilities _capabilities;
 
     /// <summary>
     /// Initializes a new fake scanner provider.
     /// </summary>
-    public FakeScannerProvider(IEnumerable<byte[]> pages, ScannerDevice? device = null) {
+    public FakeScannerProvider(
+        IEnumerable<byte[]> pages,
+        ScannerDevice? device = null,
+        ScannerCapabilities? capabilities = null) {
         this._pages = new List<byte[]>(pages ?? throw new ArgumentNullException(nameof(pages)));
         this._device = device ?? new ScannerDevice("fake", "Fake scanner");
+        this._capabilities = capabilities ?? CreateDefaultCapabilities();
+    }
+
+    private static ScannerCapabilities CreateDefaultCapabilities() {
+        return new ScannerCapabilities {
+            SupportedDpi = new[] { 75, 100, 150, 200, 300, 400, 600, 1200 },
+            CurrentDpi = 300,
+            DefaultDpi = 300,
+            SupportedPixelTypes = new[] { ScanPixelType.Color, ScanPixelType.Gray, ScanPixelType.Bilevel },
+            CurrentPixelType = ScanPixelType.Color,
+            DefaultPixelType = ScanPixelType.Color,
+            SupportsDuplex = true,
+            SupportsAdf = true,
+            SupportsMaxPages = true,
+            SupportsHideUi = true,
+        };
     }
 
     /// <inheritdoc/>
@@ -32,6 +52,18 @@ public sealed class FakeScannerProvider : IScannerProvider {
     public Task<IReadOnlyList<ScannerDevice>> GetDevicesAsync(CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult<IReadOnlyList<ScannerDevice>>(new[] { this._device });
+    }
+
+    /// <inheritdoc/>
+    public Task<ScannerCapabilities> GetCapabilitiesAsync(
+        ScannerDevice device,
+        CancellationToken cancellationToken = default) {
+
+        if (device == null) {
+            throw new ArgumentNullException(nameof(device));
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(this._capabilities);
     }
 
     /// <inheritdoc/>

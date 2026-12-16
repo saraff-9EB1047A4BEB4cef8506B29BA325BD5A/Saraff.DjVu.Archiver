@@ -1,4 +1,4 @@
-п»їusing System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -14,6 +14,7 @@ namespace Saraff.DjVu.Archiver.App.Views;
 public partial class ScanWindow : Window {
 
     private readonly MainWindowViewModel _mainViewModel;
+    private readonly bool _captureOnly;
     private CancellationTokenSource? _scanCancellation;
     private bool _isRunning;
     private bool _closed;
@@ -21,17 +22,33 @@ public partial class ScanWindow : Window {
     public ScanViewModel ViewModel => (ScanViewModel)this.DataContext!;
 
     public ScanWindow()
-        : this(new MainWindowViewModel(), null) {
+        : this(new MainWindowViewModel(), null, false) {
     }
 
-    public ScanWindow(MainWindowViewModel mainViewModel, AppSettings? appSettings) {
+    public ScanWindow(MainWindowViewModel mainViewModel, AppSettings? appSettings)
+        : this(mainViewModel, appSettings, false) {
+    }
+
+    public ScanWindow(AppSettings? appSettings, bool captureOnly)
+        : this(new MainWindowViewModel(), appSettings, captureOnly) {
+    }
+
+    private ScanWindow(MainWindowViewModel mainViewModel, AppSettings? appSettings, bool captureOnly) {
         this.InitializeComponent();
         this._mainViewModel = mainViewModel;
+        this._captureOnly = captureOnly;
         this.DataContext = new ScanViewModel(appSettings);
+        if (captureOnly) {
+            this.Title = "Сканирование для нового архива";
+            this.ScanCaptureButton.IsVisible = true;
+            this.ScanNewButton.IsVisible = false;
+            this.ScanAddButton.IsVisible = false;
+        }
         this.Opened += async (_, _) => await this.ViewModel.LoadDevicesAsync();
         this.Closed += (_, _) => {
             this._closed = true;
             this._scanCancellation?.Cancel();
+            this.ViewModel.CancelPendingOperations();
         };
     }
 
@@ -39,13 +56,49 @@ public partial class ScanWindow : Window {
         await this.ViewModel.LoadDevicesAsync();
     }
 
+    private async void ScanCapture_Click(object? sender, RoutedEventArgs e) {
+        if (this._isRunning || this._closed || !this._captureOnly) {
+            return;
+        }
+        this._isRunning = true;
+        this.SetButtonsEnabled(false);
+        var cancellation = new CancellationTokenSource();
+        this._scanCancellation = cancellation;
+        try {
+            ScanCapture capture = await this.ViewModel.AcquireAsync(cancellation.Token);
+            if (cancellation.IsCancellationRequested || this._closed) {
+                capture.Dispose();
+                this.ViewModel.Status = "Сканирование отменено.";
+                return;
+            }
+            if (!this._closed) {
+                this.Close(capture);
+            } else {
+                capture.Dispose();
+            }
+        } catch (OperationCanceledException) {
+            this.ViewModel.Status = "Сканирование отменено.";
+        } catch (Exception exception) {
+            this.ViewModel.Status = "Ошибка: " + exception.Message;
+        } finally {
+            if (ReferenceEquals(this._scanCancellation, cancellation)) {
+                this._scanCancellation = null;
+            }
+            cancellation.Dispose();
+            this._isRunning = false;
+            if (!this._closed) {
+                this.SetButtonsEnabled(true);
+            }
+        }
+    }
+
     private async void ScanNew_Click(object? sender, RoutedEventArgs e) {
-        if (this._isRunning || this._closed) {
+        if (this._isRunning || this._closed || this._captureOnly) {
             return;
         }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
-                Title = "РЎРѕС…СЂР°РЅРёС‚СЊ РѕС‚СЃРєР°РЅРёСЂРѕРІР°РЅРЅС‹Р№ Р°СЂС…РёРІ",
+                Title = "Сохранить отсканированный архив",
                 SuggestedFileName = "scan.djvu",
                 DefaultExtension = "djvu",
                 FileTypeChoices = new[] {
@@ -59,11 +112,11 @@ public partial class ScanWindow : Window {
     }
 
     private async void ScanAdd_Click(object? sender, RoutedEventArgs e) {
-        if (this._isRunning || this._closed) {
+        if (this._isRunning || this._closed || this._captureOnly) {
             return;
         }
         if (!this._mainViewModel.HasArchive) {
-            this.ViewModel.Status = "РЎРЅР°С‡Р°Р»Р° РѕС‚РєСЂРѕР№С‚Рµ Р°СЂС…РёРІ.";
+            this.ViewModel.Status = "Сначала откройте архив.";
             return;
         }
         await this.AcquireAndImportAsync(null, addToCurrent: true);
@@ -89,7 +142,7 @@ public partial class ScanWindow : Window {
                     includeRootFolder: false,
                     cancellationToken: cancellation.Token);
             if (cancellation.IsCancellationRequested) {
-                this.ViewModel.Status = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РѕС‚РјРµРЅРµРЅРѕ.";
+                this.ViewModel.Status = "Сканирование отменено.";
                 return;
             }
             if (success) {
@@ -100,9 +153,9 @@ public partial class ScanWindow : Window {
                 this.ViewModel.Status = this._mainViewModel.Status;
             }
         } catch (OperationCanceledException) {
-            this.ViewModel.Status = "РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РѕС‚РјРµРЅРµРЅРѕ.";
+            this.ViewModel.Status = "Сканирование отменено.";
         } catch (Exception exception) {
-            this.ViewModel.Status = "РћС€РёР±РєР°: " + exception.Message;
+            this.ViewModel.Status = "Ошибка: " + exception.Message;
         } finally {
             if (ReferenceEquals(this._scanCancellation, cancellation)) {
                 this._scanCancellation = null;
@@ -116,6 +169,7 @@ public partial class ScanWindow : Window {
     }
 
     private void SetButtonsEnabled(bool enabled) {
+        this.ScanCaptureButton.IsEnabled = enabled;
         this.ScanNewButton.IsEnabled = enabled;
         this.ScanAddButton.IsEnabled = enabled;
     }

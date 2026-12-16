@@ -100,6 +100,72 @@ public sealed class TwainXScannerProvider : IScannerProvider {
     }
 
     /// <inheritdoc/>
+    public async Task<ScannerCapabilities> GetCapabilitiesAsync(
+        ScannerDevice device,
+        CancellationToken cancellationToken = default) {
+
+        if (device == null) {
+            throw new ArgumentNullException(nameof(device));
+        }
+        if (this._disabled) {
+            throw new InvalidOperationException(
+                "TwainX недоступен и исключён до конца сессии после предыдущей ошибки.");
+        }
+        if (!int.TryParse(device.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out int sourceIndex)) {
+            throw new ArgumentException("The device identifier is not a TwainX source index.", nameof(device));
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string? dsmPath = this.ResolveDsmPath();
+        try {
+            return await StaThreadRunner.RunAsync(() => {
+                using var twain = new TwainXType();
+                if (!string.IsNullOrWhiteSpace(dsmPath)) {
+                    twain.DsmPath = dsmPath!;
+                }
+
+                bool dsmOpened = false;
+                bool sourceOpened = false;
+                try {
+                    twain.OpenDSM();
+                    dsmOpened = true;
+                    if (sourceIndex < 0 || sourceIndex >= twain.SourcesCount) {
+                        throw new InvalidOperationException(
+                            "TWAIN source index " + sourceIndex.ToString(CultureInfo.InvariantCulture)
+                            + " is out of range.");
+                    }
+                    twain.SourceIndex = sourceIndex;
+                    twain.OpenDataSource();
+                    sourceOpened = true;
+                    return QueryCapabilitiesCore(twain);
+                } catch (Exception exception) {
+                    throw new InvalidOperationException(
+                        "TWAIN capability query failed: " + exception.GetType().FullName + ": " + exception.Message,
+                        exception);
+                } finally {
+                    if (sourceOpened) {
+                        try {
+                            twain.CloseDataSource();
+                        } catch (Exception) {
+                        }
+                    }
+                    if (dsmOpened) {
+                        try {
+                            twain.CloseDSM();
+                        } catch (Exception) {
+                        }
+                    }
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (Exception exception) {
+            throw new InvalidOperationException(
+                "Не удалось получить возможности TwainX: " + exception.Message, exception);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<IScanSession> OpenAsync(
         ScannerDevice device,
         ScanSettings settings,
@@ -130,6 +196,277 @@ public sealed class TwainXScannerProvider : IScannerProvider {
         });
         return Task.FromResult<IScanSession>(
             new TwainXScanSession(session, sourceIndex, settings, this.Disable));
+    }
+
+    private static ScannerCapabilities QueryCapabilitiesCore(TwainXType twain) {
+        TwQC xResolutionSupport = GetCapabilitySupport(twain, TwCap.XResolution);
+        TwQC yResolutionSupport = GetCapabilitySupport(twain, TwCap.YResolution);
+        bool supportsXDpi = HasCapabilityOperations(xResolutionSupport, TwQC.Get, TwQC.Set);
+        bool supportsYDpi = HasCapabilityOperations(yResolutionSupport, TwQC.Get, TwQC.Set);
+        TwCap? dpiCapability = supportsXDpi
+            ? TwCap.XResolution
+            : supportsYDpi
+                ? TwCap.YResolution
+                : null;
+
+        IReadOnlyList<int> supportedDpi = Array.Empty<int>();
+        int? currentDpi = null;
+        int? defaultDpi = null;
+        if (dpiCapability.HasValue) {
+            IReadOnlyList<int> xDpi = supportsXDpi
+                ? ExtractDpiValues(GetCapabilityValue(twain, TwCap.XResolution, CapabilityReadMode.Get))
+                : Array.Empty<int>();
+            IReadOnlyList<int> yDpi = supportsYDpi
+                ? ExtractDpiValues(GetCapabilityValue(twain, TwCap.YResolution, CapabilityReadMode.Get))
+                : Array.Empty<int>();
+            if (supportsXDpi && supportsYDpi) {
+                supportedDpi = ScannerCapabilityNormalizer.IntersectDpiValues(xDpi, yDpi);
+            } else {
+                supportedDpi = supportsXDpi ? xDpi : yDpi;
+            }
+            object? dpiCurrent = GetCapabilityValue(twain, dpiCapability.Value, CapabilityReadMode.GetCurrent);
+            object? dpiDefault = GetCapabilityValue(twain, dpiCapability.Value, CapabilityReadMode.GetDefault);
+            currentDpi = ScannerCapabilityNormalizer.NormalizeDpi(ExtractSingleNumber(dpiCurrent));
+            defaultDpi = ScannerCapabilityNormalizer.NormalizeDpi(ExtractSingleNumber(dpiDefault));
+        }
+
+        TwQC pixelTypeSupport = GetCapabilitySupport(twain, TwCap.IPixelType);
+        IReadOnlyList<ScanPixelType> supportedPixelTypes = Array.Empty<ScanPixelType>();
+        ScanPixelType? currentPixelType = null;
+        ScanPixelType? defaultPixelType = null;
+        if (HasCapabilityOperations(pixelTypeSupport, TwQC.Get, TwQC.Set)) {
+            object? pixelTypeValues = GetCapabilityValue(twain, TwCap.IPixelType, CapabilityReadMode.Get);
+            supportedPixelTypes = ExtractPixelTypes(pixelTypeValues);
+            object? pixelTypeCurrent = GetCapabilityValue(twain, TwCap.IPixelType, CapabilityReadMode.GetCurrent);
+            object? pixelTypeDefault = GetCapabilityValue(twain, TwCap.IPixelType, CapabilityReadMode.GetDefault);
+            currentPixelType = ExtractPixelType(pixelTypeCurrent);
+            defaultPixelType = ExtractPixelType(pixelTypeDefault);
+        }
+
+        TwQC feederSupport = GetCapabilitySupport(twain, TwCap.FeederEnabled);
+        bool supportsAdf = HasCapabilityOperations(feederSupport, TwQC.Get, TwQC.Set);
+
+        TwQC duplexSupport = GetCapabilitySupport(twain, TwCap.DuplexEnabled);
+        bool supportsDuplex = HasCapabilityOperations(duplexSupport, TwQC.Get, TwQC.Set)
+            && SupportsActualDuplex(twain);
+
+        TwQC maxPagesSupport = GetCapabilitySupport(twain, TwCap.XferCount);
+        bool supportsMaxPages = (maxPagesSupport & TwQC.Set) == TwQC.Set;
+
+        bool supportsHideUi = SupportsHideUi(twain);
+
+        return new ScannerCapabilities {
+            SupportedDpi = supportedDpi,
+            CurrentDpi = currentDpi,
+            DefaultDpi = defaultDpi,
+            SupportedPixelTypes = supportedPixelTypes,
+            CurrentPixelType = currentPixelType,
+            DefaultPixelType = defaultPixelType,
+            SupportsDuplex = supportsDuplex,
+            SupportsAdf = supportsAdf,
+            SupportsMaxPages = supportsMaxPages,
+            SupportsHideUi = supportsHideUi,
+        };
+    }
+
+    private enum CapabilityReadMode {
+        Get,
+        GetCurrent,
+        GetDefault,
+    }
+
+    private static TwQC GetCapabilitySupport(TwainXType twain, TwCap capability) {
+        try {
+            return twain.IsCapSupported(capability);
+        } catch (Exception) {
+            return 0;
+        }
+    }
+
+    private static object? GetCapabilityValue(TwainXType twain, TwCap capability, CapabilityReadMode mode) {
+        try {
+            return mode switch {
+                CapabilityReadMode.GetCurrent => twain.GetCurrentCap(capability),
+                CapabilityReadMode.GetDefault => twain.GetDefaultCap(capability),
+                _ => twain.GetCap(capability),
+            };
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    private static bool HasCapabilityOperations(TwQC support, TwQC operation1, TwQC operation2) {
+        return (support & operation1) == operation1 && (support & operation2) == operation2;
+    }
+
+    private static bool SupportsActualDuplex(TwainXType twain) {
+        TwQC support = GetCapabilitySupport(twain, TwCap.Duplex);
+        if ((support & TwQC.Get) == 0) {
+            return true;
+        }
+        object? value = GetCapabilityValue(twain, TwCap.Duplex, CapabilityReadMode.Get);
+        if (value == null) {
+            return true;
+        }
+        if (value is TwainXType.Enumeration enumeration) {
+            for (int index = 0; index < enumeration.Count; index++) {
+                if (TryConvertToInt64(enumeration[index], out long item) && item != 0) {
+                    return true;
+                }
+            }
+            return enumeration.Count == 0;
+        }
+        if (value is object[] array) {
+            foreach (object? item in array) {
+                if (TryConvertToInt64(item, out long number) && number != 0) {
+                    return true;
+                }
+            }
+            return array.Length == 0;
+        }
+        return !TryConvertToInt64(value, out long single) || single != 0;
+    }
+
+    private static bool SupportsHideUi(TwainXType twain) {
+        TwQC support = GetCapabilitySupport(twain, TwCap.UIControllable);
+        if ((support & TwQC.Get) == 0) {
+            return false;
+        }
+        object? value = GetCapabilityValue(twain, TwCap.UIControllable, CapabilityReadMode.Get);
+        if (value is bool boolean) {
+            return boolean;
+        }
+        if (value is TwainXType.Enumeration enumeration) {
+            for (int index = 0; index < enumeration.Count; index++) {
+                if (TryConvertToInt64(enumeration[index], out long item) && item != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (value is object[] array) {
+            foreach (object? item in array) {
+                if (TryConvertToInt64(item, out long number) && number != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return value != null && TryConvertToInt64(value, out long single) && single != 0;
+    }
+
+    private static IReadOnlyList<int> ExtractDpiValues(object? value) {
+        if (value == null) {
+            return Array.Empty<int>();
+        }
+        if (value is TwainXType.Range range) {
+            return ScannerCapabilityNormalizer.ExpandDpiRange(
+                ConvertToDouble(range.MinValue),
+                ConvertToDouble(range.MaxValue),
+                ConvertToDouble(range.StepSize));
+        }
+        if (value is TwainXType.Enumeration enumeration) {
+            var items = new List<double>(enumeration.Count);
+            for (int index = 0; index < enumeration.Count; index++) {
+                items.Add(ConvertToDouble(enumeration[index]));
+            }
+            return ScannerCapabilityNormalizer.NormalizeDpiValues(items);
+        }
+        if (value is object[] array) {
+            var items = new List<double>(array.Length);
+            foreach (object? item in array) {
+                items.Add(ConvertToDouble(item));
+            }
+            return ScannerCapabilityNormalizer.NormalizeDpiValues(items);
+        }
+        double single = ConvertToDouble(value);
+        return ScannerCapabilityNormalizer.NormalizeDpiValues(new[] { single });
+    }
+
+    private static IReadOnlyList<ScanPixelType> ExtractPixelTypes(object? value) {
+        if (value == null) {
+            return Array.Empty<ScanPixelType>();
+        }
+        var result = new List<ScanPixelType>();
+        if (value is TwainXType.Enumeration enumeration) {
+            for (int index = 0; index < enumeration.Count; index++) {
+                if (TryConvertToInt64(enumeration[index], out long item)
+                    && ScannerCapabilityNormalizer.TryMapPixelType(item, out ScanPixelType pixelType)) {
+                    result.Add(pixelType);
+                }
+            }
+        } else if (value is object[] array) {
+            foreach (object? item in array) {
+                if (TryConvertToInt64(item, out long number)
+                    && ScannerCapabilityNormalizer.TryMapPixelType(number, out ScanPixelType pixelType)) {
+                    result.Add(pixelType);
+                }
+            }
+        } else if (TryConvertToInt64(value, out long single)
+            && ScannerCapabilityNormalizer.TryMapPixelType(single, out ScanPixelType mapped)) {
+            result.Add(mapped);
+        }
+        return ScannerCapabilityNormalizer.NormalizePixelTypes(result);
+    }
+
+    private static ScanPixelType? ExtractPixelType(object? value) {
+        if (value is TwainXType.Enumeration enumeration && enumeration.Count > 0) {
+            value = enumeration[0];
+        }
+        if (value != null
+            && TryConvertToInt64(value, out long number)
+            && ScannerCapabilityNormalizer.TryMapPixelType(number, out ScanPixelType pixelType)) {
+            return pixelType;
+        }
+        return null;
+    }
+
+    private static double? ExtractSingleNumber(object? value) {
+        if (value == null) {
+            return null;
+        }
+        if (value is TwainXType.Enumeration enumeration && enumeration.Count > 0) {
+            value = enumeration[0];
+        }
+        if (value is TwainXType.Range range) {
+            return ConvertToDouble(range.CurrentValue);
+        }
+        if (value is object[] array && array.Length > 0) {
+            return ConvertToDouble(array[0]);
+        }
+        if (value is bool boolean) {
+            return boolean ? 1 : 0;
+        }
+        try {
+            return Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    private static double ConvertToDouble(object? value) {
+        if (value == null) {
+            return double.NaN;
+        }
+        try {
+            return Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        } catch (Exception) {
+            return double.NaN;
+        }
+    }
+
+    private static bool TryConvertToInt64(object? value, out long result) {
+        if (value == null) {
+            result = 0;
+            return false;
+        }
+        try {
+            result = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+            return true;
+        } catch (Exception) {
+            result = 0;
+            return false;
+        }
     }
 
     private string? ResolveDsmPath() {

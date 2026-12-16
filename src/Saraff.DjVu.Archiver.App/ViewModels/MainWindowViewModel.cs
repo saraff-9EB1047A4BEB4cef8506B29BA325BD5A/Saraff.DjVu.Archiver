@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 
@@ -126,7 +127,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         string outputPath,
         ArchiveCreationSettings settings,
         CancellationToken cancellationToken = default,
-        Func<string, CancellationToken, bool>? confirmSkipImage = null) {
+        Func<string, CancellationToken, bool>? confirmSkipImage = null,
+        IReadOnlyList<ImportSource>? logicalSources = null) {
 
         return await this.RunAsync(
             "Создание архива...",
@@ -137,7 +139,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                     settings,
                     operationToken,
                     progress,
-                    confirmSkipImage);
+                    confirmSkipImage,
+                    logicalSources);
                 this.Rebuild();
                 this.Status = result.SkippedSourceCount == 0
                     ? "Создан: " + outputPath

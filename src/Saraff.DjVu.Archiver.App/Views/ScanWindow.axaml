@@ -1,15 +1,15 @@
-ï»¿<Window xmlns="https://github.com/avaloniaui"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.ScanWindow"
         x:CompileBindings="False"
-        Title="Ð¡ÐºÐ°Ð½Ð¸Ñ€Ð¾Ð²Ð°Ð½Ð¸Ðµ"
+        Title="Ñêàíèðîâàíèå"
         Width="560"
         Height="500"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="Auto,*,Auto" Margin="16">
     <StackPanel Grid.Row="0" Spacing="10">
-      <TextBlock Text="Ð¡ÐºÐ°Ð½ÐµÑ€" FontWeight="SemiBold" />
+      <TextBlock Text="Ñêàíåð" FontWeight="SemiBold" />
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
         <ComboBox ItemsSource="{Binding Devices}"
                   SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
@@ -20,30 +20,39 @@
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <Button Grid.Column="1" Content="ÐžÐ±Ð½Ð¾Ð²Ð¸Ñ‚ÑŒ" Click="Refresh_Click" />
+        <Button Grid.Column="1" Content="Îáíîâèòü" Click="Refresh_Click" IsEnabled="{Binding !IsBusy}" />
       </Grid>
 
       <Grid ColumnDefinitions="Auto,160,Auto,160" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="6">
         <TextBlock Text="DPI" VerticalAlignment="Center" />
-        <NumericUpDown Grid.Column="1"
-                       Minimum="50"
-                       Maximum="1200"
-                       Increment="50"
-                       Value="{Binding Dpi, Mode=TwoWay}" />
-        <TextBlock Grid.Column="2" Text="Ð ÐµÐ¶Ð¸Ð¼" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1"
+                  HorizontalAlignment="Stretch"
+                  ItemsSource="{Binding SupportedDpis}"
+                  SelectedItem="{Binding Dpi, Mode=TwoWay}"
+                  IsEnabled="{Binding IsDpiEnabled}" />
+        <TextBlock Grid.Column="2" Text="Ðåæèì" VerticalAlignment="Center" />
         <ComboBox Grid.Column="3"
-                  ItemsSource="{Binding PixelTypes}"
-                  SelectedItem="{Binding PixelType, Mode=TwoWay}" />
-        <TextBlock Grid.Row="1" Text="ÐœÐ°ÐºÑ. ÑÑ‚Ñ€Ð°Ð½Ð¸Ñ†" VerticalAlignment="Center" />
+                  HorizontalAlignment="Stretch"
+                  ItemsSource="{Binding SupportedPixelTypes}"
+                  SelectedItem="{Binding PixelType, Mode=TwoWay}"
+                  IsEnabled="{Binding IsPixelTypeEnabled}" />
+        <TextBlock Grid.Row="1" Text="Ìàêñ. ñòðàíèö" VerticalAlignment="Center" />
         <NumericUpDown Grid.Row="1" Grid.Column="1"
                        Minimum="0"
                        Maximum="10000"
                        Increment="1"
-                       Value="{Binding MaxPages, Mode=TwoWay}" />
+                       Value="{Binding MaxPages, Mode=TwoWay}"
+                       IsEnabled="{Binding IsMaxPagesEnabled}" />
         <StackPanel Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12">
-          <CheckBox Content="ÐŸÐ¾ÐºÐ°Ð·Ñ‹Ð²Ð°Ñ‚ÑŒ UI" IsChecked="{Binding ShowUi, Mode=TwoWay}" />
-          <CheckBox Content="Duplex" IsChecked="{Binding Duplex, Mode=TwoWay}" />
-          <CheckBox Content="ADF" IsChecked="{Binding UseAdf, Mode=TwoWay}" />
+          <CheckBox Content="Ïîêàçûâàòü UI"
+                    IsChecked="{Binding ShowUi, Mode=TwoWay}"
+                    IsEnabled="{Binding IsShowUiEnabled}" />
+          <CheckBox Content="Duplex"
+                    IsChecked="{Binding Duplex, Mode=TwoWay}"
+                    IsEnabled="{Binding IsDuplexEnabled}" />
+          <CheckBox Content="ADF"
+                    IsChecked="{Binding UseAdf, Mode=TwoWay}"
+                    IsEnabled="{Binding IsAdfEnabled}" />
         </StackPanel>
       </Grid>
     </StackPanel>
@@ -52,7 +61,7 @@
       <StackPanel Spacing="6">
         <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
         <ProgressBar IsIndeterminate="{Binding IsBusy}" Height="4" />
-        <TextBlock Text="ÐÐ° Windows Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐµÑ‚ÑÑ TwainAux Ð¿Ñ€Ð¸ Ð½Ð°Ð»Ð¸Ñ‡Ð¸Ð¸ host, Ð¸Ð½Ð°Ñ‡Ðµ TwainX. ÐÐ° Linux Ð´Ð¾ÑÑ‚ÑƒÐ¿ÐµÐ½ TwainX. ÐŸÐ¾Ð´Ð´ÐµÑ€Ð¶Ð¸Ð²Ð°ÑŽÑ‚ÑÑ TIFF, PNG, JPEG, BMP."
+        <TextBlock Text="Íà Windows èñïîëüçóåòñÿ TwainAux ïðè íàëè÷èè host, èíà÷å TwainX. Íà Linux äîñòóïåí TwainX. Ïîääåðæèâàþòñÿ TIFF, PNG, JPEG, BMP."
                    Foreground="{DynamicResource FolioSecondaryTextBrush}"
                    FontSize="11"
                    TextWrapping="Wrap" />
@@ -60,9 +69,10 @@
     </Border>
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button x:Name="ScanNewButton" Content="Ð¡ÐºÐ°Ð½Ð¸Ñ€Ð¾Ð²Ð°Ñ‚ÑŒ Ð² Ð½Ð¾Ð²Ñ‹Ð¹ Ð°Ñ€Ñ…Ð¸Ð²..." Click="ScanNew_Click" />
-      <Button x:Name="ScanAddButton" Content="Ð”Ð¾Ð±Ð°Ð²Ð¸Ñ‚ÑŒ Ð² Ñ‚ÐµÐºÑƒÑ‰Ð¸Ð¹" Click="ScanAdd_Click" />
-      <Button Content="ÐžÑ‚Ð¼ÐµÐ½Ð°" Click="Cancel_Click" />
+      <Button x:Name="ScanCaptureButton" Content="Ñêàíèðîâàòü" Click="ScanCapture_Click" IsVisible="False" />
+      <Button x:Name="ScanNewButton" Content="Ñêàíèðîâàòü â íîâûé àðõèâ..." Click="ScanNew_Click" />
+      <Button x:Name="ScanAddButton" Content="Äîáàâèòü â òåêóùèé" Click="ScanAdd_Click" />
+      <Button Content="Îòìåíà" Click="Cancel_Click" />
     </StackPanel>
   </Grid>
 </Window>

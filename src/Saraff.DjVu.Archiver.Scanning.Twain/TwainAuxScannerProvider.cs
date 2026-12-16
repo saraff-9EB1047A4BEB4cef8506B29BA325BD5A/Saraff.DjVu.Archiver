@@ -186,6 +186,422 @@ public sealed class TwainAuxScannerProvider : IScannerProvider {
             "Не удалось открыть TWAIN DSM ни одним host. " + string.Join(" | ", legacyErrors));
     }
 
+    /// <inheritdoc/>
+    public async Task<ScannerCapabilities> GetCapabilitiesAsync(
+        ScannerDevice device,
+        CancellationToken cancellationToken = default) {
+
+        if (device == null) {
+            throw new ArgumentNullException(nameof(device));
+        }
+
+        IReadOnlyList<HostCandidate> candidates = this.ResolveHostCandidates();
+        if (candidates.Count == 0) {
+            throw new InvalidOperationException(
+                "TWAIN Aux host was not found. Set SARAFF_TWAIN_AUX_HOST or pass HostPath.");
+        }
+
+        if (this._selections.TryGetValue(device.Id, out DeviceSelection? selection)) {
+            HostCandidate? target = FindHostCandidate(candidates, selection.HostPath);
+            if (target == null) {
+                throw new InvalidOperationException(
+                    "The selected TWAIN host is no longer available: " + selection.HostPath);
+            }
+            return await QueryCapabilitiesAsync(target, selection, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!int.TryParse(device.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out int sourceIndex)
+            || sourceIndex < 0) {
+            throw new ArgumentException("The device identifier is not a TWAIN source selection.", nameof(device));
+        }
+
+        var legacyErrors = new List<string>();
+        DeviceSelection? legacySelection = await FindLegacySelectionAsync(
+            sourceIndex,
+            candidates,
+            legacyErrors,
+            cancellationToken).ConfigureAwait(false);
+        if (legacySelection != null) {
+            HostCandidate? target = FindHostCandidate(candidates, legacySelection.HostPath);
+            if (target != null) {
+                try {
+                    return await QueryCapabilitiesAsync(target, legacySelection, cancellationToken)
+                        .ConfigureAwait(false);
+                } catch (OperationCanceledException) {
+                    throw;
+                } catch (Exception exception) {
+                    legacyErrors.Add(target.Label + ": " + exception.Message);
+                }
+            }
+        }
+
+        if (legacyErrors.Count == 0) {
+            legacyErrors.Add(
+                "TWAIN source " + sourceIndex.ToString(CultureInfo.InvariantCulture) + " was not found on any host.");
+        }
+        throw new InvalidOperationException(
+            "Не удалось получить возможности TWAIN-источника. " + string.Join(" | ", legacyErrors));
+    }
+
+    private static async Task<ScannerCapabilities> QueryCapabilitiesAsync(
+        HostCandidate candidate,
+        DeviceSelection selection,
+        CancellationToken cancellationToken) {
+
+        TwainAuxClient? client = null;
+        int? previousDefaultSource = null;
+        try {
+            client = await ConnectAsync(candidate.Path, cancellationToken).ConfigureAwait(false);
+            await client.OpenDsmAsync(cancellationToken).ConfigureAwait(false);
+            previousDefaultSource = await GetDefaultSourceIndexAsync(client, cancellationToken).ConfigureAwait(false);
+            SourceInfo[] sources = await client.GetSourcesAsync(cancellationToken).ConfigureAwait(false);
+            SourceInfo? source = FindSelectedSource(sources, selection);
+            if (source == null) {
+                throw new InvalidOperationException(
+                    "The selected TWAIN source is not available on host " + candidate.Label + ".");
+            }
+
+            await client.Host.SetDefaultSourceAsync(
+                new SetSourceRequest { Index = source.Index },
+                cancellationToken).ConfigureAwait(false);
+            if (!await client.OpenDataSourceAsync(cancellationToken).ConfigureAwait(false)) {
+                throw new InvalidOperationException("Failed to open TWAIN data source " + source.Index + ".");
+            }
+
+            return await QueryCapabilitiesCoreAsync(client, cancellationToken).ConfigureAwait(false);
+        } finally {
+            if (client != null) {
+                try {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                    await client.CloseDataSourceAsync(timeout.Token).ConfigureAwait(false);
+                } catch (Exception) {
+                }
+                if (previousDefaultSource.HasValue) {
+                    try {
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                        await client.Host.SetDefaultSourceAsync(
+                            new SetSourceRequest { Index = previousDefaultSource.Value },
+                            timeout.Token).ConfigureAwait(false);
+                    } catch (Exception) {
+                    }
+                }
+                try {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                    await client.CloseDsmAsync(timeout.Token).ConfigureAwait(false);
+                } catch (Exception) {
+                }
+                try {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                } catch (Exception) {
+                }
+            }
+        }
+    }
+
+    private static async Task<int?> GetDefaultSourceIndexAsync(
+        TwainAuxClient client,
+        CancellationToken cancellationToken) {
+
+        try {
+            return await client.Host.GetDefaultSourceAsync(new EmptyRequest(), cancellationToken).ConfigureAwait(false);
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    private static async Task<ScannerCapabilities> QueryCapabilitiesCoreAsync(
+        TwainAuxClient client,
+        CancellationToken cancellationToken) {
+
+        const int qcGet = 0x0001;
+        const int qcSet = 0x0002;
+
+        int xResolutionSupport = await GetCapabilitySupportAsync(client, "XResolution", cancellationToken)
+            .ConfigureAwait(false);
+        int yResolutionSupport = await GetCapabilitySupportAsync(client, "YResolution", cancellationToken)
+            .ConfigureAwait(false);
+        bool supportsXDpi = HasCapabilityOperations(xResolutionSupport, qcGet, qcSet);
+        bool supportsYDpi = HasCapabilityOperations(yResolutionSupport, qcGet, qcSet);
+        string? dpiCapability = supportsXDpi
+            ? "XResolution"
+            : supportsYDpi
+                ? "YResolution"
+                : null;
+
+        IReadOnlyList<int> supportedDpi = Array.Empty<int>();
+        int? currentDpi = null;
+        int? defaultDpi = null;
+        if (dpiCapability != null) {
+            IReadOnlyList<int> xDpi = supportsXDpi
+                ? await GetDpiValuesAsync(client, "XResolution", cancellationToken).ConfigureAwait(false)
+                : Array.Empty<int>();
+            IReadOnlyList<int> yDpi = supportsYDpi
+                ? await GetDpiValuesAsync(client, "YResolution", cancellationToken).ConfigureAwait(false)
+                : Array.Empty<int>();
+            if (supportsXDpi && supportsYDpi) {
+                supportedDpi = ScannerCapabilityNormalizer.IntersectDpiValues(xDpi, yDpi);
+            } else {
+                supportedDpi = supportsXDpi ? xDpi : yDpi;
+            }
+            CapabilityValue? dpiCurrent = await GetCapabilityValueAsync(
+                client,
+                dpiCapability,
+                CapabilityOperation.GetCurrent,
+                cancellationToken).ConfigureAwait(false);
+            CapabilityValue? dpiDefault = await GetCapabilityValueAsync(
+                client,
+                dpiCapability,
+                CapabilityOperation.GetDefault,
+                cancellationToken).ConfigureAwait(false);
+            currentDpi = ScannerCapabilityNormalizer.NormalizeDpi(ExtractSingleNumber(dpiCurrent));
+            defaultDpi = ScannerCapabilityNormalizer.NormalizeDpi(ExtractSingleNumber(dpiDefault));
+        }
+
+        int pixelTypeSupport = await GetCapabilitySupportAsync(client, "IPixelType", cancellationToken)
+            .ConfigureAwait(false);
+        IReadOnlyList<ScanPixelType> supportedPixelTypes = Array.Empty<ScanPixelType>();
+        ScanPixelType? currentPixelType = null;
+        ScanPixelType? defaultPixelType = null;
+        if (HasCapabilityOperations(pixelTypeSupport, qcGet, qcSet)) {
+            CapabilityValue? pixelTypeValues = await GetCapabilityValueAsync(
+                client,
+                "IPixelType",
+                CapabilityOperation.Get,
+                cancellationToken).ConfigureAwait(false);
+            supportedPixelTypes = ExtractPixelTypes(pixelTypeValues);
+            CapabilityValue? pixelTypeCurrent = await GetCapabilityValueAsync(
+                client,
+                "IPixelType",
+                CapabilityOperation.GetCurrent,
+                cancellationToken).ConfigureAwait(false);
+            CapabilityValue? pixelTypeDefault = await GetCapabilityValueAsync(
+                client,
+                "IPixelType",
+                CapabilityOperation.GetDefault,
+                cancellationToken).ConfigureAwait(false);
+            currentPixelType = ExtractPixelType(pixelTypeCurrent);
+            defaultPixelType = ExtractPixelType(pixelTypeDefault);
+        }
+
+        int feederSupport = await GetCapabilitySupportAsync(client, "FeederEnabled", cancellationToken)
+            .ConfigureAwait(false);
+        bool supportsAdf = HasCapabilityOperations(feederSupport, qcGet, qcSet);
+
+        int duplexSupport = await GetCapabilitySupportAsync(client, "DuplexEnabled", cancellationToken)
+            .ConfigureAwait(false);
+        bool supportsDuplex = HasCapabilityOperations(duplexSupport, qcGet, qcSet)
+            && await SupportsActualDuplexAsync(client, cancellationToken).ConfigureAwait(false);
+
+        int maxPagesSupport = await GetCapabilitySupportAsync(client, "XferCount", cancellationToken)
+            .ConfigureAwait(false);
+        bool supportsMaxPages = (maxPagesSupport & qcSet) == qcSet;
+
+        bool supportsHideUi = await SupportsHideUiAsync(client, cancellationToken).ConfigureAwait(false);
+
+        return new ScannerCapabilities {
+            SupportedDpi = supportedDpi,
+            CurrentDpi = currentDpi,
+            DefaultDpi = defaultDpi,
+            SupportedPixelTypes = supportedPixelTypes,
+            CurrentPixelType = currentPixelType,
+            DefaultPixelType = defaultPixelType,
+            SupportsDuplex = supportsDuplex,
+            SupportsAdf = supportsAdf,
+            SupportsMaxPages = supportsMaxPages,
+            SupportsHideUi = supportsHideUi,
+        };
+    }
+
+    private static async Task<int> GetCapabilitySupportAsync(
+        TwainAuxClient client,
+        string name,
+        CancellationToken cancellationToken) {
+
+        try {
+            return await client.Host.IsCapabilitySupportedAsync(
+                new CapabilityRequest { Name = name },
+                cancellationToken).ConfigureAwait(false);
+        } catch (TwainRemoteException) {
+            return 0;
+        }
+    }
+
+    private static async Task<CapabilityValue?> GetCapabilityValueAsync(
+        TwainAuxClient client,
+        string name,
+        CapabilityOperation operation,
+        CancellationToken cancellationToken) {
+
+        try {
+            return await client.Host.GetCapabilityAsync(
+                new CapabilityRequest { Name = name, Operation = operation },
+                cancellationToken).ConfigureAwait(false);
+        } catch (TwainRemoteException) {
+            return null;
+        }
+    }
+
+    private static async Task<IReadOnlyList<int>> GetDpiValuesAsync(
+        TwainAuxClient client,
+        string name,
+        CancellationToken cancellationToken) {
+
+        CapabilityValue? values = await GetCapabilityValueAsync(
+            client,
+            name,
+            CapabilityOperation.Get,
+            cancellationToken).ConfigureAwait(false);
+        return ExtractDpiValues(values);
+    }
+
+    private static async Task<bool> SupportsActualDuplexAsync(
+        TwainAuxClient client,
+        CancellationToken cancellationToken) {
+
+        int duplexSupport = await GetCapabilitySupportAsync(client, "Duplex", cancellationToken)
+            .ConfigureAwait(false);
+        if ((duplexSupport & 0x0001) == 0) {
+            return true;
+        }
+        CapabilityValue? duplexValues = await GetCapabilityValueAsync(
+            client,
+            "Duplex",
+            CapabilityOperation.Get,
+            cancellationToken).ConfigureAwait(false);
+        if (duplexValues == null) {
+            return true;
+        }
+        long[]? values = duplexValues.ArrayValues;
+        if (values != null && values.Length != 0) {
+            foreach (long value in values) {
+                if (value != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (duplexValues.IntValue.HasValue) {
+            return duplexValues.IntValue.Value != 0;
+        }
+        if (duplexValues.BoolValue.HasValue) {
+            return duplexValues.BoolValue.Value;
+        }
+        return true;
+    }
+
+    private static async Task<bool> SupportsHideUiAsync(
+        TwainAuxClient client,
+        CancellationToken cancellationToken) {
+
+        int support = await GetCapabilitySupportAsync(client, "UIControllable", cancellationToken)
+            .ConfigureAwait(false);
+        if ((support & 0x0001) == 0) {
+            return false;
+        }
+        CapabilityValue? value = await GetCapabilityValueAsync(
+            client,
+            "UIControllable",
+            CapabilityOperation.Get,
+            cancellationToken).ConfigureAwait(false);
+        if (value == null) {
+            return false;
+        }
+        if (value.Kind == CapabilityValueKind.Bool && value.BoolValue.HasValue) {
+            return value.BoolValue.Value;
+        }
+        if (value.IntValue.HasValue) {
+            return value.IntValue.Value != 0;
+        }
+        if (value.ArrayValues != null && value.ArrayValues.Length != 0) {
+            foreach (long item in value.ArrayValues) {
+                if (item != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static bool HasCapabilityOperations(int support, int operation1, int operation2) {
+        return (support & operation1) == operation1 && (support & operation2) == operation2;
+    }
+
+    private static IReadOnlyList<int> ExtractDpiValues(CapabilityValue? value) {
+        if (value == null) {
+            return Array.Empty<int>();
+        }
+        if (value.Kind == CapabilityValueKind.Range && value.Range != null) {
+            return ScannerCapabilityNormalizer.ExpandDpiRange(
+                value.Range.Minimum,
+                value.Range.Maximum,
+                value.Range.Step);
+        }
+
+        var rawValues = new List<double>();
+        if (value.ArrayValues != null) {
+            foreach (long item in value.ArrayValues) {
+                rawValues.Add(item);
+            }
+        }
+        if (value.FloatArrayValues != null) {
+            rawValues.AddRange(value.FloatArrayValues);
+        }
+        if (rawValues.Count == 0) {
+            double? single = ExtractSingleNumber(value);
+            if (single.HasValue) {
+                rawValues.Add(single.Value);
+            }
+        }
+        return ScannerCapabilityNormalizer.NormalizeDpiValues(rawValues);
+    }
+
+    private static IReadOnlyList<ScanPixelType> ExtractPixelTypes(CapabilityValue? value) {
+        if (value == null) {
+            return Array.Empty<ScanPixelType>();
+        }
+        var result = new List<ScanPixelType>();
+        if (value.ArrayValues != null) {
+            foreach (long item in value.ArrayValues) {
+                if (ScannerCapabilityNormalizer.TryMapPixelType(item, out ScanPixelType pixelType)) {
+                    result.Add(pixelType);
+                }
+            }
+        } else if (value.IntValue.HasValue) {
+            if (ScannerCapabilityNormalizer.TryMapPixelType(value.IntValue.Value, out ScanPixelType pixelType)) {
+                result.Add(pixelType);
+            }
+        }
+        return ScannerCapabilityNormalizer.NormalizePixelTypes(result);
+    }
+
+    private static ScanPixelType? ExtractPixelType(CapabilityValue? value) {
+        if (value == null || !value.IntValue.HasValue) {
+            return null;
+        }
+        return ScannerCapabilityNormalizer.TryMapPixelType(value.IntValue.Value, out ScanPixelType pixelType)
+            ? pixelType
+            : null;
+    }
+
+    private static double? ExtractSingleNumber(CapabilityValue? value) {
+        if (value == null) {
+            return null;
+        }
+        if (value.FloatValue.HasValue) {
+            return value.FloatValue;
+        }
+        if (value.IntValue.HasValue) {
+            return value.IntValue.Value;
+        }
+        if (value.Range != null) {
+            return value.Range.Current;
+        }
+        return null;
+    }
+
     private static async Task<DeviceSelection?> FindLegacySelectionAsync(
         int sourceIndex,
         IReadOnlyList<HostCandidate> candidates,

@@ -7,18 +7,50 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Saraff.DjVu.Archiver.App.Services;
+using Saraff.DjVu.Archiver.App.ViewModels;
 using Saraff.DjVu.Archiver.Compression;
+using Saraff.DjVu.Archiver.Import;
+using Saraff.DjVu.Archiver.Scanning;
 
 namespace Saraff.DjVu.Archiver.App.Views;
 
-public sealed record CreateArchiveResult(
-    IReadOnlyList<string> Sources,
-    string OutputPath,
-    ArchiveCreationSettings Settings);
+public sealed class CreateArchiveResult : IDisposable {
+
+    private readonly ScanSourceStager? _scanStager;
+
+    public CreateArchiveResult(
+        IReadOnlyList<string> sources,
+        string outputPath,
+        ArchiveCreationSettings settings,
+        ScanSourceStager? scanStager = null,
+        IReadOnlyList<ImportSource>? logicalSources = null) {
+
+        this.Sources = sources;
+        this.OutputPath = outputPath;
+        this.Settings = settings;
+        this._scanStager = scanStager;
+        this.LogicalSources = logicalSources ?? Array.Empty<ImportSource>();
+    }
+
+    public IReadOnlyList<string> Sources { get; }
+
+    public IReadOnlyList<ImportSource> LogicalSources { get; }
+
+    public string OutputPath { get; }
+
+    public ArchiveCreationSettings Settings { get; }
+
+    public void Dispose() {
+        this._scanStager?.Dispose();
+    }
+}
 
 public partial class CreateArchiveWindow : Window {
 
-    private readonly ObservableCollection<string> _sources = new();
+    private readonly ObservableCollection<CreateArchiveSource> _sources = new();
+    private readonly AppSettings _appSettings;
+    private readonly ScanSourceStager _scanStager = new();
+    private bool _stagerTransferred;
 
     public CreateArchiveWindow()
         : this(null, new AppSettings()) {
@@ -26,6 +58,7 @@ public partial class CreateArchiveWindow : Window {
 
     public CreateArchiveWindow(IReadOnlyList<string>? initialSources, AppSettings appSettings) {
         this.InitializeComponent();
+        this._appSettings = appSettings;
         this.SourcesList.ItemsSource = this._sources;
         this.ProfileBox.ItemsSource = CompressionProfileStore.Shared.All;
         this.ProfileBox.SelectedItem = CompressionProfileStore.Shared.All.FirstOrDefault(
@@ -49,6 +82,11 @@ public partial class CreateArchiveWindow : Window {
             && Directory.Exists(appSettings.LastOutputDirectory)) {
             this.OutputBox.Text = Path.Combine(appSettings.LastOutputDirectory!, "archive.djvu");
         }
+        this.Closed += (_, _) => {
+            if (!this._stagerTransferred) {
+                this._scanStager.Dispose();
+            }
+        };
         this.UpdateSourceState();
         this.UpdateProfileDescription();
     }
@@ -97,9 +135,49 @@ public partial class CreateArchiveWindow : Window {
         }
     }
 
+    private async void AddScanner_Click(object? sender, RoutedEventArgs e) {
+        var window = new ScanWindow(this._appSettings, captureOnly: true);
+        ScanCapture? capture = await window.ShowDialog<ScanCapture?>(this);
+        window.ViewModel.SaveSettings(this._appSettings);
+        if (capture == null) {
+            return;
+        }
+        try {
+            IReadOnlyList<string> staged = this._scanStager.StageFiles(
+                capture.Files.Select(file => file.Path));
+            string deviceName = window.ViewModel.SelectedDevice?.Name ?? "Сканер";
+            this._sources.Add(new CreateArchiveSource(
+                CreateArchiveSourceKind.Scanner,
+                $"Сканер: {deviceName} — {staged.Count} стр.",
+                scannedFiles: staged));
+            if (string.IsNullOrWhiteSpace(this.OutputBox.Text)) {
+                this.OutputBox.Text = this.SuggestScanOutput();
+            }
+            this.UpdateSourceState();
+        } catch (Exception exception) {
+            this.ValidationText.Text = "Не удалось добавить сканер: " + exception.Message;
+        } finally {
+            capture.Dispose();
+        }
+    }
+
+    private string SuggestScanOutput() {
+        string? directory = this._appSettings.LastOutputDirectory;
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) {
+            directory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+        if (string.IsNullOrWhiteSpace(directory)) {
+            directory = Path.GetTempPath();
+        }
+        return Path.Combine(directory!, "scan.djvu");
+    }
+
     private void RemoveSource_Click(object? sender, RoutedEventArgs e) {
-        if (this.SourcesList.SelectedItem is string source) {
+        if (this.SourcesList.SelectedItem is CreateArchiveSource source) {
             this._sources.Remove(source);
+            if (source.IsScanner) {
+                this._scanStager.RemoveFiles(source.ScannedFiles);
+            }
             this.UpdateSourceState();
         }
     }
@@ -175,10 +253,27 @@ public partial class CreateArchiveWindow : Window {
             this.IncludeRootFolder.IsChecked == true,
             this.Recursive.IsChecked == true,
             this.PreserveHierarchy.IsChecked == true);
-        this.Close(new CreateArchiveResult(
-            this._sources.ToArray(),
+        var sources = new List<string>();
+        var logicalSources = new List<ImportSource>();
+        foreach (CreateArchiveSource source in this._sources) {
+            if (source.IsScanner) {
+                foreach (string file in source.ScannedFiles) {
+                    logicalSources.Add(new ImportSource(
+                        file,
+                        ScanSourceStager.LogicalFolderName + "/" + Path.GetFileName(file)));
+                }
+            } else if (!string.IsNullOrWhiteSpace(source.Path)) {
+                sources.Add(source.Path!);
+            }
+        }
+        var result = new CreateArchiveResult(
+            sources,
             output,
-            settings));
+            settings,
+            this._scanStager,
+            logicalSources);
+        this._stagerTransferred = true;
+        this.Close(result);
     }
 
     private void Cancel_Click(object? sender, RoutedEventArgs e) {
@@ -187,14 +282,19 @@ public partial class CreateArchiveWindow : Window {
 
     private void UpdateSourceState() {
         bool hasPdfConflict = this.HasPdfConflict();
-        this.FolderOptions.IsVisible = this._sources.Any(Directory.Exists);
+        this.FolderOptions.IsVisible = this._sources.Any(source =>
+            source.Kind == CreateArchiveSourceKind.Folder
+            || (!string.IsNullOrWhiteSpace(source.Path) && Directory.Exists(source.Path)));
         this.SourceHint.IsVisible = !hasPdfConflict;
         this.SourceConflict.IsVisible = hasPdfConflict;
         this.CreateButton.IsEnabled = !hasPdfConflict;
         this.ValidationText.Text = "";
     }
 
-    private bool HasPdfConflict() => this._sources.Count > 1 && this._sources.Any(IsPdf);
+    private bool HasPdfConflict() => this._sources.Count > 1
+        && this._sources.Any(source =>
+            source.Kind == CreateArchiveSourceKind.Pdf
+            || (!string.IsNullOrWhiteSpace(source.Path) && IsPdf(source.Path!)));
 
     private static bool IsPdf(string path) {
         return !Directory.Exists(path) && string.Equals(
@@ -204,8 +304,18 @@ public partial class CreateArchiveWindow : Window {
     }
 
     private void AddSource(string path) {
-        if (!this._sources.Any(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase))) {
-            this._sources.Add(path);
+        if (this._sources.Any(item => !string.IsNullOrWhiteSpace(item.Path)
+            && string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase))) {
+            return;
         }
+        CreateArchiveSourceKind kind;
+        if (Directory.Exists(path)) {
+            kind = CreateArchiveSourceKind.Folder;
+        } else if (IsPdf(path)) {
+            kind = CreateArchiveSourceKind.Pdf;
+        } else {
+            kind = CreateArchiveSourceKind.File;
+        }
+        this._sources.Add(new CreateArchiveSource(kind, path, path));
     }
 }

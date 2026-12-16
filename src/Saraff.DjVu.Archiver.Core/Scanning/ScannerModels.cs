@@ -21,6 +21,72 @@ public enum ScanPixelType {
 }
 
 /// <summary>
+/// Describes the capabilities reported by a scanner device.
+/// </summary>
+public sealed class ScannerCapabilities {
+
+    /// <summary>
+    /// Gets the supported resolution values in DPI.
+    /// </summary>
+    public IReadOnlyList<int> SupportedDpi { get; init; } = Array.Empty<int>();
+
+    /// <summary>
+    /// Gets the current scanner resolution in DPI when known.
+    /// </summary>
+    public int? CurrentDpi { get; init; }
+
+    /// <summary>
+    /// Gets the default scanner resolution in DPI when known.
+    /// </summary>
+    public int? DefaultDpi { get; init; }
+
+    /// <summary>
+    /// Gets the supported pixel types.
+    /// </summary>
+    public IReadOnlyList<ScanPixelType> SupportedPixelTypes { get; init; } = Array.Empty<ScanPixelType>();
+
+    /// <summary>
+    /// Gets the current scanner pixel type when known.
+    /// </summary>
+    public ScanPixelType? CurrentPixelType { get; init; }
+
+    /// <summary>
+    /// Gets the default scanner pixel type when known.
+    /// </summary>
+    public ScanPixelType? DefaultPixelType { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether duplex scanning is supported.
+    /// </summary>
+    public bool SupportsDuplex { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the automatic document feeder is supported.
+    /// </summary>
+    public bool SupportsAdf { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the page limit capability is supported.
+    /// </summary>
+    public bool SupportsMaxPages { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the scanner supports acquisition without driver UI.
+    /// </summary>
+    public bool SupportsHideUi { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether resolution values are available.
+    /// </summary>
+    public bool SupportsDpi => this.SupportedDpi.Count != 0;
+
+    /// <summary>
+    /// Gets a value indicating whether pixel types are available.
+    /// </summary>
+    public bool SupportsPixelType => this.SupportedPixelTypes.Count != 0;
+}
+
+/// <summary>
 /// Describes scanner acquisition settings.
 /// </summary>
 public sealed class ScanSettings {
@@ -110,6 +176,13 @@ public interface IScannerProvider {
     /// Gets the available scanner devices.
     /// </summary>
     Task<IReadOnlyList<ScannerDevice>> GetDevicesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Queries the capabilities of the specified scanner device.
+    /// </summary>
+    Task<ScannerCapabilities> GetCapabilitiesAsync(
+        ScannerDevice device,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Opens a scanning session.

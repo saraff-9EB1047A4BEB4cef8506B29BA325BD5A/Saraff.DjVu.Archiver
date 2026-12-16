@@ -53,7 +53,8 @@ internal sealed class ArchiveSession {
         ArchiveCreationSettings settings,
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null,
-        Func<string, CancellationToken, bool>? confirmSkipImage = null) {
+        Func<string, CancellationToken, bool>? confirmSkipImage = null,
+        IReadOnlyList<ImportSource>? logicalSources = null) {
 
         ArchiveCreationResult result = await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -64,6 +65,11 @@ internal sealed class ArchiveSession {
             };
             foreach (string source in sources) {
                 request.Sources.Add(source);
+            }
+            if (logicalSources != null) {
+                foreach (ImportSource source in logicalSources) {
+                    request.LogicalSources.Add(source);
+                }
             }
             ImportPlan plan = ImportPlanner.Create(request);
             ArchiveCreationOptions options = CreateOptions(settings, cancellationToken);
