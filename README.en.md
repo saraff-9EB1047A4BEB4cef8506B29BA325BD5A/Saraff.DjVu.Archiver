@@ -180,8 +180,8 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
 
 - PDF import does not transfer PDF metadata and does not run OCR
   automatically;
-- indirect DjVu is read-only: editing, OCR, and text layer writing are not
-  supported for such documents;
+- indirect DjVu supports reading, editing, OCR, and text layer writing; once
+  modified, such a document is rebuilt as a bundled DjVu;
 - OCR bundles `rus` and `eng`; additional languages are connected via
   `tessdata` (`TESSDATA_PREFIX` or `--tessdata`); there is no confidence
   threshold, language manager, text search, or text export in the UI;

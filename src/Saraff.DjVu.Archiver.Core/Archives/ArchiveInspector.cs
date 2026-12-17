@@ -32,7 +32,7 @@ public static class ArchiveInspector {
             throw new ArgumentNullException(nameof(path));
         }
 
-        using DjVuDocument document = DjVuDocument.Open(path);
+        using DjVuDocument document = DocumentAccess.Open(path);
         int pageCount = document.PageCount;
         IReadOnlyDictionary<string, string> metadata;
         try {

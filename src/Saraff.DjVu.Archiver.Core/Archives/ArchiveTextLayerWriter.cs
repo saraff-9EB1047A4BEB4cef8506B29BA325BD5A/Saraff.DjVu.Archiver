@@ -42,10 +42,6 @@ public static class ArchiveTextLayerWriter {
         }
 
         ArchiveInfo info = ArchiveInspector.Read(archivePath);
-        if (info.IsIndirect) {
-            throw new NotSupportedException(
-                "Запись текстового слоя в косвенные DjVu-документы не поддерживается.");
-        }
         foreach (int pageIndex in texts.Keys) {
             if (pageIndex < 0 || pageIndex >= info.PageCount) {
                 throw new ArgumentOutOfRangeException(nameof(texts), "Некорректный индекс страницы: " + pageIndex);
@@ -57,7 +53,7 @@ public static class ArchiveTextLayerWriter {
         var encodeOptions = new DjVuEncodeOptions { CancellationToken = cancellationToken };
         var ordered = texts.OrderBy(item => item.Key).ToArray();
 
-        if (!forceCompatibilityMode && environment.IsShimAvailable) {
+        if (!info.IsIndirect && !forceCompatibilityMode && environment.IsShimAvailable) {
             byte[] bytes = File.ReadAllBytes(archivePath);
             int done = 0;
             foreach ((int pageIndex, DjVuPageText text) in ordered) {
@@ -66,11 +62,11 @@ public static class ArchiveTextLayerWriter {
                 done++;
                 progress?.Report(new ArchiveProgress("text", done, ordered.Length, "Страница " + (pageIndex + 1)));
             }
-            AtomicFile.WriteAllBytes(archivePath, bytes);
+            AtomicFile.WriteAllBytesAllowLocked(archivePath, bytes);
             return new ArchiveTextLayerWriteResult(ordered.Length, Array.Empty<string>());
         }
 
-        bool canCompose = environment.Tools.Any(
+        bool canCompose = environment.IsShimAvailable || environment.Tools.Any(
             tool => tool.Name == "djvm" && tool.IsAvailable);
         if (!environment.CanExtractPages || !canCompose) {
             throw new InvalidOperationException(
@@ -78,10 +74,11 @@ public static class ArchiveTextLayerWriter {
                 + "или DjVuLibre CLI (djvused + djvm). Установите shim или утилиты DjVuLibre.");
         }
 
+        string sourcePath = info.IsIndirect ? DocumentAccess.GetReadPath(archivePath) : archivePath;
         var pageBytes = new List<byte[]>(info.PageCount);
         for (int pageIndex = 0; pageIndex < info.PageCount; pageIndex++) {
             cancellationToken.ThrowIfCancellationRequested();
-            byte[] page = encoder.ExtractPage(archivePath, pageIndex, encodeOptions);
+            byte[] page = encoder.ExtractPage(sourcePath, pageIndex, encodeOptions);
             if (texts.TryGetValue(pageIndex, out DjVuPageText? text)) {
                 page = encoder.SetPageText(page, text, encodeOptions);
                 progress?.Report(new ArchiveProgress(
@@ -105,7 +102,7 @@ public static class ArchiveTextLayerWriter {
             requireOutline: false,
             cancellationToken,
             info.ExternalBookmarks);
-        AtomicFile.WriteAllBytes(archivePath, writeResult.Document);
+        AtomicFile.WriteAllBytesAllowLocked(archivePath, writeResult.Document);
         return new ArchiveTextLayerWriteResult(ordered.Length, writeResult.Warnings);
     }
 }

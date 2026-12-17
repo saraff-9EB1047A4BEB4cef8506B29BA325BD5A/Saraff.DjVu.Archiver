@@ -44,9 +44,6 @@ public static class ArchiveOcrService {
         TesseractOcrEngine.EnsureLanguages(tessdataPath, options.Language);
 
         ArchiveInfo info = ArchiveInspector.Read(archivePath);
-        if (info.IsIndirect) {
-            throw new NotSupportedException("OCR косвенных документов не поддерживается.");
-        }
         IReadOnlyList<int> pageIndexes = ResolvePages(info.Tree, options.NodePath, options.PageIndices);
         if (pageIndexes.Count == 0) {
             throw new InvalidOperationException("Не выбрано ни одной страницы для OCR.");
@@ -59,7 +56,7 @@ public static class ArchiveOcrService {
             "dvfolio-ocr-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
         try {
-            using (DjVuDocument document = DjVuDocument.Open(archivePath)) {
+            using (DjVuDocument document = DocumentAccess.Open(archivePath)) {
                 int processed = 0;
                 foreach (int pageIndex in pageIndexes) {
                     cancellationToken.ThrowIfCancellationRequested();

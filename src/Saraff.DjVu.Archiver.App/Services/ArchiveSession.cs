@@ -480,7 +480,7 @@ internal sealed class ArchiveSession {
             ?? throw new InvalidOperationException("Архив не открыт.");
         return Task.Run<Bitmap>(() => {
             cancellationToken.ThrowIfCancellationRequested();
-            using DjVuDocument document = DjVuDocument.Open(info.Path);
+            using DjVuDocument document = DocumentAccess.Open(info.Path);
             DjVuBitmap bitmap = document.RenderPage(pageIndex, new DjVuRenderOptions {
                 PixelFormat = DjVuPixelFormat.Rgb24,
                 Timeout = TimeSpan.FromSeconds(30),
@@ -500,7 +500,7 @@ internal sealed class ArchiveSession {
             ?? throw new InvalidOperationException("Архив не открыт.");
         return Task.Run<Bitmap?>(() => {
             cancellationToken.ThrowIfCancellationRequested();
-            using DjVuDocument document = DjVuDocument.Open(info.Path);
+            using DjVuDocument document = DocumentAccess.Open(info.Path);
             var options = new DjVuRenderOptions {
                 PixelFormat = DjVuPixelFormat.Rgb24,
                 ThumbnailSize = maxSize,

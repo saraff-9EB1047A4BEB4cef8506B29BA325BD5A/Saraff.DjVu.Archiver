@@ -41,7 +41,7 @@ public static class SkiaPdfExporter {
             throw new InvalidOperationException("Не выбрано ни одной страницы для экспорта в PDF.");
         }
 
-        using DjVuDocument document = DjVuDocument.Open(archivePath);
+        using DjVuDocument document = DocumentAccess.Open(archivePath);
         if (includeOutline) {
             IReadOnlyList<PdfOutlineEntry> outline = BuildOutline(archive, pageIndexes);
             if (outline.Count != 0) {

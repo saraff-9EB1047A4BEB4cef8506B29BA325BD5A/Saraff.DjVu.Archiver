@@ -126,12 +126,13 @@ public static class ArchiveExtractor {
         IProgress<ArchiveProgress>? progress) {
 
         var encoder = new DjVuEncoder(encoderOptions ?? DjVuEnvironment.CreateEncoderOptions());
+        string sourcePath = info.IsIndirect ? DocumentAccess.GetReadPath(info.Path) : info.Path;
         var warnings = new List<string>();
         int count = 0;
         foreach (ExtractionItem item in plan.Items) {
             cancellationToken.ThrowIfCancellationRequested();
             byte[] page = encoder.ExtractPage(
-                info.Path,
+                sourcePath,
                 item.Page.PageIndex,
                 new DjVuEncodeOptions { CancellationToken = cancellationToken });
             AtomicFile.WriteAllBytes(item.FullOutputPath, page);
@@ -150,7 +151,7 @@ public static class ArchiveExtractor {
 
         var warnings = new List<string>();
         int count = 0;
-        using DjVuDocument document = DjVuDocument.Open(info.Path);
+        using DjVuDocument document = DocumentAccess.Open(info.Path);
         foreach (ExtractionItem item in plan.Items) {
             cancellationToken.ThrowIfCancellationRequested();
             DjVuBitmap bitmap = document.RenderPage(item.Page.PageIndex, new DjVuRenderOptions {
@@ -176,7 +177,7 @@ public static class ArchiveExtractor {
         DjVuToTiffOptions options = tiffOptions ?? new DjVuToTiffOptions();
         var warnings = new List<string>();
         int count = 0;
-        using DjVuDocument document = DjVuDocument.Open(info.Path);
+        using DjVuDocument document = DocumentAccess.Open(info.Path);
         var converter = new DjVuToTiffConverter(options);
         foreach (ExtractionItem item in plan.Items) {
             cancellationToken.ThrowIfCancellationRequested();

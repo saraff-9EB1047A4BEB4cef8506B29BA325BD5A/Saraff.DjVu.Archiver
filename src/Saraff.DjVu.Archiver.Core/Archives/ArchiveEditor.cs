@@ -537,19 +537,15 @@ public static class ArchiveEditor {
         IProgress<ArchiveProgress>? progress = null) {
 
         ArchiveInfo info = ArchiveInspector.Read(archivePath);
-        if (info.IsIndirect) {
-            throw new NotSupportedException(
-                "Editing indirect DjVu documents is not supported in this milestone.");
-        }
-
         var encoder = new DjVuEncoder(options.EncoderOptions);
+        string sourcePath = info.IsIndirect ? DocumentAccess.GetReadPath(info.Path) : info.Path;
         var pages = new Dictionary<ArchivePage, byte[]>();
         int loaded = 0;
         int total = info.PageCount;
         foreach (ArchivePage page in info.Tree.EnumeratePages()) {
             cancellationToken.ThrowIfCancellationRequested();
             pages[page] = encoder.ExtractPage(
-                info.Path,
+                sourcePath,
                 page.PageIndex,
                 new DjVuEncodeOptions { CancellationToken = cancellationToken });
             loaded++;
@@ -590,7 +586,7 @@ public static class ArchiveEditor {
             options.RequireOutline,
             cancellationToken,
             RemapPreservedBookmarks(context, ordered));
-        AtomicFile.WriteAllBytes(archivePath, writeResult.Document);
+        AtomicFile.WriteAllBytesAllowLocked(archivePath, writeResult.Document);
         return new ArchiveEditResult(
             Path.GetFullPath(archivePath),
             pages.Count,

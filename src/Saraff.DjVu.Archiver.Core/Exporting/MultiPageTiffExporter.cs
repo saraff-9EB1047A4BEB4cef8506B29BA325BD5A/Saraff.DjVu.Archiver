@@ -52,7 +52,7 @@ public static class MultiPageTiffExporter {
                 $"Выбрано {pageIndexes.Count} страниц, что больше максимума {ushort.MaxValue} для тега TIFF PageNumber.");
         }
 
-        using DjVuDocument document = DjVuDocument.Open(archivePath);
+        using DjVuDocument document = DocumentAccess.Open(archivePath);
         using TiffWriter writer = TiffWriter.Create(output, new TiffWriterOptions {
             LeaveOpen = true,
             ByteOrder = options.BigEndian ? TiffByteOrder.BigEndian : TiffByteOrder.LittleEndian,

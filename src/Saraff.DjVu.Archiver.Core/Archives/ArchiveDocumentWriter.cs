@@ -61,16 +61,7 @@ public static class ArchiveDocumentWriter {
         }
 
         string manifest = ArchiveManifestSerializer.Serialize(tree);
-        if (documentMetadata != null) {
-            foreach (KeyValuePair<string, string> item in documentMetadata) {
-                if (string.Equals(item.Key, ArchiveManifestSerializer.TreeMetadataKey, StringComparison.Ordinal)
-                    || string.Equals(item.Key, ArchiveManifestSerializer.PagePathMetadataKey, StringComparison.Ordinal)) {
-                    continue;
-                }
-                pageMetadata[0][item.Key] = item.Value;
-            }
-        }
-
+        ApplyDocumentMetadata(pageMetadata, documentMetadata);
         int index = 0;
         foreach (ArchivePage page in tree.EnumeratePages()) {
             cancellationToken.ThrowIfCancellationRequested();
@@ -99,5 +90,21 @@ public static class ArchiveDocumentWriter {
         }
 
         return new ArchiveWriteResult(document, warnings);
+    }
+
+    private static void ApplyDocumentMetadata(
+        List<Dictionary<string, string>> pageMetadata,
+        IReadOnlyDictionary<string, string>? documentMetadata) {
+
+        if (documentMetadata == null) {
+            return;
+        }
+        foreach (KeyValuePair<string, string> item in documentMetadata) {
+            if (string.Equals(item.Key, ArchiveManifestSerializer.TreeMetadataKey, StringComparison.Ordinal)
+                || string.Equals(item.Key, ArchiveManifestSerializer.PagePathMetadataKey, StringComparison.Ordinal)) {
+                continue;
+            }
+            pageMetadata[0][item.Key] = item.Value;
+        }
     }
 }
