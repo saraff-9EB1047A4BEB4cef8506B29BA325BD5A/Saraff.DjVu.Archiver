@@ -310,14 +310,14 @@ public partial class MainWindow : Window {
     }
 
     private void PreviewZoom_Changed(object? sender, SelectionChangedEventArgs e) {
-        if (this._updatingPreviewZoom) {
+        if (this._updatingPreviewZoom || sender is not ComboBox zoomBox) {
             return;
         }
-        if (!ReferenceEquals(this.PreviewZoom.SelectedItem, this._customPreviewZoomItem)) {
+        if (!ReferenceEquals(zoomBox.SelectedItem, this._customPreviewZoomItem)) {
             this.RemoveCustomPreviewZoomItem();
         }
         if (this.DataContext is MainWindowViewModel
-            && sender is ComboBox { SelectedItem: ComboBoxItem { Tag: "page" or "width" } }) {
+            && zoomBox.SelectedItem is ComboBoxItem { Tag: "page" or "width" }) {
             this.PreviewScroll.Offset = default;
         }
         this.UpdatePreviewSize();
