@@ -177,10 +177,90 @@ public static class DocumentAccess {
         uint dwFlags);
 
     /// <summary>
-    /// Opens a document for reading, bypassing stale indirect-file handles on Windows.
+    /// Opens a document for reading, bypassing stale indirect-file caches.
     /// </summary>
     public static DjVuDocument Open(string path) {
-        return DjVuDocument.Open(GetReadPath(path));
+        if (path == null) {
+            throw new ArgumentNullException(nameof(path));
+        }
+        if (OperatingSystem.IsWindows()) {
+            return DjVuDocument.Open(GetReadPath(path));
+        }
+        string readPath = GetReadPath(path);
+        if (IsIndirectDocument(readPath)) {
+            string? aliasPath = TryCreateReadAlias(readPath);
+            if (aliasPath != null) {
+                try {
+                    return DjVuDocument.Open(aliasPath);
+                } finally {
+                    TryDeleteFile(aliasPath);
+                }
+            }
+        }
+        return DjVuDocument.Open(readPath);
+    }
+
+    /// <summary>
+    /// Runs an operation with a read path that avoids stale indirect-file caches.
+    /// </summary>
+    public static void WithReadPath(string path, Action<string> action) {
+        if (action == null) {
+            throw new ArgumentNullException(nameof(action));
+        }
+        WithReadPath(path, resolved => {
+            action(resolved);
+            return 0;
+        });
+    }
+
+    /// <summary>
+    /// Runs an operation with a read path that avoids stale indirect-file caches.
+    /// </summary>
+    public static T WithReadPath<T>(string path, Func<string, T> action) {
+        if (path == null) {
+            throw new ArgumentNullException(nameof(path));
+        }
+        if (action == null) {
+            throw new ArgumentNullException(nameof(action));
+        }
+        string readPath = GetReadPath(path);
+        if (!OperatingSystem.IsWindows() && IsIndirectDocument(readPath)) {
+            string? aliasPath = TryCreateReadAlias(readPath);
+            if (aliasPath != null) {
+                try {
+                    return action(aliasPath);
+                } finally {
+                    TryDeleteFile(aliasPath);
+                }
+            }
+        }
+        return action(readPath);
+    }
+
+    private static string? TryCreateReadAlias(string fullPath) {
+        string? directory = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrEmpty(directory)) {
+            return null;
+        }
+        string aliasPath = Path.Combine(
+            directory,
+            ".dvfolio-read-" + Guid.NewGuid().ToString("N") + Path.GetExtension(fullPath));
+        try {
+            File.Copy(fullPath, aliasPath, overwrite: false);
+            return aliasPath;
+        } catch (IOException) {
+            return null;
+        } catch (UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
+    private static void TryDeleteFile(string path) {
+        try {
+            File.Delete(path);
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
+        }
     }
 
     /// <summary>

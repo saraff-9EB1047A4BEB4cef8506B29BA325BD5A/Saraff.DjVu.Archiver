@@ -126,19 +126,20 @@ public static class ArchiveExtractor {
         IProgress<ArchiveProgress>? progress) {
 
         var encoder = new DjVuEncoder(encoderOptions ?? DjVuEnvironment.CreateEncoderOptions());
-        string sourcePath = info.IsIndirect ? DocumentAccess.GetReadPath(info.Path) : info.Path;
         var warnings = new List<string>();
         int count = 0;
-        foreach (ExtractionItem item in plan.Items) {
-            cancellationToken.ThrowIfCancellationRequested();
-            byte[] page = encoder.ExtractPage(
-                sourcePath,
-                item.Page.PageIndex,
-                new DjVuEncodeOptions { CancellationToken = cancellationToken });
-            AtomicFile.WriteAllBytes(item.FullOutputPath, page);
-            count++;
-            progress?.Report(new ArchiveProgress("extract", count, plan.Items.Count, item.RelativeOutputPath));
-        }
+        DocumentAccess.WithReadPath(info.Path, sourcePath => {
+            foreach (ExtractionItem item in plan.Items) {
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] page = encoder.ExtractPage(
+                    sourcePath,
+                    item.Page.PageIndex,
+                    new DjVuEncodeOptions { CancellationToken = cancellationToken });
+                AtomicFile.WriteAllBytes(item.FullOutputPath, page);
+                count++;
+                progress?.Report(new ArchiveProgress("extract", count, plan.Items.Count, item.RelativeOutputPath));
+            }
+        });
         return new ArchiveExtractionResult(count, warnings);
     }
 

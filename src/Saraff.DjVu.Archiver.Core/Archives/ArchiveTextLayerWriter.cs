@@ -74,21 +74,22 @@ public static class ArchiveTextLayerWriter {
                 + "или DjVuLibre CLI (djvused + djvm). Установите shim или утилиты DjVuLibre.");
         }
 
-        string sourcePath = info.IsIndirect ? DocumentAccess.GetReadPath(archivePath) : archivePath;
         var pageBytes = new List<byte[]>(info.PageCount);
-        for (int pageIndex = 0; pageIndex < info.PageCount; pageIndex++) {
-            cancellationToken.ThrowIfCancellationRequested();
-            byte[] page = encoder.ExtractPage(sourcePath, pageIndex, encodeOptions);
-            if (texts.TryGetValue(pageIndex, out DjVuPageText? text)) {
-                page = encoder.SetPageText(page, text, encodeOptions);
-                progress?.Report(new ArchiveProgress(
-                    "text",
-                    pageIndex + 1,
-                    info.PageCount,
-                    "Страница " + (pageIndex + 1)));
+        DocumentAccess.WithReadPath(info.Path, sourcePath => {
+            for (int pageIndex = 0; pageIndex < info.PageCount; pageIndex++) {
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] page = encoder.ExtractPage(sourcePath, pageIndex, encodeOptions);
+                if (texts.TryGetValue(pageIndex, out DjVuPageText? text)) {
+                    page = encoder.SetPageText(page, text, encodeOptions);
+                    progress?.Report(new ArchiveProgress(
+                        "text",
+                        pageIndex + 1,
+                        info.PageCount,
+                        "Страница " + (pageIndex + 1)));
+                }
+                pageBytes.Add(page);
             }
-            pageBytes.Add(page);
-        }
+        });
 
         byte[] document = info.PageCount == 1
             ? pageBytes[0]

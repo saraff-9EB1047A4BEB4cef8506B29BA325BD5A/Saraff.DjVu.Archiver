@@ -538,19 +538,20 @@ public static class ArchiveEditor {
 
         ArchiveInfo info = ArchiveInspector.Read(archivePath);
         var encoder = new DjVuEncoder(options.EncoderOptions);
-        string sourcePath = info.IsIndirect ? DocumentAccess.GetReadPath(info.Path) : info.Path;
         var pages = new Dictionary<ArchivePage, byte[]>();
         int loaded = 0;
         int total = info.PageCount;
-        foreach (ArchivePage page in info.Tree.EnumeratePages()) {
-            cancellationToken.ThrowIfCancellationRequested();
-            pages[page] = encoder.ExtractPage(
-                sourcePath,
-                page.PageIndex,
-                new DjVuEncodeOptions { CancellationToken = cancellationToken });
-            loaded++;
-            progress?.Report(new ArchiveProgress("read", loaded, total, page.Path));
-        }
+        DocumentAccess.WithReadPath(info.Path, sourcePath => {
+            foreach (ArchivePage page in info.Tree.EnumeratePages()) {
+                cancellationToken.ThrowIfCancellationRequested();
+                pages[page] = encoder.ExtractPage(
+                    sourcePath,
+                    page.PageIndex,
+                    new DjVuEncodeOptions { CancellationToken = cancellationToken });
+                loaded++;
+                progress?.Report(new ArchiveProgress("read", loaded, total, page.Path));
+            }
+        });
         return new EditContext(info, encoder, pages);
     }
 
