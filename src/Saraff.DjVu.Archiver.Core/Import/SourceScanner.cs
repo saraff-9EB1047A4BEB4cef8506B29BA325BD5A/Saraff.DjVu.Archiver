@@ -122,7 +122,22 @@ public static class SourceScanner {
             }
         }
 
-        result.Sort((left, right) => NaturalStringComparer.Instance.Compare(left.RelativePath, right.RelativePath));
+        Comparison<SourceFile> comparison = request.SortOrder switch {
+            ImportSortOrder.Date => (left, right) => {
+                int byDate = left.LastWriteTimeUtc.CompareTo(right.LastWriteTimeUtc);
+                return byDate != 0
+                    ? byDate
+                    : NaturalStringComparer.Instance.Compare(left.RelativePath, right.RelativePath);
+            },
+            ImportSortOrder.Size => (left, right) => {
+                int bySize = left.Length.CompareTo(right.Length);
+                return bySize != 0
+                    ? bySize
+                    : NaturalStringComparer.Instance.Compare(left.RelativePath, right.RelativePath);
+            },
+            _ => (left, right) => NaturalStringComparer.Instance.Compare(left.RelativePath, right.RelativePath),
+        };
+        result.Sort(comparison);
         return new ScanResult(result, skipped, commonRoot, rootName);
     }
 

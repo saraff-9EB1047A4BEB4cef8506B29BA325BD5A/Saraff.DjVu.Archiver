@@ -102,7 +102,7 @@ public static class MultiPageTiffExporter {
                     throw new ArgumentOutOfRangeException(nameof(pageIndices));
                 }
             }
-            return pageIndices.Distinct().OrderBy(index => index).ToArray();
+            return pageIndices.Distinct().ToArray();
         }
         if (!string.IsNullOrWhiteSpace(nodePath)) {
             ArchiveNode? node = tree.FindNode(nodePath!);

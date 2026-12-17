@@ -228,12 +228,39 @@ public static class ExtractionPlanner {
             if (!extension.StartsWith(".", StringComparison.Ordinal)) {
                 extension = "." + extension;
             }
-            string directory = Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? "";
-            string name = Path.GetFileNameWithoutExtension(relative);
-            relative = string.IsNullOrEmpty(directory) ? name + extension : directory + "/" + name + extension;
+            string originalExtension = Path.GetExtension(relative);
+            if (request.KeepExtension
+                && originalExtension.Length != 0
+                && IsSameFormat(originalExtension, extension)) {
+                string directory = Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? "";
+                string name = Path.GetFileNameWithoutExtension(relative);
+                relative = string.IsNullOrEmpty(directory)
+                    ? name + originalExtension
+                    : directory + "/" + name + originalExtension;
+            } else {
+                string directory = Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? "";
+                string name = Path.GetFileNameWithoutExtension(relative);
+                relative = string.IsNullOrEmpty(directory)
+                    ? name + extension
+                    : directory + "/" + name + extension;
+            }
         }
 
         return relative;
+    }
+
+    private static bool IsSameFormat(string left, string right) {
+        return string.Equals(NormalizeFormatExtension(left), NormalizeFormatExtension(right), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeFormatExtension(string extension) {
+        string normalized = extension.TrimStart('.').ToLowerInvariant();
+        return normalized switch {
+            "jpeg" => "jpg",
+            "tiff" => "tif",
+            "djv" => "djvu",
+            _ => normalized,
+        };
     }
 
     private static string ApplyPattern(string pattern, ArchivePage page, string relative) {

@@ -85,7 +85,7 @@ public static class ImportPlanner {
             page.SourceModifiedUtc = file.LastWriteTimeUtc;
         }
 
-        SortTree(tree.Root);
+        SortTree(tree.Root, request.SortOrder);
         tree.RefreshPageIndices();
         tree.Validate(allowEmptyFolders: false);
 
@@ -298,6 +298,8 @@ public static class ImportPlanner {
             Recursive = request.Recursive,
             IncludeRootFolder = false,
             PreserveHierarchy = false,
+            SortOrder = request.SortOrder,
+            NoReencode = request.NoReencode,
         };
         foreach (string source in request.Sources) {
             copy.Sources.Add(source);
@@ -379,12 +381,54 @@ public static class ImportPlanner {
         return folder.Children.Any(child => string.Equals(child.Name, name, StringComparison.Ordinal));
     }
 
-    private static void SortTree(ArchiveFolder folder) {
-        folder.SortChildren();
-        foreach (ArchiveNode child in folder.Children) {
-            if (child is ArchiveFolder nested) {
-                SortTree(nested);
+    private static void SortTree(ArchiveFolder folder, ImportSortOrder sortOrder) {
+        if (sortOrder == ImportSortOrder.Natural) {
+            folder.SortChildren();
+        } else {
+            var children = folder.Children.ToList();
+            children.Sort((left, right) => {
+                int kind = left.Kind.CompareTo(right.Kind);
+                if (kind != 0) {
+                    return kind;
+                }
+                if (left is ArchivePage leftPage && right is ArchivePage rightPage) {
+                    int primary = sortOrder switch {
+                        ImportSortOrder.Date => CompareNullable(
+                            leftPage.SourceModifiedUtc,
+                            rightPage.SourceModifiedUtc),
+                        ImportSortOrder.Size => CompareNullable(
+                            leftPage.SourceSize,
+                            rightPage.SourceSize),
+                        _ => 0,
+                    };
+                    if (primary != 0) {
+                        return primary;
+                    }
+                }
+                return NaturalStringComparer.Instance.Compare(left.Name, right.Name);
+            });
+            foreach (ArchiveNode child in children) {
+                folder.Remove(child);
+            }
+            foreach (ArchiveNode child in children) {
+                folder.Add(child);
             }
         }
+        foreach (ArchiveNode child in folder.Children) {
+            if (child is ArchiveFolder nested) {
+                SortTree(nested, sortOrder);
+            }
+        }
+    }
+
+    private static int CompareNullable<T>(T? left, T? right)
+        where T : struct, IComparable<T> {
+        if (left.HasValue && right.HasValue) {
+            return left.Value.CompareTo(right.Value);
+        }
+        if (left.HasValue) {
+            return -1;
+        }
+        return right.HasValue ? 1 : 0;
     }
 }

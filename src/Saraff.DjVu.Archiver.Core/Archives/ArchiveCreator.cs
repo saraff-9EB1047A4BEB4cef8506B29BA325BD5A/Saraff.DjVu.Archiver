@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Saraff.DjVu;
 using Saraff.DjVu.Tiff;
 using Saraff.DjVu.Archiver.Import;
@@ -35,6 +36,31 @@ public sealed class ArchiveCreationOptions {
     /// Gets or sets a value indicating whether an existing output file may be replaced.
     /// </summary>
     public bool AllowOverwrite { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets an optional root directory for temporary files.
+    /// </summary>
+    public string? TempDirectory { get; set; }
+
+    /// <summary>
+    /// Gets or sets how imported subtrees are merged into existing folders.
+    /// </summary>
+    public ArchiveMergePolicy MergePolicy { get; set; } = ArchiveMergePolicy.Suffix;
+
+    /// <summary>
+    /// Gets or sets the maximum number of documents processed in parallel in a batch.
+    /// </summary>
+    public int MaxDegreeOfParallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether imported DjVu pages are copied without re-encoding.
+    /// </summary>
+    public bool NoReencode { get; set; }
+
+    /// <summary>
+    /// Gets or sets the source ordering used when adding pages.
+    /// </summary>
+    public ImportSortOrder SortOrder { get; set; } = ImportSortOrder.Natural;
 
     /// <summary>
     /// Decides whether to skip an image that could not be decoded. Returning false cancels creation.
@@ -163,8 +189,13 @@ public static class ArchiveCreator {
         }
         var warnings = new List<string>();
         var encoder = new DjVuEncoder(options.EncoderOptions);
+        bool noReencode = options.NoReencode || plan.Request.NoReencode;
+        string tempRoot = string.IsNullOrWhiteSpace(options.TempDirectory)
+            ? Path.GetTempPath()
+            : Path.GetFullPath(options.TempDirectory!);
+        Directory.CreateDirectory(tempRoot);
         string tempDirectory = Path.Combine(
-            Path.GetTempPath(),
+            tempRoot,
             "dvfolio-create-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
 
@@ -174,6 +205,27 @@ public static class ArchiveCreator {
             int sourceNumber = 0;
             foreach (SourceFile source in plan.Files) {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (DjVuPageSource.IsDjVu(source.FullPath)) {
+                    byte[][] rawPages = DjVuPageSource.ReadPages(
+                        source.FullPath,
+                        encoder,
+                        options.EncodeOptions,
+                        noReencode,
+                        cancellationToken);
+                    if (rawPages.Length == 0) {
+                        throw new InvalidDataException(
+                            "The DjVu source contains no pages: " + source.FullPath);
+                    }
+                    conversions.Add(new SourceConversion(
+                        source,
+                        null,
+                        rawPages.Length,
+                        rawPages.Length == 1 ? rawPages[0] : null,
+                        rawPages));
+                    sourceNumber++;
+                    progress?.Report(new ArchiveProgress("encode", sourceNumber, plan.Files.Count, source.Name));
+                    continue;
+                }
                 if (!IsTiff(source.FullPath)) {
                     try {
                         byte[] pageBytes = ImagePageEncoder.EncodeFile(
@@ -253,7 +305,13 @@ public static class ArchiveCreator {
 
             var pageMap = new Dictionary<ArchivePage, SourcePageLink>();
             foreach ((ArchivePage page, SourceConversion conversion) in plannedPages) {
-                if (conversion.PageCount == 1) {
+                if (conversion.DirectPages != null) {
+                    if (conversion.DirectPages.Count == 1) {
+                        pageMap[page] = new SourcePageLink(null, 0, conversion.DirectPages[0]);
+                    } else {
+                        ExpandDirectPage(page, conversion, pageMap);
+                    }
+                } else if (conversion.PageCount == 1) {
                     pageMap[page] = new SourcePageLink(conversion.TempPath, 0, conversion.SinglePageBytes);
                 } else {
                     ExpandPage(page, conversion, pageMap);
@@ -322,13 +380,16 @@ public static class ArchiveCreator {
         options ??= new ArchiveCreationOptions();
         string fullOutputDirectory = Path.GetFullPath(outputDirectory);
         Directory.CreateDirectory(fullOutputDirectory);
-        var documents = new List<ArchiveBatchItemResult>(batch.Documents.Count);
+        var results = new ArchiveBatchItemResult?[batch.Documents.Count];
+        var warningsByDocument = new List<string>?[batch.Documents.Count];
+        var skippedByDocument = new int[batch.Documents.Count];
         var createdFiles = new List<string>();
         var backups = new List<(string OutputPath, string BackupPath)>();
-        var warnings = new List<string>();
-        int skippedSources = 0;
+        var sync = new object();
+        int degree = Math.Max(1, options.MaxDegreeOfParallelism);
         try {
-            foreach (ImportDocumentPlan document in batch.Documents) {
+            void ProcessDocument(int index) {
+                ImportDocumentPlan document = batch.Documents[index];
                 cancellationToken.ThrowIfCancellationRequested();
                 string outputPath = batch.ResolveOutputPath(fullOutputDirectory, document);
                 bool existed = File.Exists(outputPath);
@@ -342,7 +403,9 @@ public static class ArchiveCreator {
                 if (existed) {
                     backup = outputPath + "." + Guid.NewGuid().ToString("N") + ".bak";
                     File.Copy(outputPath, backup, overwrite: false);
-                    backups.Add((outputPath, backup));
+                    lock (sync) {
+                        backups.Add((outputPath, backup));
+                    }
                 }
                 ArchiveCreationResult result = CreateCore(
                     document.Plan,
@@ -353,20 +416,43 @@ public static class ArchiveCreator {
                     allowOverwrite,
                     skipEmptyDocument: true);
                 if (result.PageCount == 0) {
-                    skippedSources += result.SkippedSourceCount;
-                    warnings.AddRange(result.Warnings);
+                    skippedByDocument[index] = result.SkippedSourceCount;
+                    warningsByDocument[index] = result.Warnings.ToList();
                     if (backup != null) {
-                        backups.RemoveAll(item => string.Equals(item.BackupPath, backup, StringComparison.Ordinal));
+                        lock (sync) {
+                            backups.RemoveAll(item => string.Equals(item.BackupPath, backup, StringComparison.Ordinal));
+                        }
                         TryDelete(backup);
                     }
-                    continue;
+                    return;
                 }
-                documents.Add(new ArchiveBatchItemResult(document.RelativeOutputPath, result));
+                results[index] = new ArchiveBatchItemResult(document.RelativeOutputPath, result);
                 if (!existed) {
-                    createdFiles.Add(outputPath);
+                    lock (sync) {
+                        createdFiles.Add(outputPath);
+                    }
                 }
             }
+
+            if (degree <= 1 || batch.Documents.Count <= 1) {
+                for (int index = 0; index < batch.Documents.Count; index++) {
+                    ProcessDocument(index);
+                }
+            } else {
+                Parallel.For(
+                    0,
+                    batch.Documents.Count,
+                    new ParallelOptions {
+                        MaxDegreeOfParallelism = degree,
+                        CancellationToken = cancellationToken,
+                    },
+                    ProcessDocument);
+            }
         } catch (Exception exception) {
+            Exception effective = exception is AggregateException aggregate
+                && aggregate.Flatten().InnerExceptions.Count != 0
+                    ? aggregate.Flatten().InnerExceptions[0]
+                    : exception;
             foreach (string created in createdFiles) {
                 TryDelete(created);
             }
@@ -383,13 +469,28 @@ public static class ArchiveCreator {
             }
             if (rollbackErrors.Count != 0) {
                 throw new IOException(
-                    exception.Message + Environment.NewLine + string.Join(Environment.NewLine, rollbackErrors),
-                    exception);
+                    effective.Message + Environment.NewLine + string.Join(Environment.NewLine, rollbackErrors),
+                    effective);
+            }
+            if (!ReferenceEquals(effective, exception)) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(effective).Throw();
             }
             throw;
         }
         foreach ((_, string backup) in backups) {
             TryDelete(backup);
+        }
+        var documents = new List<ArchiveBatchItemResult>(batch.Documents.Count);
+        var warnings = new List<string>();
+        int skippedSources = 0;
+        for (int index = 0; index < batch.Documents.Count; index++) {
+            if (results[index] != null) {
+                documents.Add(results[index]!);
+            }
+            if (warningsByDocument[index] != null) {
+                warnings.AddRange(warningsByDocument[index]!);
+            }
+            skippedSources += skippedByDocument[index];
         }
         return new ArchiveBatchCreationResult(documents, skippedSources, warnings);
     }
@@ -470,6 +571,43 @@ public static class ArchiveCreator {
         }
     }
 
+    private static void ExpandDirectPage(
+        ArchivePage page,
+        SourceConversion conversion,
+        Dictionary<ArchivePage, SourcePageLink> pageMap) {
+
+        ArchiveFolder parent = page.Parent
+            ?? throw new InvalidOperationException("A page must have a parent folder.");
+        int index = parent.Children.ToList().IndexOf(page);
+        if (index < 0) {
+            throw new InvalidOperationException("The page is not in its parent folder.");
+        }
+        parent.Remove(page);
+
+        string baseName = Path.GetFileNameWithoutExtension(page.Name);
+        string extension = Path.GetExtension(page.Name);
+        string originalDirectory = Path.GetDirectoryName(page.OriginalPath)?.Replace('\\', '/') ?? "";
+        string originalBase = Path.GetFileNameWithoutExtension(page.OriginalPath);
+        string originalExtension = Path.GetExtension(page.OriginalPath);
+
+        for (int i = 0; i < conversion.DirectPages!.Count; i++) {
+            string name = i == 0
+                ? page.Name
+                : baseName + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + extension;
+            string original = i == 0
+                ? page.OriginalPath
+                : (string.IsNullOrEmpty(originalDirectory)
+                    ? originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension
+                    : originalDirectory + "/" + originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension);
+            var expanded = new ArchivePage(name, original) {
+                SourceSize = page.SourceSize,
+                SourceModifiedUtc = page.SourceModifiedUtc,
+            };
+            parent.Insert(index + i, expanded);
+            pageMap[expanded] = new SourcePageLink(null, i, conversion.DirectPages[i]) { PageCount = conversion.DirectPages.Count };
+        }
+    }
+
     private static bool IsTiff(string path) {
         string extension = Path.GetExtension(path);
         return string.Equals(extension, ".tif", StringComparison.OrdinalIgnoreCase)
@@ -547,7 +685,8 @@ public static class ArchiveCreator {
         SourceFile File,
         string? TempPath,
         int PageCount,
-        byte[]? SinglePageBytes);
+        byte[]? SinglePageBytes,
+        IReadOnlyList<byte[]>? DirectPages = null);
 
     private sealed record SourcePageLink(
         string? TempPath,

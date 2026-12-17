@@ -85,11 +85,18 @@ dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- extract out.djvu
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- profiles list
 ```
 
-Доступны также `plan create|extract` (предпросмотр без записи), `mkdir`,
-`rename`, `move`, `rm`, `ocr`, `export-pdf`, `export-tiff`, `scan`,
-`integrate`, `version` и `help`. Пути при извлечении восстанавливаются по
-умолчанию; отключает это опция `--no-restore-paths`, а `--dry-run` показывает
-план извлечения без создания файлов.
+Доступны также `info` и `test` (проверка архива), `plan create|extract`
+(предпросмотр без записи), `mkdir`, `rename`, `move`, `rm`, `ocr`,
+`export-pdf`, `export-tiff`, `scan`, `integrate`, `version` и `help`.
+Пути при извлечении восстанавливаются по умолчанию; отключает это опция
+`--no-restore-paths`, а `--dry-run` показывает план извлечения без создания
+файлов (поддерживается только у `plan` и `extract`). Дополнительно:
+`--sort name|date|size`, `--no-reencode` (прямое копирование страниц
+`.djvu` из контейнера, где это возможно), `--multipage` и `--sidecar` для
+извлечения, `--keep-extension`, `--merge-policy merge|replace|suffix` для
+добавления папок; общие опции (применяются в командах, где есть
+соответствующая операция): `--jobs`, `--temp`, `--log`, `--progress`,
+`--yes`, `--backup`, `--quiet`, `--verbose`.
 
 Windows-сборка CLI (TwainAux):
 

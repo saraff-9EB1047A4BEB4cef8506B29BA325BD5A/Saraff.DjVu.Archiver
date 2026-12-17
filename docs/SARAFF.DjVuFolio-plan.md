@@ -347,9 +347,11 @@ scans.djvu
 - Обновление манифеста, оглавления и резервных путей — в том же плане
   изменений.
 
-Фактически в v1.5.1 добавление поддерживает изображения, многостраничный
-TIFF, PDF и результаты сканирования; импорт страниц из другого `.djvu` и
-режимы слияния папок не реализованы.
+Фактически добавление поддерживает изображения, многостраничный TIFF, PDF,
+результаты сканирования и другой `.djvu` (страницы копируются без
+перекодирования, опция `--no-reencode`). Для слияния поддерева с существующей
+папкой реализованы политики `merge` (объединить), `replace` (заменить) и
+`suffix` (добавить с суффиксом) — опция CLI `--merge-policy`.
 
 ### 5.4 Извлечение и восстановление путей
 
@@ -364,9 +366,11 @@ TIFF, PDF и результаты сканирования; импорт стр�
 Форматы:
 
 - отдельные TIFF/PNG/JPEG/BMP/WebP и страницы `.djvu` — реализовано;
-- многостраничный TIFF — отдельным экспортом (`export-tiff` / пункт UI
-  «Экспорт в многостраничный TIFF…»);
-- текст/метаданные/оглавление в TXT/JSON — не реализовано.
+- многостраничный TIFF — отдельным экспортом (`export-tiff`, `extract
+  --multipage` / пункт UI «Экспорт в многостраничный TIFF…»);
+- sidecar с метаданными, деревом и списком страниц JSON — `extract --sidecar`
+  (и `plan extract --sidecar` показывает путь);
+- текст/метаданные/оглавление в отдельных TXT — не реализовано.
 
 Восстановление путей:
 
@@ -376,8 +380,8 @@ TIFF, PDF и результаты сканирования; импорт стр�
 - расширение:
   - при совпадении формата — исходное;
   - при конвертации — расширение выбранного формата;
-  - опция `--keep-extension` (пока не реализована) сохраняет исходное
-    расширение только если формат совпадает;
+  - опция `--keep-extension` сохраняет исходное расширение только если
+    формат совпадает;
 - `--strip-root` — убрать корневую папку архива;
 - `--flat` — извлечь все файлы в одну папку;
 - если манифеста нет — путь берётся из `Saraff_Archiver_Path`; если нет и
@@ -452,11 +456,16 @@ dvfolio create <out.djvu> --pdf <input.pdf> [--pages 1-5,8] [--dpi N]
                                            [--password ...] [--no-pdf-text]
                                            [--profile auto] [--overwrite] [--json]
 
+dvfolio info <archive.djvu> [--json]
+dvfolio test <archive.djvu> [--json]
 dvfolio tree <archive.djvu> [--json]
 
 dvfolio add <archive.djvu> <sources...> [--at <folder>] [--before <page>]
                                         [--after <page>] [--profile auto]
-                                        [--dpi N] [--json]
+                                        [--dpi N] [--sort name|date|size]
+                                        [--no-reencode]
+                                        [--merge-policy merge|replace|suffix]
+                                        [--json]
 dvfolio add <archive.djvu> --pdf <input.pdf> [--at <folder>] [--pages ...]
                                            [--dpi N] [--password ...]
                                            [--no-pdf-text] [--json]
@@ -464,7 +473,8 @@ dvfolio add <archive.djvu> --pdf <input.pdf> [--at <folder>] [--pages ...]
 dvfolio extract <archive.djvu> --out <dir>
                                 [--format djvu|tiff|png|jpeg|bmp|webp]
                                 [--node <path>] [--pages 1-5,8]
-                                [--strip-root] [--flat] [--overwrite]
+                                [--strip-root] [--flat] [--keep-extension]
+                                [--multipage] [--sidecar] [--overwrite]
                                 [--pattern ...] [--dry-run] [--json]
 
 dvfolio export-pdf <archive.djvu> <out.pdf> [--node <path>] [--pages 1-5]
@@ -500,15 +510,19 @@ dvfolio version
 dvfolio help
 ```
 
-Запланировано, но ещё не реализовано:
+Реализовано:
 
-- команды `info` и `test` (проверка архива доступна в UI как «Проверить
-  архив»);
-- опции `--sort`, `--no-reencode`,
-  `--multipage`, `--sidecar`, `--keep-extension`;
-- общие опции `--jobs`, `--temp`, `--log`, `--progress`, `--yes`,
-  `--backup`, `--quiet`, `--verbose`;
-- `--dry-run` реализован только для `plan` и `extract`.
+- команды `info` (сведения об архиве) и `test` (проверка открытия и всех
+  страниц, как «Проверить архив» в UI);
+- опции `--sort name|date|size`, `--no-reencode` (импорт `.djvu` без
+  перекодирования), `--multipage` (многостраничный TIFF в `extract`),
+  `--sidecar` (JSON рядом с результатом извлечения), `--keep-extension`
+  (сохранять исходное расширение при совпадении формата), `--merge-policy`
+  для слияния папок (`merge|replace|suffix`);
+- общие опции `--jobs N` (параллельная пакетная сборка), `--temp <dir>`,
+  `--log <file>`, `--progress`, `--yes`, `--backup`, `--quiet`, `--verbose`;
+- `--dry-run` поддерживается только для `plan` и `extract`; другие команды
+  отклоняют его с кодом 2.
 
 Коды возврата:
 
@@ -1134,9 +1148,11 @@ PDF (оглавление — в закладки PDF).
 ```text
 dvfolio plan create|extract — предпросмотр плана импорта/извлечения
 dvfolio create      — создать архив из файлов/папок или PDF
+dvfolio info        — показать сведения об архиве
+dvfolio test        — проверить целостность архива и страниц
 dvfolio tree        — показать дерево документа
-dvfolio add         — добавить изображения/PDF в папку/позицию
-dvfolio extract     — извлечь страницы/поддерево
+dvfolio add         — добавить изображения/PDF/DjVu в папку/позицию
+dvfolio extract     — извлечь страницы/поддерево (включая multipage/sidecar)
 dvfolio export-pdf  — экспорт в PDF (с текстовым слоем или без)
 dvfolio export-tiff — экспорт в многостраничный TIFF
 dvfolio ocr         — распознать текст и записать текстовый слой
@@ -1152,8 +1168,10 @@ dvfolio version     — версия сборки (ProductVersion)
 dvfolio help        — справка
 ```
 
-Не реализованы из первоначального плана: `info`, `test` и общие опции
-`--jobs`/`--log`/`--progress`/`--backup`/`--quiet`/`--verbose` (см. §5.6).
+Общие опции `--jobs`, `--temp`, `--log`, `--progress`, `--yes`, `--backup`,
+`--quiet`, `--verbose` принимаются CLI; `--jobs`/`--temp` применяются в
+операциях создания, редактирования и сканирования, а `--log`/`--progress`/
+`--quiet`/`--verbose` — в журналировании и выводе (см. §5.6).
 
 ## 14. Структура репозитория
 
@@ -1343,9 +1361,10 @@ v1.5.1:
   операции автоматически сохраняют отложенные правки);
 - очередь заданий выполняет операции последовательно; пауза кооперативная
   (останавливает задание на ближайшем отчёте о прогрессе);
-- CLI: нет `info`, `test`, опций `--sort`, `--no-reencode`,
-  `--multipage`, `--sidecar`, `--jobs`, `--log`, `--progress`, `--backup`,
-  `--quiet`, `--verbose`; `--dry-run` только у `plan`/`extract`;
+- CLI: `info`, `test`, `--sort`, `--no-reencode`, `--multipage`, `--sidecar`,
+  `--keep-extension`, `--merge-policy` и общие опции `--jobs`, `--temp`,
+  `--log`, `--progress`, `--yes`, `--backup`, `--quiet`, `--verbose`
+  реализованы; `--dry-run` только у `plan`/`extract`;
 - автоматическими тестами не покрыты `TwainAuxScannerProvider`,
   `TwainXScannerProvider`, `ScanViewModel` и окна Avalonia (ручная
   проверка, в т.ч. на реальном TWAIN-оборудовании);
@@ -1436,8 +1455,8 @@ hosts/twain-aux/
 - [ ] Ручная проверка TWAIN (TwainAux net10/net8/net48, x64/x86; TwainX)
       на реальном оборудовании.
 - [ ] Перепаковать локальные `artifacts/` под v1.5.1.
-- [ ] Решить судьбу недостающих CLI-команд/опций (`info`, `test`, общие
-      опции) — реализовать или зафиксировать как non-goals.
+- [x] Решить судьбу недостающих CLI-команд/опций (`info`, `test`, общие
+      опции) — реализованы.
 - [x] Очередь заданий и пауза, undo/redo, горячие клавиши, поиск по имени,
       вкладки «Свойства»/«Оглавление»/«Журнал»; «Скопировать как CLI-команду».
 - [x] RU/EN-локализация UI (переключение языка в настройках).
@@ -1449,7 +1468,7 @@ hosts/twain-aux/
       сжатия и поворота; перенос метаданных PDF при импорте.
 - [x] Редактирование и OCR indirect-документов с сохранением структуры.
 - [x] Прямой редактор DjVu-контейнера без полного rebuild.
-- [ ] Импорт страниц из другого `.djvu` без перекодирования.
+- [x] Импорт страниц из другого `.djvu` без перекодирования.
 
 ### Отложено / вне рамок
 

@@ -20,6 +20,18 @@ public enum ImportMode {
 }
 
 /// <summary>
+/// Defines how scanned source files are ordered.
+/// </summary>
+public enum ImportSortOrder {
+    /// <summary>Natural order by relative path.</summary>
+    Natural,
+    /// <summary>Order by last modification time.</summary>
+    Date,
+    /// <summary>Order by file size.</summary>
+    Size,
+}
+
+/// <summary>
 /// Describes an import request.
 /// </summary>
 public sealed class ImportRequest {
@@ -55,12 +67,23 @@ public sealed class ImportRequest {
     public bool PreserveHierarchy { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets the source ordering.
+    /// </summary>
+    public ImportSortOrder SortOrder { get; set; } = ImportSortOrder.Natural;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether imported DjVu pages are copied without re-encoding.
+    /// </summary>
+    public bool NoReencode { get; set; }
+
+    /// <summary>
     /// Gets the accepted file extensions.
     /// </summary>
     public HashSet<string> Extensions { get; } = new(StringComparer.OrdinalIgnoreCase) {
         ".tif", ".tiff",
         ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif",
         ".pnm", ".pbm", ".pgm", ".ppm",
+        ".djvu", ".djv",
     };
 }
 

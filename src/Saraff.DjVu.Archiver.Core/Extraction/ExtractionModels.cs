@@ -60,6 +60,12 @@ public sealed class ExtractionRequest {
     public string? OutputExtension { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the original extension is kept
+    /// when it matches the target format.
+    /// </summary>
+    public bool KeepExtension { get; set; }
+
+    /// <summary>
     /// Gets or sets a callback that resolves an output path conflict with the source archive.
     /// </summary>
     public Func<ExtractionConflict, ExtractionConflictResolution>? ResolveConflict { get; set; }

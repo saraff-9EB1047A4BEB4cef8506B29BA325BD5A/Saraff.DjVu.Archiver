@@ -33,37 +33,196 @@ internal static class Program {
         WriteIndented = true,
     };
 
+    private static readonly object LogSync = new();
+    private static bool Verbose;
+    private static bool Quiet;
+    private static bool ProgressEnabled;
+    private static bool BackupEnabled;
+    private static string? LogPath;
+
     public static int Main(string[] args) {
+        ConfigureContext(args);
+        if (Quiet && Verbose) {
+            Console.Error.WriteLine("Опции --quiet и --verbose несовместимы.");
+            return 2;
+        }
         try {
-            return Run(args);
+            ValidateCommonOptions(args);
+        } catch (ArgumentException exception) {
+            Console.Error.WriteLine(exception.Message);
+            return 2;
+        }
+        if (Quiet && !HasOption(args, "--json")) {
+            Console.SetOut(TextWriter.Null);
+        }
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        try {
+            Log("start: " + FormatCommandForLog(args));
+            int code = Run(args);
+            if (Verbose) {
+                Console.Error.WriteLine(
+                    "[verbose] Завершено за " + stopwatch.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture) + " мс, код " + code);
+            }
+            Log("exit: " + code);
+            return code;
         } catch (OperationCanceledException) {
             Console.Error.WriteLine("Отменено.");
+            Log("canceled");
             return 4;
         } catch (ImportPlanException exception) {
             Console.Error.WriteLine(exception.Message);
             foreach (string detail in exception.Details) {
                 Console.Error.WriteLine("  " + detail);
             }
+            LogError(exception);
             return 5;
         } catch (ArchiveManifestException exception) {
             Console.Error.WriteLine(exception.Message);
+            LogError(exception);
             return 5;
         } catch (ArgumentException exception) {
             Console.Error.WriteLine(exception.Message);
+            LogError(exception);
             return 2;
         } catch (ArchiveValidationException exception) {
             Console.Error.WriteLine(exception.Message);
+            LogError(exception);
             return 5;
         } catch (Exception exception) when (
             exception is IOException
             || exception is InvalidOperationException
             || exception is NotSupportedException) {
             Console.Error.WriteLine(exception.Message);
+            LogError(exception);
+            if (Verbose) {
+                Console.Error.WriteLine(exception);
+            }
             return 1;
         } catch (Exception exception) {
             Console.Error.WriteLine(exception.Message);
+            LogError(exception);
+            if (Verbose) {
+                Console.Error.WriteLine(exception);
+            }
             return 3;
         }
+    }
+
+    private static void ConfigureContext(string[] args) {
+        Quiet = HasOption(args, "--quiet");
+        Verbose = HasOption(args, "--verbose");
+        ProgressEnabled = HasOption(args, "--progress");
+        BackupEnabled = HasOption(args, "--backup");
+        LogPath = GetOptionValue(args, "--log");
+    }
+
+    private static bool HasOption(string[] args, string option) {
+        foreach (string arg in args) {
+            if (string.Equals(arg, option, StringComparison.OrdinalIgnoreCase)
+                || arg.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void ValidateCommonOptions(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Has("--jobs")) {
+            string? value = parsed.GetValue("--jobs");
+            if (string.IsNullOrWhiteSpace(value)) {
+                throw new ArgumentException("Укажите значение --jobs: --jobs N.");
+            }
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int jobs) || jobs <= 0) {
+                throw new ArgumentException("Некорректное значение --jobs: " + value);
+            }
+        }
+        if (parsed.Has("--temp")) {
+            string? value = parsed.GetValue("--temp");
+            if (string.IsNullOrWhiteSpace(value)) {
+                throw new ArgumentException("Укажите значение --temp: --temp <dir>.");
+            }
+            try {
+                _ = Path.GetFullPath(value!);
+            } catch (Exception exception) when (
+                exception is ArgumentException
+                || exception is NotSupportedException
+                || exception is PathTooLongException) {
+                throw new ArgumentException("Некорректный путь --temp: " + value);
+            }
+        }
+        if (parsed.Has("--log")) {
+            string? value = parsed.GetValue("--log");
+            if (string.IsNullOrWhiteSpace(value)) {
+                throw new ArgumentException("Укажите значение --log: --log <file>.");
+            }
+        }
+    }
+
+    private static string? GetOptionValue(string[] args, string option) {
+        for (int i = 0; i < args.Length; i++) {
+            string arg = args[i];
+            if (string.Equals(arg, option, StringComparison.OrdinalIgnoreCase)) {
+                return i + 1 < args.Length ? args[i + 1] : null;
+            }
+            if (arg.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase)) {
+                return arg.Substring(option.Length + 1);
+            }
+        }
+        return null;
+    }
+
+    private static string FormatCommandForLog(string[] args) {
+        var parts = new List<string>(args.Length);
+        bool maskNext = false;
+        foreach (string arg in args) {
+            if (maskNext) {
+                parts.Add("***");
+                maskNext = false;
+                continue;
+            }
+            if (string.Equals(arg, "--password", StringComparison.OrdinalIgnoreCase)) {
+                parts.Add(arg);
+                maskNext = true;
+                continue;
+            }
+            if (arg.StartsWith("--password=", StringComparison.OrdinalIgnoreCase)) {
+                parts.Add("--password=***");
+                continue;
+            }
+            parts.Add(arg);
+        }
+        return string.Join(" ", parts);
+    }
+
+    private static void Log(string message) {
+        if (string.IsNullOrWhiteSpace(LogPath)) {
+            return;
+        }
+        try {
+            lock (LogSync) {
+                string? directory = Path.GetDirectoryName(Path.GetFullPath(LogPath!));
+                if (!string.IsNullOrEmpty(directory)) {
+                    Directory.CreateDirectory(directory);
+                }
+                File.AppendAllText(
+                    LogPath!,
+                    DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)
+                    + " " + message + Environment.NewLine);
+            }
+        } catch (Exception exception) when (
+            exception is IOException
+            || exception is UnauthorizedAccessException
+            || exception is ArgumentException
+            || exception is NotSupportedException) {
+            if (Verbose) {
+                Console.Error.WriteLine("[verbose] Не удалось записать журнал: " + exception.Message);
+            }
+        }
+    }
+
+    private static void LogError(Exception exception) {
+        Log("error: " + exception.GetType().Name + ": " + exception.Message);
     }
 
     private static int Run(string[] args) {
@@ -72,11 +231,17 @@ internal static class Program {
             return 2;
         }
 
-        return args[0].ToLowerInvariant() switch {
+        string command = args[0].ToLowerInvariant();
+        if (HasOption(args, "--dry-run") && command is not ("plan" or "extract")) {
+            Console.Error.WriteLine("Опция --dry-run поддерживается только для команд plan и extract.");
+            return 2;
+        }
+
+        return command switch {
             "help" or "-h" or "--help" => PrintHelpAndReturn(),
             "version" or "--version" => PrintVersion(),
             "doctor" => Doctor(),
-            "profiles" => Profiles(args.Skip(1).ToArray()),
+            "profiles" => Profiles(StripCommonOptions(args.Skip(1).ToArray())),
             "create" => Create(args.Skip(1).ToArray()),
             "extract" => Extract(args.Skip(1).ToArray()),
             "add" => AddPagesCommand(args.Skip(1).ToArray()),
@@ -90,9 +255,214 @@ internal static class Program {
             "export-tiff" => ExportTiffCommand(args.Skip(1).ToArray()),
             "integrate" => IntegrateCommand(args.Skip(1).ToArray()),
             "tree" => Tree(args.Skip(1).ToArray()),
+            "info" => InfoCommand(args.Skip(1).ToArray()),
+            "test" => TestCommand(args.Skip(1).ToArray()),
             "plan" => Plan(args.Skip(1).ToArray()),
             _ => UnknownCommand(args[0]),
         };
+    }
+
+    private static IProgress<ArchiveProgress>? CreateProgress() {
+        return ProgressEnabled
+            ? new InlineProgress<ArchiveProgress>(value => {
+                lock (LogSync) {
+                    Console.Error.WriteLine(
+                        "[" + value.Stage + "] "
+                        + value.Current.ToString(CultureInfo.InvariantCulture) + "/"
+                        + value.Total.ToString(CultureInfo.InvariantCulture) + " "
+                        + (value.Message ?? ""));
+                }
+            })
+            : null;
+    }
+
+    private static string[] StripCommonOptions(string[] args) {
+        var result = new List<string>(args.Length);
+        for (int i = 0; i < args.Length; i++) {
+            string arg = args[i];
+            if (string.Equals(arg, "--jobs", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "--temp", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "--log", StringComparison.OrdinalIgnoreCase)) {
+                if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) {
+                    i++;
+                }
+                continue;
+            }
+            if (arg.StartsWith("--jobs=", StringComparison.OrdinalIgnoreCase)
+                || arg.StartsWith("--temp=", StringComparison.OrdinalIgnoreCase)
+                || arg.StartsWith("--log=", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "--quiet", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "--verbose", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "--progress", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "--yes", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(arg, "--backup", StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
+            result.Add(arg);
+        }
+        return result.ToArray();
+    }
+
+    private static int ParseJobs(ParsedArguments parsed) {
+        string? value = parsed.GetValue("--jobs");
+        if (!parsed.Has("--jobs")) {
+            return 1;
+        }
+        if (string.IsNullOrWhiteSpace(value)) {
+            throw new ArgumentException("Укажите значение --jobs: --jobs N.");
+        }
+        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int jobs) || jobs <= 0) {
+            throw new ArgumentException("Некорректное значение --jobs: " + value);
+        }
+        return jobs;
+    }
+
+    private static ImportSortOrder ParseSortOrder(ParsedArguments parsed) {
+        string? value = parsed.GetValue("--sort");
+        if (!parsed.Has("--sort")) {
+            return ImportSortOrder.Natural;
+        }
+        if (string.IsNullOrWhiteSpace(value)) {
+            throw new ArgumentException("Укажите значение --sort: name, date или size.");
+        }
+        string normalized = value!.Trim().ToLowerInvariant();
+        switch (normalized) {
+            case "name" or "natural" or "path" or "имя":
+                return ImportSortOrder.Natural;
+            case "date" or "time" or "modified" or "mtime" or "дата":
+                return ImportSortOrder.Date;
+            case "size" or "размер":
+                return ImportSortOrder.Size;
+            default:
+                throw new ArgumentException("Некорректное значение --sort. Допустимо: name, date, size.");
+        }
+    }
+
+    private static ArchiveMergePolicy ParseMergePolicy(ParsedArguments parsed) {
+        string? value = parsed.GetValue("--merge-policy");
+        if (!parsed.Has("--merge-policy")) {
+            return ArchiveMergePolicy.Suffix;
+        }
+        if (string.IsNullOrWhiteSpace(value)) {
+            throw new ArgumentException("Укажите значение --merge-policy: merge, replace или suffix.");
+        }
+        string normalized = value!.Trim().ToLowerInvariant().Replace("_", "-").Replace(" ", "-");
+        switch (normalized) {
+            case "merge" or "объединить":
+                return ArchiveMergePolicy.Merge;
+            case "replace" or "заменить":
+                return ArchiveMergePolicy.Replace;
+            case "suffix" or "add-suffix" or "addsuffix" or "rename" or "добавить-с-суффиксом":
+                return ArchiveMergePolicy.Suffix;
+            default:
+                throw new ArgumentException(
+                    "Некорректное значение --merge-policy. Допустимо: merge, replace, suffix.");
+        }
+    }
+
+    private static string? GetTempRoot(ParsedArguments parsed) {
+        string? value = parsed.GetValue("--temp");
+        if (string.IsNullOrWhiteSpace(value)) {
+            return null;
+        }
+        string fullPath = Path.GetFullPath(value!);
+        Directory.CreateDirectory(fullPath);
+        return fullPath;
+    }
+
+    private static void BackupExistingFile(string path) {
+        if (!BackupEnabled || !File.Exists(path)) {
+            return;
+        }
+        string backup = path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".bak";
+        int suffix = 2;
+        while (File.Exists(backup)) {
+            backup = path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
+                + "-" + suffix.ToString(CultureInfo.InvariantCulture) + ".bak";
+            suffix++;
+        }
+        File.Copy(path, backup, overwrite: false);
+        if (Verbose) {
+            Console.Error.WriteLine("[verbose] Резервная копия: " + backup);
+        }
+    }
+
+    private static bool CanOverwrite(ParsedArguments parsed) {
+        return parsed.Has("--overwrite") || parsed.Has("--yes");
+    }
+
+    private static int InfoCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count != 1) {
+            Console.Error.WriteLine("Использование: dvfolio info <archive.djvu> [--json]");
+            return 2;
+        }
+        ArchiveInfo info = ArchiveInspector.Read(parsed.Positionals[0]);
+        long fileSize = new FileInfo(info.Path).Length;
+        if (parsed.Has("--json")) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                product = ProductName,
+                path = info.Path,
+                fileSize,
+                pageCount = info.PageCount,
+                hasManifest = info.HasManifest,
+                isIndirect = info.IsIndirect,
+                metadata = info.Metadata,
+                tree = ArchiveManifestSerializer.ToManifest(info.Tree),
+                warnings = info.Warnings ?? Array.Empty<string>(),
+            }, JsonOptions));
+            return 0;
+        }
+
+        Console.Out.WriteLine("Архив: " + info.Path);
+        Console.Out.WriteLine("Размер: " + fileSize.ToString(CultureInfo.InvariantCulture) + " байт");
+        Console.Out.WriteLine("Страниц: " + info.PageCount.ToString(CultureInfo.InvariantCulture));
+        Console.Out.WriteLine("Манифест: " + (info.HasManifest ? "да" : "нет"));
+        Console.Out.WriteLine("Тип: " + (info.IsIndirect ? "indirect" : "bundled"));
+        foreach (KeyValuePair<string, string> pair in info.Metadata.OrderBy(item => item.Key, StringComparer.Ordinal)) {
+            Console.Out.WriteLine("  " + pair.Key + " = " + pair.Value);
+        }
+        TreePrinter.Print(info.Tree, Path.GetFileName(info.Path), Console.Out);
+        foreach (string warning in info.Warnings ?? Array.Empty<string>()) {
+            Console.Out.WriteLine("Предупреждение: " + warning);
+        }
+        return 0;
+    }
+
+    private static int TestCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count != 1) {
+            Console.Error.WriteLine("Использование: dvfolio test <archive.djvu> [--json]");
+            return 2;
+        }
+        ArchiveTestResult result = ArchiveTester.Test(parsed.Positionals[0]);
+        if (parsed.Has("--json")) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                product = ProductName,
+                archive = result.Path,
+                valid = result.IsValid,
+                pages = result.PageCount,
+                checkedPages = result.CheckedPages,
+                hasManifest = result.HasManifest,
+                indirect = result.IsIndirect,
+                errors = result.Errors,
+                warnings = result.Warnings,
+            }, JsonOptions));
+        } else {
+            Console.Out.WriteLine("Проверка: " + result.Path);
+            Console.Out.WriteLine("Результат: " + (result.IsValid ? "корректен" : "обнаружены ошибки"));
+            Console.Out.WriteLine(
+                "Проверено страниц: " + result.CheckedPages.ToString(CultureInfo.InvariantCulture)
+                + "/" + result.PageCount.ToString(CultureInfo.InvariantCulture));
+            Console.Out.WriteLine("Манифест: " + (result.HasManifest ? "да" : "нет"));
+            foreach (string error in result.Errors) {
+                Console.Error.WriteLine("Ошибка: " + error);
+            }
+            foreach (string warning in result.Warnings) {
+                Console.Out.WriteLine("Предупреждение: " + warning);
+            }
+        }
+        return result.IsValid ? 0 : 5;
     }
 
     private static int Plan(string[] args) {
@@ -207,6 +577,8 @@ internal static class Program {
             Recursive = !parsed.Has("--no-recursive"),
             IncludeRootFolder = !parsed.Has("--no-root"),
             PreserveHierarchy = !parsed.Has("--flat"),
+            SortOrder = ParseSortOrder(parsed),
+            NoReencode = parsed.Has("--no-reencode"),
         };
         foreach (string source in sources) {
             request.Sources.Add(source);
@@ -248,12 +620,13 @@ internal static class Program {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         string? pdf = parsed.GetValue("--pdf");
         if (parsed.Positionals.Count < (pdf == null ? 2 : 1)) {
-            Console.Error.WriteLine("Использование: dvfolio add <archive.djvu> <sources...> | --pdf <file.pdf> [--at <folder>] [--pages 1-5] [--profile auto] [--dpi N] [--json]");
+            Console.Error.WriteLine("Использование: dvfolio add <archive.djvu> <sources...> | --pdf <file.pdf> [--at <folder>] [--pages 1-5] [--merge-policy merge|replace|suffix] [--sort name|date|size] [--no-reencode] [--profile auto] [--dpi N] [--json]");
             return 2;
         }
 
         string archive = parsed.Positionals[0];
         ArchiveCreationOptions options = BuildCreationOptions(parsed);
+        BackupExistingFile(archive);
         if (pdf != null) {
             PdfRenderOptions renderOptions = BuildPdfRenderOptions(parsed);
             ArchiveEditResult pdfResult = PdfArchiveService.AddToArchive(
@@ -272,7 +645,9 @@ internal static class Program {
             parsed.GetValue("--at"),
             parsed.GetValue("--before"),
             parsed.GetValue("--after"),
-            options);
+            options,
+            cancellationToken: default,
+            progress: CreateProgress());
         PrintEditResult(result, parsed.Has("--json"));
         return 0;
     }
@@ -283,10 +658,12 @@ internal static class Program {
             Console.Error.WriteLine("Использование: dvfolio mkdir <archive.djvu> <folder-path> [--json]");
             return 2;
         }
+        ArchiveCreationOptions options = BuildCreationOptions(parsed);
+        BackupExistingFile(parsed.Positionals[0]);
         ArchiveEditResult result = ArchiveEditor.CreateFolder(
             parsed.Positionals[0],
             parsed.Positionals[1],
-            BuildCreationOptions(parsed));
+            options);
         PrintEditResult(result, parsed.Has("--json"));
         return 0;
     }
@@ -323,6 +700,7 @@ internal static class Program {
             NodePath = parsed.GetValue("--node"),
             PageIndices = ParsePageSelection(parsed.GetValue("--pages")),
         };
+        BackupExistingFile(parsed.Positionals[0]);
         int count = ArchiveOcrService.Recognize(parsed.Positionals[0], options);
         if (parsed.Has("--json")) {
             Console.Out.WriteLine(JsonSerializer.Serialize(new {
@@ -344,7 +722,7 @@ internal static class Program {
         }
         string archive = parsed.Positionals[0];
         string output = parsed.Positionals[1];
-        if (File.Exists(output) && !parsed.Has("--overwrite")) {
+        if (File.Exists(output) && !CanOverwrite(parsed)) {
             Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + output);
             return 5;
         }
@@ -353,6 +731,7 @@ internal static class Program {
         if (!string.IsNullOrEmpty(directory)) {
             Directory.CreateDirectory(directory);
         }
+        BackupExistingFile(fullOutput);
         string temporary = fullOutput + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             int count;
@@ -399,7 +778,7 @@ internal static class Program {
         }
         string archive = parsed.Positionals[0];
         string output = parsed.Positionals[1];
-        if (File.Exists(output) && !parsed.Has("--overwrite")) {
+        if (File.Exists(output) && !CanOverwrite(parsed)) {
             Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + output);
             return 5;
         }
@@ -408,6 +787,7 @@ internal static class Program {
         if (!string.IsNullOrEmpty(directory)) {
             Directory.CreateDirectory(directory);
         }
+        BackupExistingFile(fullOutput);
         string temporary = fullOutput + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             int count;
@@ -416,7 +796,9 @@ internal static class Program {
                     archive,
                     stream,
                     parsed.GetValue("--node"),
-                    ParsePageSelection(parsed.GetValue("--pages")));
+                    ParsePageSelection(parsed.GetValue("--pages")),
+                    cancellationToken: default,
+                    progress: CreateProgress());
             }
             if (File.Exists(fullOutput)) {
                 File.Replace(temporary, fullOutput, null);
@@ -450,11 +832,13 @@ internal static class Program {
             Console.Error.WriteLine("Использование: dvfolio rename <archive.djvu> <path> <new-name> [--json]");
             return 2;
         }
+        ArchiveCreationOptions options = BuildCreationOptions(parsed);
+        BackupExistingFile(parsed.Positionals[0]);
         ArchiveEditResult result = ArchiveEditor.Rename(
             parsed.Positionals[0],
             parsed.Positionals[1],
             parsed.Positionals[2],
-            BuildCreationOptions(parsed));
+            options);
         PrintEditResult(result, parsed.Has("--json"));
         return 0;
     }
@@ -466,6 +850,7 @@ internal static class Program {
             return 2;
         }
         ArchiveCreationOptions options = BuildCreationOptions(parsed);
+        BackupExistingFile(parsed.Positionals[0]);
         string? before = parsed.GetValue("--before");
         string? after = parsed.GetValue("--after");
         ArchiveEditResult result = before != null || after != null
@@ -491,11 +876,13 @@ internal static class Program {
             Console.Error.WriteLine("Использование: dvfolio rm <archive.djvu> <path> [--keep-pages] [--json]");
             return 2;
         }
+        ArchiveCreationOptions options = BuildCreationOptions(parsed);
+        BackupExistingFile(parsed.Positionals[0]);
         ArchiveEditResult result = ArchiveEditor.Remove(
             parsed.Positionals[0],
             parsed.Positionals[1],
             parsed.Has("--keep-pages"),
-            BuildCreationOptions(parsed));
+            options);
         PrintEditResult(result, parsed.Has("--json"));
         return 0;
     }
@@ -508,7 +895,12 @@ internal static class Program {
             throw new ArgumentException("Некорректное значение --dpi: " + dpiText);
         }
         return new ArchiveCreationOptions {
-            AllowOverwrite = parsed.Has("--overwrite"),
+            AllowOverwrite = parsed.Has("--overwrite") || parsed.Has("--yes"),
+            TempDirectory = GetTempRoot(parsed),
+            MergePolicy = ParseMergePolicy(parsed),
+            MaxDegreeOfParallelism = ParseJobs(parsed),
+            NoReencode = parsed.Has("--no-reencode"),
+            SortOrder = ParseSortOrder(parsed),
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
             EncodeOptions = new DjVuEncodeOptions {
                 Dpi = dpi,
@@ -603,7 +995,7 @@ internal static class Program {
             Console.Error.WriteLine("Укажите ровно один параметр: --output <file.djvu> или --add-to <archive.djvu>.");
             return 2;
         }
-        if (!string.IsNullOrWhiteSpace(output) && File.Exists(output) && !parsed.Has("--overwrite")) {
+        if (!string.IsNullOrWhiteSpace(output) && File.Exists(output) && !CanOverwrite(parsed)) {
             Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + output);
             return 5;
         }
@@ -636,12 +1028,14 @@ internal static class Program {
             MaxPages = maxPages,
         };
         ScannerDevice scanner = new(sourceIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
+        ArchiveCreationOptions creationOptions = BuildCreationOptions(parsed);
+        string tempRoot = creationOptions.TempDirectory ?? Path.GetTempPath();
         string tempDirectory = Path.Combine(
-            Path.GetTempPath(),
+            tempRoot,
             "dvfolio-scan-" + Guid.NewGuid().ToString("N"));
         try {
             IReadOnlyList<ScannedFile> files = ScanAcquisitionService
-                .CaptureAsync(provider, scanner, settings, tempDirectory)
+                .CaptureAsync(provider, scanner, settings, tempDirectory, progress: CreateProgress())
                 .GetAwaiter()
                 .GetResult();
             if (files.Count == 0) {
@@ -649,11 +1043,13 @@ internal static class Program {
                 return 5;
             }
             if (!string.IsNullOrWhiteSpace(addTo)) {
+                BackupExistingFile(addTo!);
                 ArchiveEditResult edit = ArchiveEditor.AddPages(
                     addTo!,
                     files.Select(file => file.Path).ToList(),
                     parsed.GetValue("--at"),
-                    options: BuildCreationOptions(parsed));
+                    options: creationOptions,
+                    progress: CreateProgress());
                 PrintEditResult(edit, parsed.Has("--json"));
                 return 0;
             }
@@ -667,10 +1063,12 @@ internal static class Program {
                 request.Sources.Add(file.Path);
             }
             ImportPlan plan = ImportPlanner.Create(request);
+            BackupExistingFile(output!);
             ArchiveCreationResult result = ArchiveCreator.Create(
                 plan,
                 output!,
-                BuildCreationOptions(parsed));
+                creationOptions,
+                progress: CreateProgress());
             if (parsed.Has("--json")) {
                 Console.Out.WriteLine(JsonSerializer.Serialize(new {
                     product = ProductName,
@@ -697,7 +1095,7 @@ internal static class Program {
     private static int Extract(string[] args) {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         if (parsed.Positionals.Count != 1) {
-            Console.Error.WriteLine("Использование: dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--overwrite] [--dry-run] [--json]");
+            Console.Error.WriteLine("Использование: dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--keep-extension] [--multipage] [--sidecar] [--overwrite] [--dry-run] [--json]");
             return 2;
         }
 
@@ -720,11 +1118,24 @@ internal static class Program {
             ArchiveExtractionFormat.WebPImage => ".webp",
             _ => throw new ArgumentOutOfRangeException(nameof(format)),
         };
+        bool multipage = parsed.Has("--multipage");
+        if (multipage && format != ArchiveExtractionFormat.TiffImage) {
+            throw new ArgumentException("Опция --multipage поддерживается только для формата TIFF.");
+        }
 
         ArchiveInfo info = ArchiveInspector.Read(parsed.Positionals[0]);
+        string? multipageOutput = multipage
+            ? ResolveMultipageOutputPath(parsed.GetValue("--out"), info.Path)
+            : null;
+        string destinationRoot = multipage
+            ? Path.GetDirectoryName(multipageOutput!) ?? Directory.GetCurrentDirectory()
+            : parsed.GetValue("--out") ?? Directory.GetCurrentDirectory();
+        if (string.IsNullOrEmpty(destinationRoot)) {
+            destinationRoot = Directory.GetCurrentDirectory();
+        }
         var request = new ExtractionRequest {
             Tree = info.Tree,
-            DestinationRoot = parsed.GetValue("--out") ?? Directory.GetCurrentDirectory(),
+            DestinationRoot = destinationRoot,
             SourceArchivePath = info.Path,
             NodePath = parsed.GetValue("--node"),
             RestoreOriginalPaths = !parsed.Has("--no-restore-paths"),
@@ -732,14 +1143,30 @@ internal static class Program {
             Flat = parsed.Has("--flat"),
             FileNamePattern = parsed.GetValue("--pattern"),
             OutputExtension = extension,
+            KeepExtension = parsed.Has("--keep-extension"),
         };
         request.PageIndices = ParsePageSelection(parsed.GetValue("--pages"));
 
         ExtractionPlan plan = ExtractionPlanner.Create(request);
+        string? sidecarPath = parsed.Has("--sidecar")
+            ? GetSidecarPath(destinationRoot, info.Path)
+            : null;
+        if (sidecarPath != null) {
+            ValidateSidecarPath(sidecarPath, info.Path, plan, singleOutputPath: null);
+        }
         if (parsed.Has("--dry-run")) {
             Console.Out.WriteLine("План извлечения (файлы не создаются):");
-            foreach (ExtractionItem item in plan.Items) {
-                Console.Out.WriteLine("  #" + (item.Page.PageIndex + 1) + "  " + item.RelativeOutputPath);
+            if (multipage) {
+                Console.Out.WriteLine(
+                    "  multipage: " + multipageOutput
+                    + "  (страниц: " + plan.Items.Count.ToString(CultureInfo.InvariantCulture) + ")");
+            } else {
+                foreach (ExtractionItem item in plan.Items) {
+                    Console.Out.WriteLine("  #" + (item.Page.PageIndex + 1) + "  " + item.RelativeOutputPath);
+                }
+            }
+            if (sidecarPath != null) {
+                Console.Out.WriteLine("  sidecar: " + sidecarPath);
             }
             foreach (string warning in plan.Warnings) {
                 Console.Out.WriteLine("Предупреждение: " + warning);
@@ -747,10 +1174,15 @@ internal static class Program {
             return 0;
         }
 
-        if (!parsed.Has("--overwrite")) {
+        if (multipage) {
+            return ExtractMultipage(parsed, info, plan, multipageOutput!, destinationRoot, sidecarPath);
+        }
+
+        if (!CanOverwrite(parsed)) {
             string? existing = plan.Items
                 .Select(item => item.FullOutputPath)
-                .FirstOrDefault(File.Exists);
+                .FirstOrDefault(File.Exists)
+                ?? (sidecarPath != null && File.Exists(sidecarPath) ? sidecarPath : null);
             if (existing != null) {
                 Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + existing);
                 return 5;
@@ -761,13 +1193,26 @@ internal static class Program {
             .Select(item => item.FullOutputPath)
             .Where(File.Exists)
             .ToArray();
+        if (BackupEnabled) {
+            foreach (string existing in preexisting) {
+                BackupExistingFile(existing);
+            }
+            if (sidecarPath != null) {
+                BackupExistingFile(sidecarPath);
+            }
+        }
         ArchiveExtractionResult result;
         try {
             result = ArchiveExtractor.Extract(
                 info,
                 plan,
                 format,
-                DjVuEnvironment.CreateEncoderOptions());
+                DjVuEnvironment.CreateEncoderOptions(),
+                cancellationToken: default,
+                progress: CreateProgress());
+            if (sidecarPath != null) {
+                WriteSidecar(info, plan, sidecarPath);
+            }
         } catch {
             foreach (ExtractionItem item in plan.Items) {
                 if (!ArchivePathSanitizer.AreSamePath(item.FullOutputPath, info.Path)
@@ -788,11 +1233,15 @@ internal static class Program {
                 archive = info.Path,
                 files = result.FileCount,
                 destination = plan.DestinationRoot,
+                sidecar = sidecarPath,
                 warnings = plan.Warnings.Concat(result.Warnings).ToArray(),
             }, JsonOptions));
         } else {
             Console.Out.WriteLine("Извлечено файлов: " + result.FileCount);
             Console.Out.WriteLine("Каталог: " + plan.DestinationRoot);
+            if (sidecarPath != null) {
+                Console.Out.WriteLine("Sidecar: " + sidecarPath);
+            }
             foreach (string warning in plan.Warnings.Concat(result.Warnings)) {
                 Console.Out.WriteLine("Предупреждение: " + warning);
             }
@@ -800,29 +1249,262 @@ internal static class Program {
         return 0;
     }
 
+    private static int ExtractMultipage(
+        ParsedArguments parsed,
+        ArchiveInfo info,
+        ExtractionPlan plan,
+        string outputPath,
+        string destinationRoot,
+        string? sidecarPath) {
+
+        if (ArchivePathSanitizer.AreSamePath(outputPath, info.Path)) {
+            throw new InvalidOperationException(
+                "The multipage output path '" + outputPath + "' matches the source archive. "
+                + "Choose a different output path.");
+        }
+        if (sidecarPath != null) {
+            ValidateSidecarPath(sidecarPath, info.Path, plan, outputPath);
+        }
+        if (File.Exists(outputPath) && !CanOverwrite(parsed)) {
+            Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + outputPath);
+            return 5;
+        }
+        if (sidecarPath != null && File.Exists(sidecarPath) && !CanOverwrite(parsed)) {
+            Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + sidecarPath);
+            return 5;
+        }
+        Directory.CreateDirectory(destinationRoot);
+        BackupExistingFile(outputPath);
+        if (sidecarPath != null) {
+            BackupExistingFile(sidecarPath);
+        }
+        string temporary = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string? sidecarTemporary = null;
+        try {
+            int count;
+            using (FileStream stream = File.Create(temporary)) {
+                count = MultiPageTiffExporter.Export(
+                    info.Path,
+                    stream,
+                    nodePath: null,
+                    pageIndices: plan.Items.Select(item => item.Page.PageIndex).ToArray(),
+                    cancellationToken: default,
+                    progress: CreateProgress());
+            }
+            if (sidecarPath != null) {
+                string? sidecarDirectory = Path.GetDirectoryName(Path.GetFullPath(sidecarPath));
+                if (!string.IsNullOrEmpty(sidecarDirectory)) {
+                    Directory.CreateDirectory(sidecarDirectory);
+                }
+                sidecarTemporary = sidecarPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(sidecarTemporary, SerializeSidecar(info, plan, outputPath));
+            }
+            CommitReplacement(temporary, outputPath);
+            if (sidecarPath != null && sidecarTemporary != null) {
+                CommitReplacement(sidecarTemporary, sidecarPath);
+                sidecarTemporary = null;
+            }
+            if (parsed.Has("--json")) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    archive = info.Path,
+                    output = outputPath,
+                    pages = count,
+                    sidecar = sidecarPath,
+                    warnings = plan.Warnings,
+                }, JsonOptions));
+            } else {
+                Console.Out.WriteLine(
+                    "Экспортировано страниц: " + count.ToString(CultureInfo.InvariantCulture)
+                    + " → " + outputPath);
+                if (sidecarPath != null) {
+                    Console.Out.WriteLine("Sidecar: " + sidecarPath);
+                }
+                foreach (string warning in plan.Warnings) {
+                    Console.Out.WriteLine("Предупреждение: " + warning);
+                }
+            }
+        } catch {
+            TryDeleteFile(temporary);
+            if (sidecarTemporary != null) {
+                TryDeleteFile(sidecarTemporary);
+            }
+            throw;
+        }
+        return 0;
+    }
+
+    private static void ValidateSidecarPath(
+        string sidecarPath,
+        string archivePath,
+        ExtractionPlan plan,
+        string? singleOutputPath) {
+
+        if (ArchivePathSanitizer.AreSamePath(sidecarPath, archivePath)) {
+            throw new InvalidOperationException(
+                "The sidecar output path '" + sidecarPath + "' matches the source archive.");
+        }
+        if (singleOutputPath != null
+            && ArchivePathSanitizer.AreSamePath(sidecarPath, singleOutputPath)) {
+            throw new InvalidOperationException(
+                "The sidecar output path '" + sidecarPath + "' matches the extraction output.");
+        }
+        foreach (ExtractionItem item in plan.Items) {
+            if (ArchivePathSanitizer.AreSamePath(sidecarPath, item.FullOutputPath)) {
+                throw new InvalidOperationException(
+                    "The sidecar output path '" + sidecarPath
+                    + "' matches an extracted file: " + item.RelativeOutputPath);
+            }
+        }
+    }
+
+    private static void CommitReplacement(string temporary, string destination) {
+        if (File.Exists(destination)) {
+            File.Replace(temporary, destination, null);
+        } else {
+            File.Move(temporary, destination);
+        }
+    }
+
+    private static void TryDeleteFile(string path) {
+        try {
+            File.Delete(path);
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
+        }
+    }
+
+    private static string ResolveMultipageOutputPath(string? value, string archivePath) {
+        string defaultName = Path.GetFileNameWithoutExtension(archivePath) + ".tif";
+        if (string.IsNullOrWhiteSpace(value)) {
+            return Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), defaultName));
+        }
+        string fullPath = Path.GetFullPath(value!);
+        if (Directory.Exists(fullPath)
+            || value!.EndsWith("/", StringComparison.Ordinal)
+            || value.EndsWith("\\", StringComparison.Ordinal)
+            || string.IsNullOrEmpty(Path.GetExtension(fullPath))) {
+            return Path.Combine(fullPath, defaultName);
+        }
+        return fullPath;
+    }
+
+    private static string GetSidecarPath(string destinationRoot, string archivePath) {
+        return Path.Combine(
+            Path.GetFullPath(destinationRoot),
+            Path.GetFileNameWithoutExtension(archivePath) + ".sidecar.json");
+    }
+
+    private static string SerializeSidecar(
+        ArchiveInfo info,
+        ExtractionPlan plan,
+        string? singleOutput = null) {
+
+        var payload = new {
+            product = ProductName,
+            archive = info.Path,
+            output = singleOutput,
+            metadata = info.Metadata,
+            hasManifest = info.HasManifest,
+            indirect = info.IsIndirect,
+            tree = ArchiveManifestSerializer.ToManifest(info.Tree),
+            pages = plan.Items.Select(item => new {
+                page = item.Page.PageIndex + 1,
+                sourcePath = item.Page.OriginalPath,
+                relativePath = singleOutput == null ? item.RelativeOutputPath : null,
+                fullPath = singleOutput ?? item.FullOutputPath,
+            }).ToArray(),
+        };
+        return JsonSerializer.Serialize(payload, JsonOptions);
+    }
+
+    private static void WriteSidecar(
+        ArchiveInfo info,
+        ExtractionPlan plan,
+        string sidecarPath,
+        string? singleOutput = null) {
+
+        string? directory = Path.GetDirectoryName(Path.GetFullPath(sidecarPath));
+        if (!string.IsNullOrEmpty(directory)) {
+            Directory.CreateDirectory(directory);
+        }
+        string temporary = sidecarPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            File.WriteAllText(temporary, SerializeSidecar(info, plan, singleOutput));
+            CommitReplacement(temporary, sidecarPath);
+        } catch {
+            TryDeleteFile(temporary);
+            throw;
+        }
+    }
+
     private static int PlanExtract(string[] args) {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         if (parsed.Positionals.Count != 1) {
-            Console.Error.WriteLine("Использование: dvfolio plan extract <archive.djvu> [--out <dir>] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--json]");
+            Console.Error.WriteLine("Использование: dvfolio plan extract <archive.djvu> [--out <dir>] [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--keep-extension] [--multipage] [--sidecar] [--json]");
             return 2;
         }
 
+        bool multipage = parsed.Has("--multipage");
+        string? formatValue = parsed.GetValue("--format");
+        if (multipage && !string.IsNullOrWhiteSpace(formatValue)) {
+            string normalizedFormat = formatValue!.Trim().TrimStart('.').ToLowerInvariant();
+            if (normalizedFormat is not ("tif" or "tiff")) {
+                throw new ArgumentException("Опция --multipage поддерживается только для формата TIFF.");
+            }
+        }
+
         ArchiveInfo info = ArchiveInspector.Read(parsed.Positionals[0]);
+        string? multipageOutput = multipage
+            ? ResolveMultipageOutputPath(parsed.GetValue("--out"), info.Path)
+            : null;
+        if (multipageOutput != null && ArchivePathSanitizer.AreSamePath(multipageOutput, info.Path)) {
+            throw new InvalidOperationException(
+                "The multipage output path '" + multipageOutput + "' matches the source archive. "
+                + "Choose a different output path.");
+        }
+        string destinationRoot = multipage
+            ? Path.GetDirectoryName(multipageOutput!) ?? Directory.GetCurrentDirectory()
+            : parsed.GetValue("--out") ?? Directory.GetCurrentDirectory();
+        if (string.IsNullOrEmpty(destinationRoot)) {
+            destinationRoot = Directory.GetCurrentDirectory();
+        }
         var request = new ExtractionRequest {
             Tree = info.Tree,
-            DestinationRoot = parsed.GetValue("--out") ?? Directory.GetCurrentDirectory(),
+            DestinationRoot = destinationRoot,
             SourceArchivePath = info.Path,
             NodePath = parsed.GetValue("--node"),
             RestoreOriginalPaths = !parsed.Has("--no-restore-paths"),
             StripRoot = parsed.Has("--strip-root"),
             Flat = parsed.Has("--flat"),
             FileNamePattern = parsed.GetValue("--pattern"),
-            OutputExtension = ParseOutputExtension(parsed.GetValue("--format")),
+            OutputExtension = ParseOutputExtension(
+                string.IsNullOrWhiteSpace(formatValue) ? "tiff" : formatValue),
+            KeepExtension = parsed.Has("--keep-extension"),
         };
         request.PageIndices = ParsePageSelection(parsed.GetValue("--pages"));
 
         ExtractionPlan plan = ExtractionPlanner.Create(request);
+        string? sidecarPath = parsed.Has("--sidecar")
+            ? GetSidecarPath(destinationRoot, info.Path)
+            : null;
+        if (sidecarPath != null) {
+            ValidateSidecarPath(sidecarPath, info.Path, plan, multipageOutput);
+        }
         if (parsed.Has("--json")) {
+            if (multipage) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    archive = info.Path,
+                    destination = Path.GetFullPath(destinationRoot),
+                    multipage = true,
+                    output = multipageOutput,
+                    pages = plan.Items.Select(item => item.Page.PageIndex + 1),
+                    sidecar = sidecarPath,
+                    warnings = plan.Warnings,
+                }, JsonOptions));
+                return 0;
+            }
             Console.Out.WriteLine(JsonSerializer.Serialize(new {
                 product = ProductName,
                 archive = info.Path,
@@ -833,18 +1515,28 @@ internal static class Program {
                     fullPath = item.FullOutputPath,
                 }),
                 directories = plan.Directories,
+                sidecar = sidecarPath,
                 warnings = plan.Warnings,
             }, JsonOptions));
             return 0;
         }
 
         Console.Out.WriteLine("План извлечения (файлы не создаются):");
-        foreach (ExtractionItem item in plan.Items) {
+        if (multipage) {
             Console.Out.WriteLine(
-                "  #" + (item.Page.PageIndex + 1) + "  " + item.RelativeOutputPath);
+                "  multipage: " + multipageOutput
+                + "  (страниц: " + plan.Items.Count.ToString(CultureInfo.InvariantCulture) + ")");
+        } else {
+            foreach (ExtractionItem item in plan.Items) {
+                Console.Out.WriteLine(
+                    "  #" + (item.Page.PageIndex + 1) + "  " + item.RelativeOutputPath);
+            }
+            foreach (string directory in plan.Directories) {
+                Console.Out.WriteLine("  [dir] " + directory);
+            }
         }
-        foreach (string directory in plan.Directories) {
-            Console.Out.WriteLine("  [dir] " + directory);
+        if (sidecarPath != null) {
+            Console.Out.WriteLine("  sidecar: " + sidecarPath);
         }
         foreach (string warning in plan.Warnings) {
             Console.Out.WriteLine("Предупреждение: " + warning);
@@ -903,7 +1595,8 @@ internal static class Program {
             Console.Error.WriteLine(
                 "Использование: dvfolio create <out.djvu|out-dir> <sources...> "
                 + "[--mode one|per-file|mirror|per-folder] [--profile auto] [--dpi N] "
-                + "[--no-root] [--no-recursive] [--flat] [--overwrite] [--json]");
+                + "[--no-root] [--no-recursive] [--flat] [--sort name|date|size] "
+                + "[--no-reencode] [--overwrite] [--json]");
             return 2;
         }
         if (!TryParseImportMode(parsed.GetValue("--mode") ?? "one", out ImportMode mode)) {
@@ -917,16 +1610,18 @@ internal static class Program {
                 Console.Error.WriteLine("Режимы импорта папки нельзя использовать с --pdf.");
                 return 2;
             }
-            if (File.Exists(outputPath) && !parsed.Has("--overwrite")) {
+            if (File.Exists(outputPath) && !CanOverwrite(parsed)) {
                 Console.Error.WriteLine("Файл уже существует. Укажите --overwrite для замены: " + outputPath);
                 return 5;
             }
             PdfRenderOptions renderOptions = BuildPdfRenderOptions(parsed);
+            ArchiveCreationOptions creationOptions = BuildCreationOptions(parsed);
+            BackupExistingFile(outputPath);
             ArchiveCreationResult pdfResult = PdfArchiveService.CreateArchive(
                 pdf,
                 outputPath,
                 renderOptions,
-                BuildCreationOptions(parsed));
+                creationOptions);
             if (parsed.Has("--json")) {
                 Console.Out.WriteLine(JsonSerializer.Serialize(new {
                     product = ProductName,
@@ -942,16 +1637,19 @@ internal static class Program {
         }
 
         if (mode == ImportMode.OneDocument) {
-            if (File.Exists(outputPath) && !parsed.Has("--overwrite")) {
+            if (File.Exists(outputPath) && !CanOverwrite(parsed)) {
                 Console.Error.WriteLine("Файл уже существует. Укажите --overwrite для замены: " + outputPath);
                 return 5;
             }
             ImportRequest request = BuildImportRequest(parsed, mode, parsed.Positionals.Skip(1));
             ImportPlan plan = ImportPlanner.Create(request);
+            ArchiveCreationOptions creationOptions = BuildCreationOptions(parsed);
+            BackupExistingFile(outputPath);
             ArchiveCreationResult result = ArchiveCreator.Create(
                 plan,
                 outputPath,
-                BuildCreationOptions(parsed));
+                creationOptions,
+                progress: CreateProgress());
             if (parsed.Has("--json")) {
                 Console.Out.WriteLine(JsonSerializer.Serialize(new {
                     product = ProductName,
@@ -975,19 +1673,27 @@ internal static class Program {
         }
         ImportRequest batchRequest = BuildImportRequest(parsed, mode, parsed.Positionals.Skip(1));
         ImportBatchPlan batch = ImportPlanner.CreateBatch(batchRequest);
-        if (!parsed.Has("--overwrite")) {
-            string? existing = batch.Documents
-                .Select(document => batch.ResolveOutputPath(outputPath, document))
-                .FirstOrDefault(File.Exists);
+        string[] batchOutputs = batch.Documents
+            .Select(document => batch.ResolveOutputPath(outputPath, document))
+            .ToArray();
+        if (!CanOverwrite(parsed)) {
+            string? existing = batchOutputs.FirstOrDefault(File.Exists);
             if (existing != null) {
                 Console.Error.WriteLine("Файл уже существует. Укажите --overwrite для замены: " + existing);
                 return 5;
             }
         }
+        ArchiveCreationOptions batchOptions = BuildCreationOptions(parsed);
+        if (BackupEnabled) {
+            foreach (string existing in batchOutputs.Where(File.Exists)) {
+                BackupExistingFile(existing);
+            }
+        }
         ArchiveBatchCreationResult batchResult = ArchiveCreator.CreateBatch(
             batch,
             outputPath,
-            BuildCreationOptions(parsed));
+            batchOptions,
+            progress: CreateProgress());
         if (parsed.Has("--json")) {
             Console.Out.WriteLine(JsonSerializer.Serialize(new {
                 product = ProductName,
@@ -1334,13 +2040,15 @@ internal static class Program {
         Console.Out.WriteLine(ProductName + " — архиватор страниц DjVu");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Использование:");
-        Console.Out.WriteLine("  dvfolio plan create <sources...> [--mode one|per-file|mirror|per-folder] [--no-root] [--no-recursive] [--flat] [--json]");
-        Console.Out.WriteLine("  dvfolio plan extract <archive.djvu> [--out <dir>] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--json]");
-        Console.Out.WriteLine("  dvfolio create <out.djvu|out-dir> <sources...> [--mode one|per-file|mirror|per-folder] [--profile auto] [--dpi N] [--no-root] [--no-recursive] [--flat] [--overwrite] [--json]");
+        Console.Out.WriteLine("  dvfolio plan create <sources...> [--mode one|per-file|mirror|per-folder] [--sort name|date|size] [--no-root] [--no-recursive] [--flat] [--no-reencode] [--json]");
+        Console.Out.WriteLine("  dvfolio plan extract <archive.djvu> [--out <dir>] [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--keep-extension] [--multipage] [--sidecar] [--json]");
+        Console.Out.WriteLine("  dvfolio create <out.djvu|out-dir> <sources...> [--mode one|per-file|mirror|per-folder] [--profile auto] [--dpi N] [--no-root] [--no-recursive] [--flat] [--sort name|date|size] [--no-reencode] [--overwrite] [--json]");
+        Console.Out.WriteLine("  dvfolio info <archive.djvu> [--json]");
+        Console.Out.WriteLine("  dvfolio test <archive.djvu> [--json]");
         Console.Out.WriteLine("  dvfolio tree <archive.djvu> [--json]");
-        Console.Out.WriteLine("  dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--overwrite] [--dry-run] [--json]");
+        Console.Out.WriteLine("  dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--keep-extension] [--multipage] [--sidecar] [--overwrite] [--dry-run] [--json]");
         Console.Out.WriteLine("  dvfolio export-tiff <archive.djvu> <out.tif> [--node <path>] [--pages 1-5] [--overwrite] [--json]");
-        Console.Out.WriteLine("  dvfolio add <archive.djvu> <sources...> [--at <folder>] [--before <page>] [--after <page>] [--profile auto] [--dpi N]");
+        Console.Out.WriteLine("  dvfolio add <archive.djvu> <sources...> [--at <folder>] [--before <page>] [--after <page>] [--merge-policy merge|replace|suffix] [--sort name|date|size] [--no-reencode] [--profile auto] [--dpi N]");
         Console.Out.WriteLine("  dvfolio mkdir <archive.djvu> <folder-path>");
         Console.Out.WriteLine("  dvfolio rename <archive.djvu> <path> <new-name>");
         Console.Out.WriteLine("  dvfolio move <archive.djvu> <path> <destination-folder> [--before <path>|--after <path>]");
@@ -1353,11 +2061,25 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio version");
         Console.Out.WriteLine("  dvfolio help");
         Console.Out.WriteLine();
+        Console.Out.WriteLine("Общие опции: [--jobs N] [--temp <dir>] [--log <file>] [--progress] [--yes] [--backup] [--quiet] [--verbose]");
+        Console.Out.WriteLine("  --dry-run поддерживается только командами plan и extract.");
+        Console.Out.WriteLine();
         Console.Out.WriteLine("Сканирование: Windows — twain-aux с fallback host net10 -> net8 -> net48; Linux — twainx.");
     }
 
     private static void PrintStatus(string name, bool ok, string detail) {
         Console.Out.WriteLine((ok ? "[ok] " : "[--] ") + name.PadRight(14) + detail);
+    }
+
+    private sealed class InlineProgress<T> : IProgress<T> {
+
+        private readonly Action<T> _handler;
+
+        public InlineProgress(Action<T> handler) {
+            this._handler = handler;
+        }
+
+        public void Report(T value) => this._handler(value);
     }
 
     private sealed class ParsedArguments {
@@ -1367,6 +2089,7 @@ internal static class Program {
             "--pages", "--node", "--at", "--before", "--after", "--pattern", "--include", "--exclude",
             "--backend", "--source", "--pixel-type", "--max-pages", "--output", "--add-to", "--dsm", "--host",
             "--pdf", "--password", "--lang", "--tessdata", "--app",
+            "--sort", "--merge-policy", "--jobs", "--temp", "--log",
         };
 
         private readonly Dictionary<string, string?> _options;

@@ -88,14 +88,20 @@ public static class ArchiveEditor {
             IncludeRootFolder = false,
             PreserveHierarchy = true,
             Recursive = true,
+            SortOrder = options.SortOrder,
+            NoReencode = options.NoReencode,
         };
         foreach (string source in sources) {
             request.Sources.Add(source);
         }
 
         ImportPlan importPlan = ImportPlanner.Create(request);
+        string tempRoot = string.IsNullOrWhiteSpace(options.TempDirectory)
+            ? Path.GetTempPath()
+            : Path.GetFullPath(options.TempDirectory!);
+        Directory.CreateDirectory(tempRoot);
         string tempDirectory = Path.Combine(
-            Path.GetTempPath(),
+            tempRoot,
             "dvfolio-edit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
         try {
@@ -108,7 +114,13 @@ public static class ArchiveEditor {
                 cancellationToken);
             int targetIndex = insertionIndex;
             foreach (ArchiveNode child in importPlan.Tree.Root.Children) {
-                CloneNode(parent, ref targetIndex, child, importedPages, context.Pages);
+                CloneNode(
+                    parent,
+                    ref targetIndex,
+                    child,
+                    importedPages,
+                    context.Pages,
+                    options.MergePolicy);
             }
         } finally {
             DeleteDirectory(tempDirectory);
@@ -449,6 +461,28 @@ public static class ArchiveEditor {
             }
             claimed.Add(page);
 
+            if (DjVuPageSource.IsDjVu(file.FullPath)) {
+                byte[][] rawPages = DjVuPageSource.ReadPages(
+                    file.FullPath,
+                    encoder,
+                    options.EncodeOptions,
+                    options.NoReencode,
+                    cancellationToken);
+                if (rawPages.Length == 0) {
+                    throw new InvalidDataException(
+                        "The DjVu source contains no pages: " + file.FullPath);
+                }
+                if (rawPages.Length == 1) {
+                    pageMap[page] = rawPages[0];
+                } else {
+                    ArchivePage[] djvuPages = ExpandPlannedPage(page, rawPages.Length, file);
+                    for (int pageIndex = 0; pageIndex < djvuPages.Length; pageIndex++) {
+                        pageMap[djvuPages[pageIndex]] = rawPages[pageIndex];
+                    }
+                }
+                continue;
+            }
+
             if (!IsTiff(file.FullPath)) {
                 pageMap[page] = ImagePageEncoder.EncodeFile(
                     file.FullPath,
@@ -542,9 +576,34 @@ public static class ArchiveEditor {
         ref int index,
         ArchiveNode source,
         IReadOnlyDictionary<ArchivePage, byte[]> sourcePages,
-        Dictionary<ArchivePage, byte[]> destinationPages) {
+        Dictionary<ArchivePage, byte[]> destinationPages,
+        ArchiveMergePolicy policy) {
 
         if (source is ArchivePage page) {
+            if (!sourcePages.TryGetValue(page, out byte[]? bytes)) {
+                throw new InvalidOperationException("Missing encoded page data for: " + page.Path);
+            }
+            if (policy == ArchiveMergePolicy.Replace) {
+                ArchivePage? existingPage = destination.Children
+                    .OfType<ArchivePage>()
+                    .FirstOrDefault(child => string.Equals(child.Name, page.Name, StringComparison.Ordinal));
+                if (existingPage != null) {
+                    int position = destination.Children.ToList().IndexOf(existingPage);
+                    destinationPages.Remove(existingPage);
+                    destination.Remove(existingPage);
+                    var replacement = new ArchivePage(page.Name, page.OriginalPath) {
+                        SourceSize = page.SourceSize,
+                        SourceModifiedUtc = page.SourceModifiedUtc,
+                    };
+                    destination.Insert(position, replacement);
+                    replacement.OriginalPath = replacement.Path;
+                    destinationPages[replacement] = bytes;
+                    if (position >= index) {
+                        index = position + 1;
+                    }
+                    return;
+                }
+            }
             string name = EnsureUniqueNodeName(destination, page.Name, isPage: true);
             var clone = new ArchivePage(name, page.OriginalPath) {
                 SourceSize = page.SourceSize,
@@ -552,20 +611,70 @@ public static class ArchiveEditor {
             };
             destination.Insert(index++, clone);
             clone.OriginalPath = clone.Path;
-            if (!sourcePages.TryGetValue(page, out byte[]? bytes)) {
-                throw new InvalidOperationException("Missing encoded page data for: " + page.Path);
-            }
             destinationPages[clone] = bytes;
             return;
         }
 
         var folder = (ArchiveFolder)source;
+        ArchiveFolder? existingFolder = policy == ArchiveMergePolicy.Suffix
+            ? null
+            : destination.Children
+                .OfType<ArchiveFolder>()
+                .FirstOrDefault(child => string.Equals(child.Name, folder.Name, StringComparison.Ordinal));
+        if (existingFolder != null && policy == ArchiveMergePolicy.Merge) {
+            int mergedIndex = existingFolder.Children.Count;
+            foreach (ArchiveNode child in folder.Children) {
+                CloneNode(
+                    existingFolder,
+                    ref mergedIndex,
+                    child,
+                    sourcePages,
+                    destinationPages,
+                    policy);
+            }
+            return;
+        }
+        if (existingFolder != null && policy == ArchiveMergePolicy.Replace) {
+            int position = destination.Children.ToList().IndexOf(existingFolder);
+            RemoveDestinationPages(existingFolder, destinationPages);
+            destination.Remove(existingFolder);
+            var replacementFolder = new ArchiveFolder(folder.Name);
+            destination.Insert(position, replacementFolder);
+            int replacementIndex = 0;
+            foreach (ArchiveNode child in folder.Children) {
+                CloneNode(
+                    replacementFolder,
+                    ref replacementIndex,
+                    child,
+                    sourcePages,
+                    destinationPages,
+                    policy);
+            }
+            if (position >= index) {
+                index = position + 1;
+            }
+            return;
+        }
+
         string folderName = EnsureUniqueNodeName(destination, folder.Name, isPage: false);
         var folderClone = new ArchiveFolder(folderName);
         destination.Insert(index++, folderClone);
         int childIndex = folderClone.Children.Count;
         foreach (ArchiveNode child in folder.Children) {
-            CloneNode(folderClone, ref childIndex, child, sourcePages, destinationPages);
+            CloneNode(folderClone, ref childIndex, child, sourcePages, destinationPages, policy);
+        }
+    }
+
+    private static void RemoveDestinationPages(
+        ArchiveFolder folder,
+        Dictionary<ArchivePage, byte[]> destinationPages) {
+
+        foreach (ArchiveNode child in folder.Children) {
+            if (child is ArchivePage page) {
+                destinationPages.Remove(page);
+            } else if (child is ArchiveFolder nested) {
+                RemoveDestinationPages(nested, destinationPages);
+            }
         }
     }
 
