@@ -20,6 +20,8 @@ public static class DocumentAccess {
 
     private const int IndirectPageListTimeoutMilliseconds = 15000;
 
+    private static long readPathSequence;
+
     private static readonly Regex PageListRegex = new(
         @"^\s*(?<index>\d+)\s+\S+\s+\d+\s+(?<id>.+?)\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -33,14 +35,61 @@ public static class DocumentAccess {
         }
         string fullPath = Path.GetFullPath(path);
         AtomicFile.TryRestoreBackup(fullPath);
-        if (!OperatingSystem.IsWindows() || !IsIndirectDocument(fullPath)) {
+        if (!OperatingSystem.IsWindows()) {
             return fullPath;
         }
-        string toggled = ToggleCase(fullPath);
-        if (string.Equals(toggled, fullPath, StringComparison.Ordinal)) {
+        long sequence = System.Threading.Interlocked.Increment(ref readPathSequence);
+        string variant = BuildCaseVariant(fullPath, (ulong)sequence);
+        if (string.Equals(variant, fullPath, StringComparison.Ordinal)) {
             return fullPath;
         }
-        return PointsToSameFile(fullPath, toggled) ? toggled : fullPath;
+        return PointsToSameFile(fullPath, variant) ? variant : fullPath;
+    }
+
+    private static string BuildCaseVariant(string path, ulong sequence) {
+        var chars = path.ToCharArray();
+        int separator = path.LastIndexOfAny(new[] { '\\', '/' }) + 1;
+        var letters = new List<int>(chars.Length);
+        for (int i = separator; i < chars.Length; i++) {
+            if (char.IsLetter(chars[i])) {
+                letters.Add(i);
+            }
+        }
+        for (int i = 0; i < separator; i++) {
+            if (char.IsLetter(chars[i])) {
+                letters.Add(i);
+            }
+        }
+        if (letters.Count == 0) {
+            return path;
+        }
+        int bits = Math.Min(letters.Count, 16);
+        ulong mask = (1UL << bits) - 1;
+        ulong caseCode = sequence & mask;
+        ulong dotCount = sequence >> bits;
+        for (int i = 0; i < bits; i++) {
+            if (((caseCode >> i) & 1UL) == 0) {
+                continue;
+            }
+            int index = letters[i];
+            chars[index] = char.IsUpper(chars[index])
+                ? char.ToLowerInvariant(chars[index])
+                : char.ToUpperInvariant(chars[index]);
+        }
+        string result = new string(chars);
+        if (dotCount > 0) {
+            int pathSeparator = result.LastIndexOfAny(new[] { '\\', '/' });
+            if (pathSeparator > 0 && dotCount <= 100000) {
+                var builder = new StringBuilder(result.Length + checked((int)dotCount) * 2);
+                builder.Append(result, 0, pathSeparator);
+                for (ulong i = 0; i < dotCount; i++) {
+                    builder.Append('\\').Append('.');
+                }
+                builder.Append(result, pathSeparator, result.Length - pathSeparator);
+                result = builder.ToString();
+            }
+        }
+        return result;
     }
 
     /// <summary>
@@ -294,26 +343,4 @@ public static class DocumentAccess {
         return true;
     }
 
-    private static string ToggleCase(string path) {
-        int nameStart = path.LastIndexOfAny(
-            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }) + 1;
-        for (int i = path.Length - 1; i >= nameStart; i--) {
-            if (char.IsLetter(path[i])) {
-                return ToggleAt(path, i);
-            }
-        }
-        for (int i = path.Length - 1; i >= 0; i--) {
-            if (char.IsLetter(path[i])) {
-                return ToggleAt(path, i);
-            }
-        }
-        return path;
-    }
-
-    private static string ToggleAt(string path, int index) {
-        char toggled = char.IsUpper(path[index])
-            ? char.ToLowerInvariant(path[index])
-            : char.ToUpperInvariant(path[index]);
-        return path.Substring(0, index) + toggled + path.Substring(index + 1);
-    }
 }

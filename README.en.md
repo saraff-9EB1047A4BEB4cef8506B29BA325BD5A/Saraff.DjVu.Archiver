@@ -44,8 +44,9 @@ docs/
 
 - .NET SDK 10;
 - Windows 10/11 x64 or Linux x64;
-- for rendering/editing: `libdjvulibre` and DjVuLibre CLI tools
-  (`cjb2`, `c44`, `cpaldjvu`, `djvm`, `djvused`); `dvfolio doctor`
+- for rendering/editing: `libdjvulibre`, the native shim (direct
+  bundled/indirect container editor), and DjVuLibre CLI tools (`cjb2`, `c44`,
+  `cpaldjvu`, `djvm`, `djvused`) for fallback rebuilding; `dvfolio doctor`
   reports availability;
 - for scanning: TWAIN DSM and a scanner driver; the TWAIN Aux host is
   shipped for `net10`/`net8`/`net48` in `x64` and `x86` variants.
@@ -146,6 +147,10 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
 - folder and file hierarchy in the manifest (`Saraff_Archiver_Tree`) and
   outline (`NAVM`), including empty folders;
 - adding, inserting, renaming, moving, and deleting nodes;
+- direct editing of bundled/indirect containers with byte-for-byte copying of
+  unchanged pages and indirect structure preservation (nonstandard documents
+  are rebuilt as bundled), plus batched edits via `ArchiveEditSession` saved
+  in a single pass;
 - drag-and-drop of pages and folders with multi-selection, dropping external
   files and folders;
 - extraction to DjVu, TIFF, PNG, JPEG, BMP, WebP with path restoration,
@@ -181,8 +186,9 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
 
 - PDF import does not transfer PDF metadata and does not run OCR
   automatically;
-- indirect DjVu supports reading, editing, OCR, and text layer writing; once
-  modified, such a document is rebuilt as a bundled DjVu;
+- indirect DjVu supports reading, editing, OCR, and text layer writing; the
+  indirect structure is preserved on edit (documents with shared `FORM:DJVI`
+  or a nonstandard structure are rebuilt as bundled);
 - OCR bundles `rus` and `eng`; additional languages are connected via
   `tessdata` (`TESSDATA_PREFIX` or `--tessdata`); there is no confidence
   threshold, language manager, text search, or text export in the UI;
@@ -190,7 +196,9 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   undo/redo, hotkeys, name search, or separate "Properties"/"Outline"/"Journal"
   tabs;
 - cancelling a scan deletes already acquired temporary pages;
-- editing a document rebuilds it completely;
+- the direct bundled/indirect container editor copies unchanged pages without
+  a rebuild; a full rebuild is used only for nonstandard documents (shared
+  `FORM:DJVI`, missing native shim);
 - Windows 11 shows registry verbs under "Show more options"; classic verbs
   receive one item while Linux Dolphin actions pass the whole selection (quick
   create uses the first source).

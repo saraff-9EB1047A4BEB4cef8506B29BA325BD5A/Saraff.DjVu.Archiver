@@ -35,7 +35,7 @@ public sealed class IndirectArchiveTests {
 
         ArchiveEditor.Rename(archive, initialPages[0].Path, "cover", options);
         ArchiveInfo renamed = ArchiveInspector.Read(archive);
-        Assert.False(renamed.IsIndirect);
+        Assert.True(renamed.IsIndirect);
         Assert.True(renamed.HasManifest);
         Assert.NotNull(renamed.Tree.FindPage("cover"));
         Assert.Equal("page-0002", renamed.Tree.EnumeratePages().Last().Name);
@@ -43,20 +43,20 @@ public sealed class IndirectArchiveTests {
         ArchiveEditor.CreateFolder(archive, "folder", options);
         ArchiveEditor.Move(archive, "cover", "folder", options);
         ArchiveInfo moved = ArchiveInspector.Read(archive);
-        Assert.False(moved.IsIndirect);
+        Assert.True(moved.IsIndirect);
         Assert.NotNull(moved.Tree.FindPage("folder/cover"));
 
         string image = Path.Combine(temp.Root, "added.png");
         WritePng(image, "ADDED");
         ArchiveEditor.AddPages(archive, new[] { image }, "folder", options: options);
         ArchiveInfo added = ArchiveInspector.Read(archive);
-        Assert.False(added.IsIndirect);
+        Assert.True(added.IsIndirect);
         Assert.Equal(3, added.PageCount);
         Assert.NotNull(added.Tree.FindPage("folder/added.png"));
 
         ArchiveEditor.Remove(archive, "folder/cover", options: options);
         ArchiveInfo removed = ArchiveInspector.Read(archive);
-        Assert.False(removed.IsIndirect);
+        Assert.True(removed.IsIndirect);
         Assert.Equal(2, removed.PageCount);
         Assert.Null(removed.Tree.FindPage("folder/cover"));
         Assert.Equal(2, RenderAllPages(archive).Length);
@@ -93,8 +93,7 @@ public sealed class IndirectArchiveTests {
 
         Assert.Equal(1, result.PageCount);
         ArchiveInfo info = ArchiveInspector.Read(archive);
-        Assert.False(info.IsIndirect);
-        Assert.True(info.HasManifest);
+        Assert.True(info.IsIndirect);
         Assert.Equal(2, info.PageCount);
         using (DjVuDocument document = DjVuDocument.Open(archive)) {
             Assert.Contains(
@@ -147,7 +146,7 @@ public sealed class IndirectArchiveTests {
 
         Assert.Equal(1, count);
         ArchiveInfo info = ArchiveInspector.Read(indirect.DocumentPath);
-        Assert.False(info.IsIndirect);
+        Assert.True(info.IsIndirect);
         using DjVuDocument document = DjVuDocument.Open(indirect.DocumentPath);
         string? text = document.GetPageText(0);
         Assert.False(string.IsNullOrWhiteSpace(text));

@@ -20,6 +20,8 @@ namespace Saraff.DjVu.Archiver.App.Services;
 
 internal sealed class ArchiveSession {
 
+    private ArchiveEditSession? editSession;
+
     public ArchiveInfo? Info { get; private set; }
 
     public ArchiveCreationSettings CreationSettings { get; set; } = ArchiveCreationSettings.Default;
@@ -29,7 +31,49 @@ internal sealed class ArchiveSession {
     public bool HasArchive => this.Info != null;
 
     public void Load(string path) {
+        this.editSession = null;
         this.Info = ArchiveInspector.Read(path);
+    }
+
+    private ArchiveEditSession GetEditSession(CancellationToken cancellationToken) {
+        ArchiveInfo info = this.Info
+            ?? throw new InvalidOperationException("Архив не открыт.");
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (this.editSession == null
+            || !string.Equals(this.editSession.ArchivePath, info.Path, comparison)) {
+            this.editSession = ArchiveEditSession.Open(
+                info.Path,
+                CreateOptions(this.CreationSettings, cancellationToken),
+                cancellationToken);
+        }
+        return this.editSession;
+    }
+
+    private async Task<ArchiveEditResult> RunEditAsync(
+        Func<ArchiveEditSession, ArchiveCreationOptions, CancellationToken, ArchiveEditResult> operation,
+        CancellationToken cancellationToken) {
+
+        ArchiveInfo info = this.Info
+            ?? throw new InvalidOperationException("Архив не открыт.");
+        return await Task.Run(() => {
+            cancellationToken.ThrowIfCancellationRequested();
+            ArchiveEditSession session = this.GetEditSession(cancellationToken);
+            try {
+                ArchiveCreationOptions options = CreateOptions(this.CreationSettings, cancellationToken);
+                ArchiveEditResult result = operation(session, options, cancellationToken);
+                this.Info = session.Info;
+                return result;
+            } catch {
+                this.editSession = null;
+                try {
+                    this.Info = ArchiveInspector.Read(info.Path);
+                } catch (Exception exception) when (exception is not OutOfMemoryException) {
+                }
+                throw;
+            }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public Task CreateAsync(
@@ -289,41 +333,28 @@ internal sealed class ArchiveSession {
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null) {
 
-        ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
-        await Task.Run(() => {
-            ArchiveEditor.AddPages(
-                info.Path,
+        await this.RunEditAsync((session, options, token) => {
+            session.AddPages(
                 sources,
                 folderPath,
-                options: CreateOptions(this.CreationSettings, cancellationToken),
-                cancellationToken: cancellationToken,
-                progress: progress);
+                options: options,
+                cancellationToken: token);
+            return session.Save(options, token, progress);
         }, cancellationToken).ConfigureAwait(false);
-        this.Load(info.Path);
     }
 
     public async Task CreateFolderAsync(string folderPath, CancellationToken cancellationToken = default) {
-        ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
-        await Task.Run(() => ArchiveEditor.CreateFolder(
-            info.Path,
-            folderPath,
-            CreateOptions(),
-            cancellationToken), cancellationToken).ConfigureAwait(false);
-        this.Load(info.Path);
+        await this.RunEditAsync((session, options, token) => {
+            session.CreateFolder(folderPath);
+            return session.Save(options, token);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task RenameAsync(string path, string newName, CancellationToken cancellationToken = default) {
-        ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
-        await Task.Run(() => ArchiveEditor.Rename(
-            info.Path,
-            path,
-            newName,
-            CreateOptions(),
-            cancellationToken), cancellationToken).ConfigureAwait(false);
-        this.Load(info.Path);
+        await this.RunEditAsync((session, options, token) => {
+            session.Rename(path, newName);
+            return session.Save(options, token);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task MoveAsync(
@@ -348,17 +379,10 @@ internal sealed class ArchiveSession {
         string? afterPath,
         CancellationToken cancellationToken = default) {
 
-        ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
-        await Task.Run(() => ArchiveEditor.MoveMany(
-            info.Path,
-            paths,
-            destinationFolder,
-            beforePath,
-            afterPath,
-            CreateOptions(),
-            cancellationToken), cancellationToken).ConfigureAwait(false);
-        this.Load(info.Path);
+        await this.RunEditAsync((session, options, token) => {
+            session.MoveMany(paths, destinationFolder, beforePath, afterPath);
+            return session.Save(options, token);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task RemoveAsync(
@@ -366,15 +390,10 @@ internal sealed class ArchiveSession {
         bool keepPages,
         CancellationToken cancellationToken = default) {
 
-        ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
-        await Task.Run(() => ArchiveEditor.Remove(
-            info.Path,
-            path,
-            keepPages,
-            CreateOptions(),
-            cancellationToken), cancellationToken).ConfigureAwait(false);
-        this.Load(info.Path);
+        await this.RunEditAsync((session, options, token) => {
+            session.Remove(path, keepPages);
+            return session.Save(options, token);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<int> ExtractAsync(

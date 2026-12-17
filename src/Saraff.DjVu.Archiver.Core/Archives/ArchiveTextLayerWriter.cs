@@ -53,6 +53,31 @@ public static class ArchiveTextLayerWriter {
         var encodeOptions = new DjVuEncodeOptions { CancellationToken = cancellationToken };
         var ordered = texts.OrderBy(item => item.Key).ToArray();
 
+        if (!forceCompatibilityMode) {
+            ArchiveTextLayerWriteResult? direct = TryApplyDirectBundled(
+                archivePath,
+                info,
+                ordered,
+                encoder,
+                encodeOptions,
+                cancellationToken,
+                progress);
+            if (direct != null) {
+                return direct;
+            }
+            ArchiveTextLayerWriteResult? directIndirect = TryApplyDirectIndirect(
+                archivePath,
+                info,
+                ordered,
+                encoder,
+                encodeOptions,
+                cancellationToken,
+                progress);
+            if (directIndirect != null) {
+                return directIndirect;
+            }
+        }
+
         if (!info.IsIndirect && !forceCompatibilityMode && environment.IsShimAvailable) {
             byte[] bytes = File.ReadAllBytes(archivePath);
             int done = 0;
@@ -111,5 +136,188 @@ public static class ArchiveTextLayerWriter {
             bookmarks);
         AtomicFile.WriteAllBytesAllowLocked(archivePath, writeResult.Document);
         return new ArchiveTextLayerWriteResult(ordered.Length, writeResult.Warnings);
+    }
+
+    private static ArchiveTextLayerWriteResult? TryApplyDirectBundled(
+        string archivePath,
+        ArchiveInfo info,
+        IReadOnlyList<KeyValuePair<int, DjVuPageText>> ordered,
+        DjVuEncoder encoder,
+        DjVuEncodeOptions encodeOptions,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress) {
+
+        if (info.IsIndirect || !DjVuShim.IsAvailable) {
+            return null;
+        }
+        byte[] snapshot;
+        try {
+            snapshot = File.ReadAllBytes(archivePath);
+        } catch (IOException) {
+            return null;
+        } catch (UnauthorizedAccessException) {
+            return null;
+        }
+        if (!DjVuBundledLayout.TryRead(snapshot, info.PageCount, out DjVuBundledLayout? layout)
+            || layout == null) {
+            return null;
+        }
+        var outputs = new DjVuOutputPage?[info.PageCount];
+        for (int i = 0; i < outputs.Length; i++) {
+            outputs[i] = DjVuOutputPage.FromSource(layout.GetPageRange(i));
+        }
+        using (var sourceStream = new MemoryStream(snapshot, writable: false)) {
+            int done = 0;
+            foreach (KeyValuePair<int, DjVuPageText> item in ordered) {
+                cancellationToken.ThrowIfCancellationRequested();
+                int pageIndex = item.Key;
+                byte[] page = layout.ReadStandalonePage(sourceStream, pageIndex);
+                page = encoder.SetPageText(page, item.Value, encodeOptions);
+                if (!DjVuOutputPage.TryFromStandalone(page, out DjVuOutputPage? output)
+                    || output == null) {
+                    return null;
+                }
+                outputs[pageIndex] = output;
+                done++;
+                progress?.Report(new ArchiveProgress(
+                    "text",
+                    done,
+                    ordered.Count,
+                    "Страница " + (pageIndex + 1)));
+            }
+        }
+        var pages = new DjVuOutputPage[info.PageCount];
+        for (int i = 0; i < pages.Length; i++) {
+            if (outputs[i] == null) {
+                return null;
+            }
+            pages[i] = outputs[i]!;
+        }
+        if (!DjVuBundledPlan.TryCreatePreservingDirectory(
+            pages,
+            layout.DirmData,
+            layout.NavmData,
+            out DjVuBundledPlan? plan)
+            || plan == null) {
+            return null;
+        }
+        AtomicFile.WriteAllowLocked(archivePath, destination => {
+            using var sourceStream = new MemoryStream(snapshot, writable: false);
+            DjVuBundledWriter.Write(
+                destination,
+                sourceStream,
+                plan,
+                pageWritten: null,
+                cancellationToken);
+        });
+        return new ArchiveTextLayerWriteResult(ordered.Count, Array.Empty<string>());
+    }
+
+    private static ArchiveTextLayerWriteResult? TryApplyDirectIndirect(
+        string archivePath,
+        ArchiveInfo info,
+        IReadOnlyList<KeyValuePair<int, DjVuPageText>> ordered,
+        DjVuEncoder encoder,
+        DjVuEncodeOptions encodeOptions,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress) {
+
+        if (!info.IsIndirect
+            || !DjVuShim.IsAvailable
+            || !DjVuIndirectLayout.TryRead(archivePath, info.PageCount, out DjVuIndirectLayout? layout)
+            || layout == null) {
+            return null;
+        }
+        var updated = new Dictionary<int, byte[]>();
+        int done = 0;
+        foreach (KeyValuePair<int, DjVuPageText> item in ordered) {
+            cancellationToken.ThrowIfCancellationRequested();
+            int pageIndex = item.Key;
+            byte[] page = layout.ReadStandalonePage(pageIndex);
+            page = encoder.SetPageText(page, item.Value, encodeOptions);
+            if (!DjVuIndirectLayout.DjVuPageFileHeader.TryValidate(page, page.Length, out _)) {
+                return null;
+            }
+            updated[pageIndex] = page;
+            done++;
+            progress?.Report(new ArchiveProgress(
+                "text",
+                done,
+                ordered.Count,
+                "Страница " + (pageIndex + 1)));
+        }
+        string[] oldNames = layout.Entries.Select(entry => entry.Name).ToArray();
+        if (!DjVuIndirectUpdater.TryReplacePages(
+            layout,
+            updated,
+            newNames => RemapOutlineTargets(
+                layout.NavmData,
+                info.OriginalBookmarks,
+                oldNames,
+                newNames),
+            cancellationToken)) {
+            return null;
+        }
+        return new ArchiveTextLayerWriteResult(ordered.Count, Array.Empty<string>());
+    }
+
+    private static byte[]? RemapOutlineTargets(
+        byte[]? navmData,
+        IReadOnlyList<DjVuBookmark>? bookmarks,
+        IReadOnlyList<string> oldNames,
+        IReadOnlyList<string> newNames) {
+
+        if (navmData == null || bookmarks == null || bookmarks.Count == 0) {
+            return navmData;
+        }
+        var mapping = new Dictionary<string, string>(StringComparer.Ordinal);
+        int count = Math.Min(oldNames.Count, newNames.Count);
+        for (int i = 0; i < count; i++) {
+            if (!string.IsNullOrEmpty(oldNames[i]) && !string.IsNullOrEmpty(newNames[i])) {
+                mapping[oldNames[i]] = newNames[i];
+            }
+        }
+        if (mapping.Count == 0) {
+            return navmData;
+        }
+        bool changed = false;
+        IReadOnlyList<DjVuBookmark> remapped = RemapBookmarks(
+            bookmarks,
+            mapping,
+            ref changed);
+        if (!changed) {
+            return navmData;
+        }
+        if (!DjVuShim.TryEncodeOutline(remapped, out byte[] encoded, out string? error)) {
+            throw new DjVuException(error ?? "The document outline could not be encoded.");
+        }
+        return encoded;
+    }
+
+    private static IReadOnlyList<DjVuBookmark> RemapBookmarks(
+        IReadOnlyList<DjVuBookmark> bookmarks,
+        IReadOnlyDictionary<string, string> mapping,
+        ref bool changed) {
+
+        var result = new List<DjVuBookmark>(bookmarks.Count);
+        foreach (DjVuBookmark bookmark in bookmarks) {
+            IReadOnlyList<DjVuBookmark> children = RemapBookmarks(bookmark.Children, mapping, ref changed);
+            string target = bookmark.Target ?? "";
+            string updated = target;
+            if (target.Length > 1 && target[0] == '#') {
+                int fragment = target.IndexOf('#', 1);
+                string id = fragment < 0
+                    ? target.Substring(1)
+                    : target.Substring(1, fragment - 1);
+                if (mapping.TryGetValue(id, out string? mapped)) {
+                    updated = "#" + mapped + (fragment < 0 ? "" : target.Substring(fragment));
+                }
+            }
+            if (!string.Equals(updated, target, StringComparison.Ordinal)) {
+                changed = true;
+            }
+            result.Add(new DjVuBookmark(bookmark.Title, updated, children));
+        }
+        return result;
     }
 }

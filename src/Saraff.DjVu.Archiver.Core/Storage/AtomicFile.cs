@@ -48,11 +48,21 @@ public static class AtomicFile {
     /// Writes bytes atomically, falling back to an in-place overwrite when the destination is locked.
     /// </summary>
     public static void WriteAllBytesAllowLocked(string path, byte[] data) {
+        if (data == null) {
+            throw new ArgumentNullException(nameof(data));
+        }
+        WriteAllowLocked(path, stream => stream.Write(data, 0, data.Length));
+    }
+
+    /// <summary>
+    /// Writes a file atomically through a callback, falling back to an in-place overwrite when locked.
+    /// </summary>
+    public static void WriteAllowLocked(string path, Action<Stream> write) {
         if (path == null) {
             throw new ArgumentNullException(nameof(path));
         }
-        if (data == null) {
-            throw new ArgumentNullException(nameof(data));
+        if (write == null) {
+            throw new ArgumentNullException(nameof(write));
         }
 
         string fullPath = Path.GetFullPath(path);
@@ -67,7 +77,7 @@ public static class AtomicFile {
                 FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None)) {
-                stream.Write(data, 0, data.Length);
+                write(stream);
                 stream.Flush();
             }
             if (!File.Exists(fullPath)) {
@@ -79,14 +89,21 @@ public static class AtomicFile {
                 return;
             } catch (Exception exception) when (
                 exception is IOException || exception is UnauthorizedAccessException) {
-                WriteInPlaceWithBackup(fullPath, data);
+                WriteInPlaceWithBackup(fullPath, stream => {
+                    using FileStream source = new(
+                        temporary,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.Read);
+                    source.CopyTo(stream);
+                });
             }
         } finally {
             TryDelete(temporary);
         }
     }
 
-    private static void WriteInPlaceWithBackup(string path, byte[] data) {
+    private static void WriteInPlaceWithBackup(string path, Action<Stream> write) {
         string backup = GetBackupPath(path);
         if (File.Exists(backup)) {
             File.Copy(backup, path, overwrite: true);
@@ -97,7 +114,7 @@ public static class AtomicFile {
         try {
             using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read)) {
                 writeStarted = true;
-                stream.Write(data, 0, data.Length);
+                write(stream);
                 stream.Flush(flushToDisk: true);
             }
         } catch (Exception exception) {

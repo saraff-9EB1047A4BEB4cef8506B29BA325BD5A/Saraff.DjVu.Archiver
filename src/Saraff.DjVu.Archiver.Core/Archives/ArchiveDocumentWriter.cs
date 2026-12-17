@@ -61,17 +61,50 @@ public static class ArchiveDocumentWriter {
         }
 
         string manifest = ArchiveManifestSerializer.Serialize(tree);
-        ApplyDocumentMetadata(pageMetadata, documentMetadata);
+        var desired = new List<Dictionary<string, string>>(pageMetadata.Count);
+        var changed = new List<int>();
         int index = 0;
         foreach (ArchivePage page in tree.EnumeratePages()) {
             cancellationToken.ThrowIfCancellationRequested();
-            Dictionary<string, string> values = pageMetadata[index];
-            values[ArchiveManifestSerializer.PagePathMetadataKey] = page.OriginalPath;
-            if (index == 0) {
-                values[ArchiveManifestSerializer.TreeMetadataKey] = manifest;
+            Dictionary<string, string> values = CreateDesiredMetadata(
+                page,
+                index,
+                pageMetadata[index],
+                documentMetadata,
+                manifest);
+            desired.Add(values);
+            if (!MetadataEquals(pageMetadata[index], values)) {
+                changed.Add(index);
             }
-            document = encoder.SetMetadata(document, index, values, encodeOptions);
             index++;
+        }
+        if (changed.Count == 1) {
+            int pageIndex = changed[0];
+            document = encoder.SetMetadata(
+                document,
+                pageIndex,
+                desired[pageIndex],
+                encodeOptions);
+        } else if (changed.Count > 1 && DjVuPageContainer.TryReadPages(document, out byte[][] pages)) {
+            foreach (int pageIndex in changed) {
+                cancellationToken.ThrowIfCancellationRequested();
+                pages[pageIndex] = encoder.SetMetadata(
+                    pages[pageIndex],
+                    desired[pageIndex],
+                    encodeOptions);
+            }
+            document = pages.Length == 1
+                ? pages[0]
+                : encoder.EncodeDocument(pages, encodeOptions);
+        } else {
+            foreach (int pageIndex in changed) {
+                cancellationToken.ThrowIfCancellationRequested();
+                document = encoder.SetMetadata(
+                    document,
+                    pageIndex,
+                    desired[pageIndex],
+                    encodeOptions);
+            }
         }
 
         try {
@@ -92,19 +125,43 @@ public static class ArchiveDocumentWriter {
         return new ArchiveWriteResult(document, warnings);
     }
 
-    private static void ApplyDocumentMetadata(
-        List<Dictionary<string, string>> pageMetadata,
-        IReadOnlyDictionary<string, string>? documentMetadata) {
+    internal static Dictionary<string, string> CreateDesiredMetadata(
+        ArchivePage page,
+        int pageIndex,
+        IReadOnlyDictionary<string, string> existing,
+        IReadOnlyDictionary<string, string>? documentMetadata,
+        string manifest) {
 
-        if (documentMetadata == null) {
-            return;
-        }
-        foreach (KeyValuePair<string, string> item in documentMetadata) {
-            if (string.Equals(item.Key, ArchiveManifestSerializer.TreeMetadataKey, StringComparison.Ordinal)
-                || string.Equals(item.Key, ArchiveManifestSerializer.PagePathMetadataKey, StringComparison.Ordinal)) {
-                continue;
+        var values = new Dictionary<string, string>(existing, StringComparer.Ordinal);
+        values[ArchiveManifestSerializer.PagePathMetadataKey] = page.OriginalPath;
+        if (pageIndex == 0) {
+            if (documentMetadata != null) {
+                foreach (KeyValuePair<string, string> item in documentMetadata) {
+                    if (string.Equals(item.Key, ArchiveManifestSerializer.TreeMetadataKey, StringComparison.Ordinal)
+                        || string.Equals(item.Key, ArchiveManifestSerializer.PagePathMetadataKey, StringComparison.Ordinal)) {
+                        continue;
+                    }
+                    values[item.Key] = item.Value;
+                }
             }
-            pageMetadata[0][item.Key] = item.Value;
+            values[ArchiveManifestSerializer.TreeMetadataKey] = manifest;
         }
+        return values;
+    }
+
+    internal static bool MetadataEquals(
+        IReadOnlyDictionary<string, string> existing,
+        IReadOnlyDictionary<string, string> desired) {
+
+        if (existing.Count != desired.Count) {
+            return false;
+        }
+        foreach (KeyValuePair<string, string> item in desired) {
+            if (!existing.TryGetValue(item.Key, out string? value)
+                || !string.Equals(value, item.Value, StringComparison.Ordinal)) {
+                return false;
+            }
+        }
+        return true;
     }
 }
