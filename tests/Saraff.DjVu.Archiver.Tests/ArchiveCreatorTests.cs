@@ -234,6 +234,120 @@ public sealed class ArchiveCreatorTests {
     }
 
     [SkippableFact]
+    public void CreateBatch_ExistingOutput_IsNotOverwrittenWithoutPermission() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WritePng(Path.Combine(input, "page.png"), "PAGE");
+        string outputDirectory = Path.Combine(temp.Root, "out");
+        Directory.CreateDirectory(outputDirectory);
+        string existing = Path.Combine(outputDirectory, "page.djvu");
+        File.WriteAllText(existing, "existing archive");
+        var request = new ImportRequest {
+            Mode = ImportMode.PerFile,
+            IncludeRootFolder = false,
+            Recursive = true,
+        };
+        request.Sources.Add(input);
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
+
+        Assert.ThrowsAny<IOException>(() => ArchiveCreator.CreateBatch(
+            batch,
+            outputDirectory,
+            new ArchiveCreationOptions {
+                AllowOverwrite = false,
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            }));
+        Assert.Equal("existing archive", File.ReadAllText(existing));
+    }
+
+    [SkippableFact]
+    public void CreateBatch_SkipsUnreadableDocumentAndContinues() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WritePng(Path.Combine(input, "good.png"), "GOOD");
+        string bad = Path.Combine(input, "bad.jpg");
+        File.WriteAllBytes(bad, new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 });
+        string outputDirectory = Path.Combine(temp.Root, "out");
+        var request = new ImportRequest {
+            Mode = ImportMode.PerFile,
+            IncludeRootFolder = false,
+            Recursive = true,
+        };
+        request.Sources.Add(input);
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
+
+        ArchiveBatchCreationResult result = ArchiveCreator.CreateBatch(
+            batch,
+            outputDirectory,
+            new ArchiveCreationOptions {
+                AllowOverwrite = false,
+                ConfirmSkipImage = (_, _) => true,
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+
+        Assert.Single(result.Documents);
+        Assert.Equal(1, result.PageCount);
+        Assert.Equal(1, result.SkippedSourceCount);
+        Assert.Contains(result.Warnings, warning => warning.Contains(bad, StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(outputDirectory, "good.djvu")));
+        Assert.False(File.Exists(Path.Combine(outputDirectory, "bad.djvu")));
+    }
+
+    [SkippableFact]
+    public void CreateBatch_FailedDocument_RestoresReplacedOutput() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WritePng(Path.Combine(input, "a.png"), "A");
+        File.WriteAllBytes(Path.Combine(input, "b.jpg"), new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 });
+        string outputDirectory = Path.Combine(temp.Root, "out");
+        Directory.CreateDirectory(outputDirectory);
+        string existing = Path.Combine(outputDirectory, "a.djvu");
+        File.WriteAllText(existing, "original archive");
+        var request = new ImportRequest {
+            Mode = ImportMode.PerFile,
+            IncludeRootFolder = false,
+            Recursive = true,
+        };
+        request.Sources.Add(input);
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => ArchiveCreator.CreateBatch(
+            batch,
+            outputDirectory,
+            new ArchiveCreationOptions {
+                AllowOverwrite = true,
+                ConfirmSkipImage = (_, _) => false,
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            }));
+        Assert.Equal("original archive", File.ReadAllText(existing));
+        Assert.Empty(Directory.GetFiles(outputDirectory, "*.bak"));
+    }
+
+    private static void WritePng(string path, string text) {
+        using var bitmap = new SKBitmap(300, 100);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.White);
+        using var paint = new SKPaint {
+            Color = SKColors.Black,
+            TextSize = 48,
+            Typeface = SKTypeface.Default,
+        };
+        canvas.DrawText(text, 20, 70, paint);
+        using SKImage image = SKImage.FromBitmap(bitmap);
+        using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(path, data.ToArray());
+    }
+
+    [SkippableFact]
     public void Create_PreCancelled_LeavesNoOutput() {
         EnvironmentReport environment = DjVuEnvironment.Probe();
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");

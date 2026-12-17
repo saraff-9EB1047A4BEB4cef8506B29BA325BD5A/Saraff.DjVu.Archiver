@@ -189,6 +189,36 @@ public sealed class ImportPlannerTests {
     }
 
     [Fact]
+    public void CreateBatch_Mirror_AvoidsFileAndDirectoryPathConflicts() {
+        using var temp = new TempDirectory();
+        temp.CreateFile("scan.png");
+        temp.CreateFile("scan.djvu/page.png");
+        var request = new ImportRequest {
+            Mode = ImportMode.Mirror,
+            IncludeRootFolder = false,
+            Recursive = true,
+        };
+        request.Sources.Add(temp.Root);
+
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
+
+        string[] paths = batch.Documents
+            .Select(document => document.RelativeOutputPath)
+            .ToArray();
+        Assert.Equal(2, paths.Length);
+        Assert.Equal(2, paths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        foreach (string path in paths) {
+            Assert.EndsWith(".djvu", path, StringComparison.OrdinalIgnoreCase);
+            foreach (string other in paths) {
+                Assert.False(
+                    other.Length > path.Length
+                    && other.StartsWith(path + "/", StringComparison.OrdinalIgnoreCase),
+                    $"'{path}' must not be both a file and a directory prefix of '{other}'.");
+            }
+        }
+    }
+
+    [Fact]
     public void CreateBatch_PerFolder_GroupsPagesByDirectory() {
         using var temp = new TempDirectory();
         temp.CreateFile("scans/root.tif");

@@ -17,7 +17,9 @@ public sealed record ArchiveInfo(
     bool HasManifest,
     bool IsIndirect,
     IReadOnlyList<DjVuBookmark>? ExternalBookmarks = null,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<string>? IndirectPageIds = null,
+    IReadOnlyList<DjVuBookmark>? OriginalBookmarks = null);
 
 /// <summary>
 /// Reads archive information from a DjVu document.
@@ -76,6 +78,10 @@ public static class ArchiveInspector {
             bookmarks,
             tree,
             includePageBookmarks: hasManifest || usedPageMetadata);
+        document.Dispose();
+        IReadOnlyList<string> indirectPageIds = isIndirect && bookmarks.Count != 0
+            ? DocumentAccess.GetIndirectPageIds(path)
+            : Array.Empty<string>();
         return new ArchiveInfo(
             Path.GetFullPath(path),
             pageCount,
@@ -84,7 +90,9 @@ public static class ArchiveInspector {
             hasManifest,
             isIndirect,
             external,
-            warnings);
+            warnings,
+            indirectPageIds,
+            bookmarks);
     }
 
     private static ArchiveTree? BuildFromPageMetadata(

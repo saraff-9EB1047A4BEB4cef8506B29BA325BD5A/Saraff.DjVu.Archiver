@@ -54,7 +54,8 @@ internal sealed class ArchiveSession {
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null,
         Func<string, CancellationToken, bool>? confirmSkipImage = null,
-        IReadOnlyList<ImportSource>? logicalSources = null) {
+        IReadOnlyList<ImportSource>? logicalSources = null,
+        bool allowOverwrite = false) {
 
         ArchiveCreationResult result = await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -64,7 +65,7 @@ internal sealed class ArchiveSession {
             }
             ImportRequest request = CreateImportRequest(sources, settings, logicalSources);
             ImportPlan plan = ImportPlanner.Create(request);
-            ArchiveCreationOptions options = CreateOptions(settings, cancellationToken);
+            ArchiveCreationOptions options = CreateOptions(settings, cancellationToken, allowOverwrite);
             options.ConfirmSkipImage = confirmSkipImage;
             return ArchiveCreator.Create(
                 plan,
@@ -85,20 +86,23 @@ internal sealed class ArchiveSession {
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null,
         Func<string, CancellationToken, bool>? confirmSkipImage = null,
-        IReadOnlyList<ImportSource>? logicalSources = null) {
+        IReadOnlyList<ImportSource>? logicalSources = null,
+        bool allowOverwrite = false,
+        IReadOnlyCollection<string>? approvedOverwritePaths = null) {
 
         ArchiveBatchCreationResult result = await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
             ImportRequest request = CreateImportRequest(sources, settings, logicalSources);
             ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
-            ArchiveCreationOptions options = CreateOptions(settings, cancellationToken);
+            ArchiveCreationOptions options = CreateOptions(settings, cancellationToken, allowOverwrite);
             options.ConfirmSkipImage = confirmSkipImage;
             return ArchiveCreator.CreateBatch(
                 batch,
                 outputDirectory,
                 options,
                 cancellationToken,
-                progress);
+                progress,
+                approvedOverwritePaths);
         }, cancellationToken).ConfigureAwait(false);
         this.CreationSettings = settings;
         if (result.Documents.Count != 0) {
@@ -135,14 +139,15 @@ internal sealed class ArchiveSession {
         PdfRenderOptions renderOptions,
         ArchiveCreationSettings settings,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        bool allowOverwrite = false) {
 
         await Task.Run(() => {
             PdfArchiveService.CreateArchive(
                 pdfPath,
                 outputPath,
                 renderOptions,
-                CreateOptions(settings, cancellationToken),
+                CreateOptions(settings, cancellationToken, allowOverwrite),
                 cancellationToken,
                 progress);
         }, cancellationToken).ConfigureAwait(false);
@@ -216,6 +221,7 @@ internal sealed class ArchiveSession {
                         progress,
                         includeOutline);
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 if (File.Exists(fullOutput)) {
                     File.Replace(temporary, fullOutput, null);
                 } else {
@@ -518,10 +524,12 @@ internal sealed class ArchiveSession {
 
     private static ArchiveCreationOptions CreateOptions(
         ArchiveCreationSettings settings,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken,
+        bool allowOverwrite = false) {
 
         CompressionProfile profile = CompressionProfileStore.Shared.Get(settings.ProfileName);
         return new ArchiveCreationOptions {
+            AllowOverwrite = allowOverwrite,
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
             EncodeOptions = new DjVuEncodeOptions {
                 Dpi = settings.Dpi,

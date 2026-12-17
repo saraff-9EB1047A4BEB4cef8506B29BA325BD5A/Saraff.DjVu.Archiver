@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace Saraff.DjVu.Archiver.Pdf;
 
@@ -54,7 +55,8 @@ internal static class PdfOutlineInjector {
         string pdfPath,
         Stream output,
         IReadOnlyList<PdfOutlineEntry> entries,
-        int expectedPageCount) {
+        int expectedPageCount,
+        CancellationToken cancellationToken = default) {
 
         if (pdfPath == null) {
             throw new ArgumentNullException(nameof(pdfPath));
@@ -69,6 +71,7 @@ internal static class PdfOutlineInjector {
             throw new ArgumentOutOfRangeException(nameof(expectedPageCount));
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         using FileStream source = new(pdfPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         long fileLength = source.Length;
         long startXref = FindStartXref(source);
@@ -90,7 +93,7 @@ internal static class PdfOutlineInjector {
         }
         if (entries.Count == 0) {
             source.Position = 0;
-            source.CopyTo(output);
+            CopyWithCancellation(source, output, cancellationToken);
             return;
         }
 
@@ -136,9 +139,27 @@ internal static class PdfOutlineInjector {
             nextObjectId,
             xrefOffset);
 
+        cancellationToken.ThrowIfCancellationRequested();
         source.Position = 0;
-        source.CopyTo(output);
+        CopyWithCancellation(source, output, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         output.Write(update.GetBuffer(), 0, checked((int)update.Length));
+    }
+
+    private static void CopyWithCancellation(
+        Stream source,
+        Stream destination,
+        CancellationToken cancellationToken) {
+
+        byte[] buffer = new byte[81920];
+        while (true) {
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = source.Read(buffer, 0, buffer.Length);
+            if (read == 0) {
+                return;
+            }
+            destination.Write(buffer, 0, read);
+        }
     }
 
     private static PdfOutlineNode CreateNode(
@@ -254,16 +275,15 @@ internal static class PdfOutlineInjector {
 
     private static string EncodeLiteralString(string value) {
         var builder = new StringBuilder("(");
-        foreach (char character in value) {
+        foreach (byte valueByte in Encoding.UTF8.GetBytes(value ?? "")) {
+            char character = (char)valueByte;
             if (character == '\\' || character == '(' || character == ')') {
                 builder.Append('\\').Append(character);
-            } else if (character >= 0x20 && character <= 0x7E) {
+            } else if (valueByte >= 0x20 && valueByte <= 0x7E) {
                 builder.Append(character);
             } else {
-                foreach (byte valueByte in Encoding.UTF8.GetBytes(character.ToString())) {
-                    builder.Append('\\')
-                        .Append(Convert.ToString(valueByte, 8).PadLeft(3, '0'));
-                }
+                builder.Append('\\')
+                    .Append(Convert.ToString(valueByte, 8).PadLeft(3, '0'));
             }
         }
         builder.Append(')');

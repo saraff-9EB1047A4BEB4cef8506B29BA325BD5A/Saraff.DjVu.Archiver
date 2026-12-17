@@ -140,7 +140,8 @@ public partial class ScanWindow : Window {
                     files,
                     outputPath!,
                     includeRootFolder: false,
-                    cancellationToken: cancellation.Token);
+                    cancellationToken: cancellation.Token,
+                    allowOverwrite: true);
             if (cancellation.IsCancellationRequested) {
                 this.ViewModel.Status = "Сканирование отменено.";
                 return;

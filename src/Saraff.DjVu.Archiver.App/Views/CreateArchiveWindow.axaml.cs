@@ -23,14 +23,22 @@ public sealed class CreateArchiveResult : IDisposable {
         string outputPath,
         ArchiveCreationSettings settings,
         ScanSourceStager? scanStager = null,
-        IReadOnlyList<ImportSource>? logicalSources = null) {
+        IReadOnlyList<ImportSource>? logicalSources = null,
+        bool allowOverwrite = false,
+        IReadOnlyCollection<string>? approvedOverwritePaths = null) {
 
         this.Sources = sources;
         this.OutputPath = outputPath;
         this.Settings = settings;
         this._scanStager = scanStager;
         this.LogicalSources = logicalSources ?? Array.Empty<ImportSource>();
+        this.AllowOverwrite = allowOverwrite;
+        this.ApprovedOverwritePaths = approvedOverwritePaths ?? Array.Empty<string>();
     }
+
+    public bool AllowOverwrite { get; }
+
+    public IReadOnlyCollection<string> ApprovedOverwritePaths { get; }
 
     public IReadOnlyList<string> Sources { get; }
 
@@ -374,6 +382,8 @@ public partial class CreateArchiveWindow : Window {
                 sources.Add(source.Path!);
             }
         }
+        bool allowOverwrite = this.Overwrite.IsChecked == true;
+        IReadOnlyCollection<string> approvedOverwritePaths = Array.Empty<string>();
         if (batch) {
             var request = new ImportRequest {
                 Mode = mode,
@@ -388,8 +398,13 @@ public partial class CreateArchiveWindow : Window {
                 request.LogicalSources.Add(source);
             }
             ImportBatchPlan plan;
+            List<string> existingPaths;
             try {
                 plan = ImportPlanner.CreateBatch(request);
+                existingPaths = plan.Documents
+                    .Select(document => plan.ResolveOutputPath(output, document))
+                    .Where(File.Exists)
+                    .ToList();
             } catch (Exception exception) when (
                 exception is ImportPlanException
                 || exception is ArgumentException
@@ -398,19 +413,17 @@ public partial class CreateArchiveWindow : Window {
                 this.ValidationText.Text = "Не удалось спланировать импорт: " + exception.Message;
                 return;
             }
-            string? existing = plan.Documents
-                .Select(document => plan.ResolveOutputPath(output, document))
-                .FirstOrDefault(File.Exists);
-            if (existing != null && this.Overwrite.IsChecked != true) {
+            if (existingPaths.Count != 0 && !allowOverwrite) {
                 bool overwrite = await new ConfirmWindow(
                     "Перезапись",
-                    "Файл уже существует. Перезаписать?\n" + existing)
+                    "Файл уже существует. Перезаписать?\n" + existingPaths[0])
                     .ShowDialog<bool>(this);
                 if (!overwrite) {
                     return;
                 }
+                approvedOverwritePaths = existingPaths;
             }
-        } else if (File.Exists(output) && this.Overwrite.IsChecked != true) {
+        } else if (File.Exists(output) && !allowOverwrite) {
             bool overwrite = await new ConfirmWindow(
                 "Перезапись",
                 "Файл уже существует. Перезаписать?\n" + output)
@@ -418,13 +431,16 @@ public partial class CreateArchiveWindow : Window {
             if (!overwrite) {
                 return;
             }
+            allowOverwrite = true;
         }
         var result = new CreateArchiveResult(
             sources,
             output,
             settings,
             this._scanStager,
-            logicalSources);
+            logicalSources,
+            allowOverwrite,
+            approvedOverwritePaths);
         this._stagerTransferred = true;
         this.Close(result);
     }

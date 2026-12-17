@@ -93,6 +93,12 @@ public static class ArchiveTextLayerWriter {
         byte[] document = info.PageCount == 1
             ? pageBytes[0]
             : encoder.EncodeDocument(pageBytes, encodeOptions);
+        IReadOnlyList<DjVuBookmark>? bookmarks = info.ExternalBookmarks == null
+            ? null
+            : ArchiveBookmarkMapper.RemapBookmarks(
+                info.ExternalBookmarks,
+                ArchiveBookmarkMapper.CreateIdentityPageMap(info.PageCount),
+                ArchiveBookmarkMapper.CreateTargetPageMap(info));
         ArchiveWriteResult writeResult = ArchiveDocumentWriter.Apply(
             document,
             info.Tree,
@@ -101,7 +107,7 @@ public static class ArchiveTextLayerWriter {
             info.Metadata,
             requireOutline: false,
             cancellationToken,
-            info.ExternalBookmarks);
+            bookmarks);
         AtomicFile.WriteAllBytesAllowLocked(archivePath, writeResult.Document);
         return new ArchiveTextLayerWriteResult(ordered.Length, writeResult.Warnings);
     }

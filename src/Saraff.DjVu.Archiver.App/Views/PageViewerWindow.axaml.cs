@@ -116,21 +116,25 @@ public partial class PageViewerWindow : Window {
     }
 
     private void ZoomAt(int percent, Point pointer) {
-        Vector oldOffset = this.ViewerScroll.Offset;
-        double oldWidth = Math.Max(1, this.ViewerImage.Bounds.Width + 16);
-        double oldHeight = Math.Max(1, this.ViewerImage.Bounds.Height + 16);
-        double relativeX = Math.Clamp((oldOffset.X + pointer.X) / oldWidth, 0, 1);
-        double relativeY = Math.Clamp((oldOffset.Y + pointer.Y) / oldHeight, 0, 1);
+        Point imageOrigin = this.ViewerImage.TranslatePoint(default, this.ViewerScroll) ?? default;
+        double oldWidth = Math.Max(1, this.ViewerImage.Bounds.Width);
+        double oldHeight = Math.Max(1, this.ViewerImage.Bounds.Height);
+        double relativeX = Math.Clamp((pointer.X - imageOrigin.X) / oldWidth, 0, 1);
+        double relativeY = Math.Clamp((pointer.Y - imageOrigin.Y) / oldHeight, 0, 1);
 
         this._zoomPercent = percent;
         this.UpdateImageSize();
 
         Dispatcher.UIThread.Post(() => {
-            double newWidth = Math.Max(1, this.ViewerImage.Bounds.Width + 16);
-            double newHeight = Math.Max(1, this.ViewerImage.Bounds.Height + 16);
-            double x = Math.Max(0, relativeX * newWidth - pointer.X);
-            double y = Math.Max(0, relativeY * newHeight - pointer.Y);
-            this.ViewerScroll.Offset = new Vector(x, y);
+            Point origin = this.ViewerImage.TranslatePoint(default, this.ViewerScroll) ?? default;
+            double newWidth = Math.Max(1, this.ViewerImage.Bounds.Width);
+            double newHeight = Math.Max(1, this.ViewerImage.Bounds.Height);
+            Vector current = this.ViewerScroll.Offset;
+            double desiredLeft = pointer.X - relativeX * newWidth;
+            double desiredTop = pointer.Y - relativeY * newHeight;
+            this.ViewerScroll.Offset = new Vector(
+                Math.Max(0, current.X + origin.X - desiredLeft),
+                Math.Max(0, current.Y + origin.Y - desiredTop));
         }, DispatcherPriority.Loaded);
     }
 

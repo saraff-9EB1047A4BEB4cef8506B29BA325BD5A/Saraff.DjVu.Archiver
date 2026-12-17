@@ -113,7 +113,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         IReadOnlyList<string> sources,
         string outputPath,
         bool includeRootFolder,
-        CancellationToken cancellationToken = default) {
+        CancellationToken cancellationToken = default,
+        bool allowOverwrite = false) {
 
         return this.CreateAsync(
             sources,
@@ -121,7 +122,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this._session.CreationSettings with {
                 IncludeRootFolder = includeRootFolder,
             },
-            cancellationToken);
+            cancellationToken,
+            allowOverwrite: allowOverwrite);
     }
 
     public async Task<bool> CreateAsync(
@@ -130,7 +132,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         ArchiveCreationSettings settings,
         CancellationToken cancellationToken = default,
         Func<string, CancellationToken, bool>? confirmSkipImage = null,
-        IReadOnlyList<ImportSource>? logicalSources = null) {
+        IReadOnlyList<ImportSource>? logicalSources = null,
+        bool allowOverwrite = false,
+        IReadOnlyCollection<string>? approvedOverwritePaths = null) {
 
         return await this.RunAsync(
             "Создание архива...",
@@ -143,7 +147,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                         operationToken,
                         progress,
                         confirmSkipImage,
-                        logicalSources);
+                        logicalSources,
+                        allowOverwrite);
                     this.Rebuild();
                     this.Status = result.SkippedSourceCount == 0
                         ? "Создан: " + outputPath
@@ -157,7 +162,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                     operationToken,
                     progress,
                     confirmSkipImage,
-                    logicalSources);
+                    logicalSources,
+                    allowOverwrite,
+                    approvedOverwritePaths);
                 this.Rebuild();
                 this.Status = batch.SkippedSourceCount == 0
                     ? $"Создано документов: {batch.Documents.Count}; страниц: {batch.PageCount}: {outputPath}"
@@ -182,7 +189,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     public async Task<bool> CreateFromPdfAsync(
         string pdfPath,
         string outputPath,
-        ArchiveCreationSettings settings) {
+        ArchiveCreationSettings settings,
+        bool allowOverwrite = false) {
 
         return await this.RunAsync("Импорт PDF...", async (cancellationToken, progress) => {
             var render = new PdfRenderOptions {
@@ -194,7 +202,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 render,
                 settings,
                 cancellationToken,
-                progress);
+                progress,
+                allowOverwrite);
             this.Rebuild();
             this.Status = "Создан из PDF: " + outputPath;
         });

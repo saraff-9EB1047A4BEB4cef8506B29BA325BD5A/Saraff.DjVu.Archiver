@@ -6,6 +6,7 @@ using System.Threading;
 using Saraff.DjVu;
 using Saraff.DjVu.Tiff;
 using Saraff.DjVu.Archiver.Import;
+using Saraff.DjVu.Archiver.Paths;
 using Saraff.DjVu.Archiver.Runtime;
 
 namespace Saraff.DjVu.Archiver.Archives;
@@ -29,6 +30,11 @@ public sealed class ArchiveCreationOptions {
     /// Gets or sets a value indicating whether an outline is required.
     /// </summary>
     public bool RequireOutline { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether an existing output file may be replaced.
+    /// </summary>
+    public bool AllowOverwrite { get; set; } = true;
 
     /// <summary>
     /// Decides whether to skip an image that could not be decoded. Returning false cancels creation.
@@ -66,19 +72,26 @@ public sealed class ArchiveBatchCreationResult {
     /// <summary>
     /// Initializes a new batch creation result.
     /// </summary>
-    public ArchiveBatchCreationResult(IReadOnlyList<ArchiveBatchItemResult> documents) {
+    public ArchiveBatchCreationResult(
+        IReadOnlyList<ArchiveBatchItemResult> documents,
+        int skippedSourceCount = 0,
+        IEnumerable<string>? warnings = null) {
+
         this.Documents = documents ?? throw new ArgumentNullException(nameof(documents));
         int pages = 0;
-        int skipped = 0;
-        var warnings = new List<string>();
+        int skipped = skippedSourceCount;
+        var allWarnings = new List<string>();
+        if (warnings != null) {
+            allWarnings.AddRange(warnings);
+        }
         foreach (ArchiveBatchItemResult document in documents) {
             pages += document.Result.PageCount;
             skipped += document.Result.SkippedSourceCount;
-            warnings.AddRange(document.Result.Warnings);
+            allWarnings.AddRange(document.Result.Warnings);
         }
         this.PageCount = pages;
         this.SkippedSourceCount = skipped;
-        this.Warnings = warnings;
+        this.Warnings = allWarnings;
     }
 
     /// <summary>
@@ -117,6 +130,26 @@ public static class ArchiveCreator {
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null) {
 
+        options ??= new ArchiveCreationOptions();
+        return CreateCore(
+            plan,
+            outputPath,
+            options,
+            cancellationToken,
+            progress,
+            options.AllowOverwrite,
+            skipEmptyDocument: false);
+    }
+
+    private static ArchiveCreationResult CreateCore(
+        ImportPlan plan,
+        string outputPath,
+        ArchiveCreationOptions? options,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress,
+        bool allowOverwrite,
+        bool skipEmptyDocument) {
+
         if (plan == null) {
             throw new ArgumentNullException(nameof(plan));
         }
@@ -125,6 +158,9 @@ public static class ArchiveCreator {
         }
 
         options ??= new ArchiveCreationOptions();
+        if (!allowOverwrite && File.Exists(Path.GetFullPath(outputPath))) {
+            throw new IOException("Файл уже существует. Перезапись не разрешена: " + outputPath);
+        }
         var warnings = new List<string>();
         var encoder = new DjVuEncoder(options.EncoderOptions);
         string tempDirectory = Path.Combine(
@@ -186,6 +222,14 @@ public static class ArchiveCreator {
             cancellationToken.ThrowIfCancellationRequested();
             int totalPages = conversions.Sum(item => item.PageCount);
             if (totalPages == 0) {
+                if (skipEmptyDocument) {
+                    return new ArchiveCreationResult(
+                        Path.GetFullPath(outputPath),
+                        0,
+                        warnings) {
+                        SkippedSourceCount = conversions.Count(item => item.PageCount == 0),
+                    };
+                }
                 throw new InvalidDataException("No readable pages remain to create the archive.");
             }
 
@@ -248,7 +292,7 @@ public static class ArchiveCreator {
                 cancellationToken);
             document = writeResult.Document;
             warnings.AddRange(writeResult.Warnings);
-            AtomicWrite(outputPath, document);
+            AtomicWrite(outputPath, document, allowOverwrite);
             return new ArchiveCreationResult(Path.GetFullPath(outputPath), pages.Count, warnings) {
                 SkippedSourceCount = skippedSourceCount,
             };
@@ -265,7 +309,8 @@ public static class ArchiveCreator {
         string outputDirectory,
         ArchiveCreationOptions? options = null,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        IReadOnlyCollection<string>? approvedOverwritePaths = null) {
 
         if (batch == null) {
             throw new ArgumentNullException(nameof(batch));
@@ -274,21 +319,48 @@ public static class ArchiveCreator {
             throw new ArgumentException("An output directory is required.", nameof(outputDirectory));
         }
 
+        options ??= new ArchiveCreationOptions();
         string fullOutputDirectory = Path.GetFullPath(outputDirectory);
         Directory.CreateDirectory(fullOutputDirectory);
         var documents = new List<ArchiveBatchItemResult>(batch.Documents.Count);
         var createdFiles = new List<string>();
+        var backups = new List<(string OutputPath, string BackupPath)>();
+        var warnings = new List<string>();
+        int skippedSources = 0;
         try {
             foreach (ImportDocumentPlan document in batch.Documents) {
                 cancellationToken.ThrowIfCancellationRequested();
                 string outputPath = batch.ResolveOutputPath(fullOutputDirectory, document);
                 bool existed = File.Exists(outputPath);
-                ArchiveCreationResult result = Create(
+                bool allowOverwrite = options.AllowOverwrite || IsApprovedOverwrite(
+                    approvedOverwritePaths,
+                    outputPath);
+                if (existed && !allowOverwrite) {
+                    throw new IOException("Файл уже существует. Перезапись не разрешена: " + outputPath);
+                }
+                string? backup = null;
+                if (existed) {
+                    backup = outputPath + "." + Guid.NewGuid().ToString("N") + ".bak";
+                    File.Copy(outputPath, backup, overwrite: false);
+                    backups.Add((outputPath, backup));
+                }
+                ArchiveCreationResult result = CreateCore(
                     document.Plan,
                     outputPath,
                     options,
                     cancellationToken,
-                    progress);
+                    progress,
+                    allowOverwrite,
+                    skipEmptyDocument: true);
+                if (result.PageCount == 0) {
+                    skippedSources += result.SkippedSourceCount;
+                    warnings.AddRange(result.Warnings);
+                    if (backup != null) {
+                        backups.RemoveAll(item => string.Equals(item.BackupPath, backup, StringComparison.Ordinal));
+                        TryDelete(backup);
+                    }
+                    continue;
+                }
                 documents.Add(new ArchiveBatchItemResult(document.RelativeOutputPath, result));
                 if (!existed) {
                     createdFiles.Add(outputPath);
@@ -298,10 +370,31 @@ public static class ArchiveCreator {
             foreach (string created in createdFiles) {
                 TryDelete(created);
             }
+            for (int i = backups.Count - 1; i >= 0; i--) {
+                RestoreBackup(backups[i].BackupPath, backups[i].OutputPath);
+            }
             throw;
         }
+        foreach ((_, string backup) in backups) {
+            TryDelete(backup);
+        }
+        return new ArchiveBatchCreationResult(documents, skippedSources, warnings);
+    }
 
-        return new ArchiveBatchCreationResult(documents);
+    private static bool IsApprovedOverwrite(
+        IReadOnlyCollection<string>? approvedPaths,
+        string outputPath) {
+
+        if (approvedPaths == null || approvedPaths.Count == 0) {
+            return false;
+        }
+        string fullPath = Path.GetFullPath(outputPath);
+        foreach (string approved in approvedPaths) {
+            if (ArchivePathSanitizer.AreSamePath(approved, fullPath)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static ArchivePage? FindPlannedPage(
@@ -370,16 +463,22 @@ public static class ArchiveCreator {
             || string.Equals(extension, ".tiff", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void AtomicWrite(string outputPath, byte[] data) {
+    private static void AtomicWrite(string outputPath, byte[] data, bool allowOverwrite) {
         string fullPath = Path.GetFullPath(outputPath);
         string? directory = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(directory)) {
             Directory.CreateDirectory(directory);
         }
+        if (!allowOverwrite && File.Exists(fullPath)) {
+            throw new IOException("Файл уже существует. Перезапись не разрешена: " + outputPath);
+        }
         string temporary = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             File.WriteAllBytes(temporary, data);
             if (File.Exists(fullPath)) {
+                if (!allowOverwrite) {
+                    throw new IOException("Файл уже существует. Перезапись не разрешена: " + outputPath);
+                }
                 File.Replace(temporary, fullPath, null);
             } else {
                 File.Move(temporary, fullPath);
@@ -387,6 +486,17 @@ public static class ArchiveCreator {
         } catch {
             TryDelete(temporary);
             throw;
+        }
+    }
+
+    private static void RestoreBackup(string backupPath, string outputPath) {
+        try {
+            if (!File.Exists(backupPath)) {
+                return;
+            }
+            File.Move(backupPath, outputPath, overwrite: true);
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
         }
     }
 

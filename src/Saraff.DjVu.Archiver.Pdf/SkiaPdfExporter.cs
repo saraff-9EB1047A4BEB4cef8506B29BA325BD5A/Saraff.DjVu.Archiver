@@ -45,8 +45,10 @@ public static class SkiaPdfExporter {
         if (includeOutline) {
             IReadOnlyList<PdfOutlineEntry> outline = BuildOutline(archive, pageIndexes);
             if (outline.Count != 0) {
+                string temporaryDirectory = ResolveStagingDirectory(output);
+                Directory.CreateDirectory(temporaryDirectory);
                 string temporary = Path.Combine(
-                    Path.GetTempPath(),
+                    temporaryDirectory,
                     "dvfolio-pdf-" + Guid.NewGuid().ToString("N") + ".tmp");
                 try {
                     int count;
@@ -60,7 +62,13 @@ public static class SkiaPdfExporter {
                             cancellationToken,
                             progress);
                     }
-                    PdfOutlineInjector.Apply(temporary, output, outline, pageIndexes.Count);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    PdfOutlineInjector.Apply(
+                        temporary,
+                        output,
+                        outline,
+                        pageIndexes.Count,
+                        cancellationToken);
                     return count;
                 } finally {
                     try {
@@ -132,6 +140,16 @@ public static class SkiaPdfExporter {
         return count;
     }
 
+    private static string ResolveStagingDirectory(Stream output) {
+        if (output is FileStream fileStream && !string.IsNullOrWhiteSpace(fileStream.Name)) {
+            string? directory = Path.GetDirectoryName(Path.GetFullPath(fileStream.Name));
+            if (!string.IsNullOrWhiteSpace(directory)) {
+                return directory!;
+            }
+        }
+        return Path.GetTempPath();
+    }
+
     private static IReadOnlyList<PdfOutlineEntry> BuildOutline(
         ArchiveInfo archive,
         IReadOnlyList<int> pageIndexes) {
@@ -140,9 +158,10 @@ public static class SkiaPdfExporter {
         for (int i = 0; i < pageIndexes.Count; i++) {
             pageMap[pageIndexes[i]] = i;
         }
-        IReadOnlyList<DjVuBookmark> bookmarks = ArchiveOutlineBuilder.Build(
-            archive.Tree,
-            archive.ExternalBookmarks);
+        IReadOnlyList<DjVuBookmark> bookmarks =
+            !archive.HasManifest && archive.OriginalBookmarks is { Count: > 0 } original
+                ? original
+                : ArchiveOutlineBuilder.Build(archive.Tree, archive.ExternalBookmarks);
         var result = new List<PdfOutlineEntry>(bookmarks.Count);
         foreach (DjVuBookmark bookmark in bookmarks) {
             PdfOutlineEntry? entry = ConvertBookmark(bookmark, pageMap);
@@ -188,7 +207,7 @@ public static class SkiaPdfExporter {
             return null;
         }
         return uri.Scheme switch {
-            "http" or "https" or "mailto" or "ftp" => target,
+            "http" or "https" or "mailto" or "ftp" => uri.AbsoluteUri,
             _ => null,
         };
     }

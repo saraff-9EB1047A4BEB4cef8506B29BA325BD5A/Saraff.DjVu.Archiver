@@ -29,6 +29,9 @@ public sealed class IndirectArchiveTests {
         Assert.Equal(2, initial.PageCount);
         ArchivePage[] initialPages = initial.Tree.EnumeratePages().ToArray();
         Assert.Equal(new[] { "page-0001", "page-0002" }, initialPages.Select(page => page.Name));
+        IReadOnlyList<string> pageIds = DocumentAccess.GetIndirectPageIds(archive);
+        Assert.Equal(2, pageIds.Count);
+        Assert.All(pageIds, id => Assert.False(string.IsNullOrWhiteSpace(id)));
 
         ArchiveEditor.Rename(archive, initialPages[0].Path, "cover", options);
         ArchiveInfo renamed = ArchiveInspector.Read(archive);

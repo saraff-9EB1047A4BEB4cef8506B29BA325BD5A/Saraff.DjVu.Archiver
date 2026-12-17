@@ -610,30 +610,10 @@ public static class ArchiveEditor {
                 pageMap[i + 1] = newIndex + 1;
             }
         }
-        return RemapBookmarks(context.Info.ExternalBookmarks, pageMap);
-    }
-
-    private static IReadOnlyList<DjVuBookmark> RemapBookmarks(
-        IReadOnlyList<DjVuBookmark> bookmarks,
-        IReadOnlyDictionary<int, int> pageMap) {
-
-        var result = new List<DjVuBookmark>(bookmarks.Count);
-        foreach (DjVuBookmark bookmark in bookmarks) {
-            IReadOnlyList<DjVuBookmark> children = RemapBookmarks(bookmark.Children, pageMap);
-            int? targetPage = bookmark.PageNumber;
-            if (targetPage.HasValue) {
-                if (!pageMap.TryGetValue(targetPage.Value, out int newPage)) {
-                    continue;
-                }
-                result.Add(new DjVuBookmark(
-                    bookmark.Title,
-                    "#" + newPage.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    children));
-            } else {
-                result.Add(new DjVuBookmark(bookmark.Title, bookmark.Target, children));
-            }
-        }
-        return result;
+        return ArchiveBookmarkMapper.RemapBookmarks(
+            context.Info.ExternalBookmarks,
+            pageMap,
+            ArchiveBookmarkMapper.CreateTargetPageMap(context.Info));
     }
 
     private static List<ArchiveNode> OrderNodes(ArchiveFolder folder, HashSet<ArchiveNode> selected) {

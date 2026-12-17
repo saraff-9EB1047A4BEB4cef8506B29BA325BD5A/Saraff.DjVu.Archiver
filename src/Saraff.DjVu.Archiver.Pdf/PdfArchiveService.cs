@@ -144,7 +144,7 @@ public static class PdfArchiveService {
                 if (texts.Count != 0) {
                     ArchiveTextLayerWriter.Apply(stagingPath, texts, cancellationToken, progress);
                 }
-                PublishArchive(stagingPath, targetPath);
+                PublishArchive(stagingPath, targetPath, creationOptions.AllowOverwrite);
                 stagingPath = null;
                 return result with { OutputPath = targetPath };
             }
@@ -309,9 +309,11 @@ public static class PdfArchiveService {
             CancellationToken = options.EncodeOptions.CancellationToken,
         };
         return new ArchiveCreationOptions {
+            AllowOverwrite = options.AllowOverwrite,
             EncoderOptions = options.EncoderOptions,
             EncodeOptions = encode,
             RequireOutline = options.RequireOutline,
+            ConfirmSkipImage = options.ConfirmSkipImage,
         };
     }
 
@@ -331,8 +333,11 @@ public static class PdfArchiveService {
             "." + Path.GetFileName(targetPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
     }
 
-    private static void PublishArchive(string sourcePath, string targetPath) {
+    private static void PublishArchive(string sourcePath, string targetPath, bool allowOverwrite) {
         if (File.Exists(targetPath)) {
+            if (!allowOverwrite) {
+                throw new IOException("Файл уже существует. Перезапись не разрешена: " + targetPath);
+            }
             try {
                 File.Replace(sourcePath, targetPath, null);
             } catch (PlatformNotSupportedException) {

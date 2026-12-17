@@ -508,6 +508,7 @@ internal static class Program {
             throw new ArgumentException("Некорректное значение --dpi: " + dpiText);
         }
         return new ArchiveCreationOptions {
+            AllowOverwrite = parsed.Has("--overwrite"),
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
             EncodeOptions = new DjVuEncodeOptions {
                 Dpi = dpi,

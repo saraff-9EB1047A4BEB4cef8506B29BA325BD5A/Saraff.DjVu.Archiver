@@ -115,23 +115,115 @@ public static class ImportPlanner {
         ImportRequest request,
         ScanResult scan) {
 
-        var used = new HashSet<string>(ArchivePathSanitizer.OutputPathComparer);
+        var comparer = ArchivePathSanitizer.OutputPathComparer;
+        var usedFiles = new HashSet<string>(comparer);
+        var usedDirectories = new HashSet<string>(comparer);
+        var mappedDirectories = new Dictionary<string, string>(comparer);
         var documents = new List<ImportDocumentPlan>(scan.Files.Count);
         foreach (SourceFile file in scan.Files) {
             string[] segments = SplitRelativePath(file.RelativePath);
-            string directory = segments.Length > 1
+            string sourceDirectory = segments.Length > 1
                 ? string.Join(
                     "/",
                     segments[..^1].Select(ArchivePathSanitizer.SanitizeSegment))
                 : "";
+            string directory = MapMirrorDirectory(
+                sourceDirectory,
+                mappedDirectories,
+                usedFiles,
+                usedDirectories);
             string fileName = OutputNameForFile(file.Name);
             string candidate = string.IsNullOrEmpty(directory)
                 ? fileName
                 : directory + "/" + fileName;
-            string relativePath = ArchivePathSanitizer.MakeUniqueRelativePath(candidate, used);
+            string relativePath = MakeUniqueMirrorFilePath(
+                candidate,
+                usedFiles,
+                usedDirectories);
             documents.Add(BuildDocument(request, scan, new[] { file }, relativePath));
         }
         return documents;
+    }
+
+    private static string MapMirrorDirectory(
+        string sourceDirectory,
+        Dictionary<string, string> mappedDirectories,
+        HashSet<string> usedFiles,
+        HashSet<string> usedDirectories) {
+
+        if (sourceDirectory.Length == 0) {
+            return "";
+        }
+        if (mappedDirectories.TryGetValue(sourceDirectory, out string? existing)) {
+            return existing;
+        }
+        string mapped = "";
+        foreach (string segment in SplitRelativePath(sourceDirectory)) {
+            string candidateSegment = segment;
+            int suffix = 2;
+            string candidate = string.IsNullOrEmpty(mapped)
+                ? candidateSegment
+                : mapped + "/" + candidateSegment;
+            while (usedFiles.Contains(candidate)) {
+                candidateSegment = AddSuffix(segment, suffix++);
+                candidate = string.IsNullOrEmpty(mapped)
+                    ? candidateSegment
+                    : mapped + "/" + candidateSegment;
+            }
+            mapped = candidate;
+            AddDirectoryPrefixes(mapped, usedDirectories);
+        }
+        mappedDirectories[sourceDirectory] = mapped;
+        return mapped;
+    }
+
+    private static string MakeUniqueMirrorFilePath(
+        string candidate,
+        HashSet<string> usedFiles,
+        HashSet<string> usedDirectories) {
+
+        string? directory = Path.GetDirectoryName(candidate)?.Replace('\\', '/') ?? "";
+        string name = Path.GetFileNameWithoutExtension(candidate);
+        string extension = Path.GetExtension(candidate);
+        int suffix = 2;
+        string current = candidate;
+        while (usedFiles.Contains(current)
+            || usedDirectories.Contains(current)
+            || usedFiles.Any(item => IsDescendantPath(item, current))) {
+            string next = name + " (" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + extension;
+            current = string.IsNullOrEmpty(directory) ? next : directory + "/" + next;
+            suffix++;
+        }
+        usedFiles.Add(current);
+        AddDirectoryPrefixes(directory, usedDirectories);
+        return current;
+    }
+
+    private static void AddDirectoryPrefixes(string directory, HashSet<string> usedDirectories) {
+        if (string.IsNullOrEmpty(directory)) {
+            return;
+        }
+        string[] segments = SplitRelativePath(directory);
+        string current = "";
+        foreach (string segment in segments) {
+            current = string.IsNullOrEmpty(current) ? segment : current + "/" + segment;
+            usedDirectories.Add(current);
+        }
+    }
+
+    private static bool IsDescendantPath(string path, string ancestor) {
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        return path.Length > ancestor.Length
+            && path.StartsWith(ancestor, comparison)
+            && string.Equals(path.Substring(ancestor.Length, 1), "/", StringComparison.Ordinal);
+    }
+
+    private static string AddSuffix(string name, int suffix) {
+        string baseName = Path.GetFileNameWithoutExtension(name);
+        string extension = Path.GetExtension(name);
+        return baseName + " (" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + extension;
     }
 
     private static IReadOnlyList<ImportDocumentPlan> BuildPerFolderDocuments(

@@ -182,6 +182,95 @@ public sealed class M5PdfOcrTests {
     }
 
     [SkippableFact]
+    public void Pdf_Export_PreservesNestedBookmarksOfOrdinaryDjvuWithoutManifest() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WritePng(Path.Combine(input, "page-1.png"), "ONE");
+        WritePng(Path.Combine(input, "page-2.png"), "TWO");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(input);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        var encoder = new DjVuEncoder(DjVuEnvironment.CreateEncoderOptions());
+        byte[] bytes = File.ReadAllBytes(archive);
+        using (DjVuDocument document = DjVuDocument.Open(archive)) {
+            for (int i = 0; i < document.PageCount; i++) {
+                var metadata = new Dictionary<string, string>(
+                    document.GetPageMetadata(i),
+                    StringComparer.Ordinal);
+                metadata.Remove(ArchiveManifestSerializer.TreeMetadataKey);
+                metadata.Remove(ArchiveManifestSerializer.PagePathMetadataKey);
+                bytes = encoder.SetMetadata(bytes, i, metadata);
+            }
+        }
+        bytes = encoder.SetBookmarks(bytes, new[] {
+            new DjVuBookmark("Chapter", "#1", new[] {
+                new DjVuBookmark("Section", "#2"),
+            }),
+            new DjVuBookmark("Site", "https://example.com/😀"),
+        });
+        File.WriteAllBytes(archive, bytes);
+        ArchiveInfo archiveInfo = ArchiveInspector.Read(archive);
+        Assert.False(archiveInfo.HasManifest);
+        Assert.Equal(2, archiveInfo.OriginalBookmarks?.Count ?? 0);
+
+        string exported = Path.Combine(temp.Root, "export.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            int count = SkiaPdfExporter.Export(archive, stream, includeTextLayer: false);
+            Assert.Equal(2, count);
+        }
+
+        IReadOnlyList<PdfBookmarkSnapshot> bookmarks = ReadPdfBookmarks(exported);
+        PdfBookmarkSnapshot chapter = Assert.Single(bookmarks, item => item.Title == "Chapter");
+        Assert.Equal(0, chapter.PageIndex);
+        PdfBookmarkSnapshot section = Assert.Single(chapter.Children);
+        Assert.Equal("Section", section.Title);
+        Assert.Equal(1, section.PageIndex);
+        Assert.Contains("https://example.com/%F0%9F%98%80", File.ReadAllText(exported, Encoding.Latin1));
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_OutlineInjectionHonorsCancellationBeforeCopying() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "PAGE");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        string basePdf = Path.Combine(temp.Root, "base.pdf");
+        using (FileStream stream = File.Create(basePdf)) {
+            SkiaPdfExporter.Export(archive, stream, includeTextLayer: false, includeOutline: false);
+        }
+        using var output = new MemoryStream();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => PdfOutlineInjector.Apply(
+            basePdf,
+            output,
+            new[] { new PdfOutlineEntry("Page", 0, null, Array.Empty<PdfOutlineEntry>()) },
+            1,
+            cancellation.Token));
+        Assert.Equal(0, output.Length);
+    }
+
+    [SkippableFact]
     public void Pdf_Import_ExtractsExistingTextLayer() {
         EnvironmentReport environment = DjVuEnvironment.Probe();
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");

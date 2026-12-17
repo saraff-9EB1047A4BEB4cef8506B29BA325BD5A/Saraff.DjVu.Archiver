@@ -200,6 +200,7 @@ public partial class MainWindow : Window {
             return;
         }
         string outputPath = ArchivePathSuggestions.Suggest(source);
+        bool allowOverwrite = false;
         if (File.Exists(outputPath)) {
             bool overwrite = await new ConfirmWindow(
                 "Перезапись",
@@ -208,6 +209,7 @@ public partial class MainWindow : Window {
             if (!overwrite) {
                 return;
             }
+            allowOverwrite = true;
         }
         var settings = new ArchiveCreationSettings(
             this._appSettings.DefaultProfile,
@@ -222,13 +224,18 @@ public partial class MainWindow : Window {
                     ? settings.Dpi
                     : (this._appSettings.PdfDpi > 0 ? this._appSettings.PdfDpi : 300),
             };
-            created = await this.ViewModel.CreateFromPdfAsync(source, outputPath, pdfSettings);
+            created = await this.ViewModel.CreateFromPdfAsync(
+                source,
+                outputPath,
+                pdfSettings,
+                allowOverwrite);
         } else {
             created = await this.ViewModel.CreateAsync(
                 new[] { source },
                 outputPath,
                 settings,
-                confirmSkipImage: this.ConfirmSkipImage);
+                confirmSkipImage: this.ConfirmSkipImage,
+                allowOverwrite: allowOverwrite);
         }
         if (created) {
             this._appSettings.LastOutputDirectory = Path.GetDirectoryName(outputPath);
@@ -335,21 +342,25 @@ public partial class MainWindow : Window {
         }
 
         Point pointer = e.GetPosition(this.PreviewScroll);
-        Vector oldOffset = this.PreviewScroll.Offset;
-        double oldWidth = Math.Max(1, this.PreviewImage.Bounds.Width + 20);
-        double oldHeight = Math.Max(1, this.PreviewImage.Bounds.Height + 20);
-        double relativeX = Math.Clamp((oldOffset.X + pointer.X) / oldWidth, 0, 1);
-        double relativeY = Math.Clamp((oldOffset.Y + pointer.Y) / oldHeight, 0, 1);
+        Point imageOrigin = this.PreviewImage.TranslatePoint(default, this.PreviewScroll) ?? default;
+        double oldWidth = Math.Max(1, this.PreviewImage.Bounds.Width);
+        double oldHeight = Math.Max(1, this.PreviewImage.Bounds.Height);
+        double relativeX = Math.Clamp((pointer.X - imageOrigin.X) / oldWidth, 0, 1);
+        double relativeY = Math.Clamp((pointer.Y - imageOrigin.Y) / oldHeight, 0, 1);
 
         this.SetCustomPreviewZoom(next);
         this.UpdatePreviewSize();
 
         Dispatcher.UIThread.Post(() => {
-            double newWidth = Math.Max(1, this.PreviewImage.Bounds.Width + 20);
-            double newHeight = Math.Max(1, this.PreviewImage.Bounds.Height + 20);
-            double x = Math.Max(0, relativeX * newWidth - pointer.X);
-            double y = Math.Max(0, relativeY * newHeight - pointer.Y);
-            this.PreviewScroll.Offset = new Vector(x, y);
+            Point origin = this.PreviewImage.TranslatePoint(default, this.PreviewScroll) ?? default;
+            double newWidth = Math.Max(1, this.PreviewImage.Bounds.Width);
+            double newHeight = Math.Max(1, this.PreviewImage.Bounds.Height);
+            Vector current = this.PreviewScroll.Offset;
+            double desiredLeft = pointer.X - relativeX * newWidth;
+            double desiredTop = pointer.Y - relativeY * newHeight;
+            this.PreviewScroll.Offset = new Vector(
+                Math.Max(0, current.X + origin.X - desiredLeft),
+                Math.Max(0, current.Y + origin.Y - desiredTop));
         }, DispatcherPriority.Loaded);
     }
 
@@ -596,7 +607,11 @@ public partial class MainWindow : Window {
                 ArchiveCreationSettings pdfSettings = result.Settings with {
                     Dpi = result.Settings.Dpi > 0 ? result.Settings.Dpi : 300,
                 };
-                created = await this.ViewModel.CreateFromPdfAsync(pdf, result.OutputPath, pdfSettings);
+                created = await this.ViewModel.CreateFromPdfAsync(
+                    pdf,
+                    result.OutputPath,
+                    pdfSettings,
+                    allowOverwrite: result.AllowOverwrite || result.ApprovedOverwritePaths.Count != 0);
                 if (created) {
                     this._appSettings.PdfDpi = pdfSettings.Dpi;
                 }
@@ -606,7 +621,9 @@ public partial class MainWindow : Window {
                     result.OutputPath,
                     result.Settings,
                     confirmSkipImage: this.ConfirmSkipImage,
-                    logicalSources: result.LogicalSources);
+                    logicalSources: result.LogicalSources,
+                    allowOverwrite: result.AllowOverwrite,
+                    approvedOverwritePaths: result.ApprovedOverwritePaths);
             }
             if (created) {
                 this._appSettings.DefaultProfile = result.Settings.ProfileName;
