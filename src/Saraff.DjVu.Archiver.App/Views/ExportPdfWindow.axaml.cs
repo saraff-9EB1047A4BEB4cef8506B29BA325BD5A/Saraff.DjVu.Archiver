@@ -3,7 +3,7 @@ using Avalonia.Interactivity;
 
 namespace Saraff.DjVu.Archiver.App.Views;
 
-public sealed record ExportPdfDialogResult(bool AllPages, bool IncludeTextLayer);
+public sealed record ExportPdfDialogResult(bool AllPages, bool IncludeTextLayer, bool IncludeOutline);
 
 public partial class ExportPdfWindow : Window {
 
@@ -20,7 +20,8 @@ public partial class ExportPdfWindow : Window {
     private void Export_Click(object? sender, RoutedEventArgs e) {
         this.Close(new ExportPdfDialogResult(
             this.ScopeAll.IsChecked == true,
-            this.TextLayerBox.IsChecked == true));
+            this.TextLayerBox.IsChecked == true,
+            this.OutlineBox.IsChecked == true));
     }
 
     private void Cancel_Click(object? sender, RoutedEventArgs e) {

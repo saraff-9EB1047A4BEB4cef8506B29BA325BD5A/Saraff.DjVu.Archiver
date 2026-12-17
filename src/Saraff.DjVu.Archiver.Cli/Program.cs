@@ -339,7 +339,7 @@ internal static class Program {
     private static int ExportPdfCommand(string[] args) {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         if (parsed.Positionals.Count != 2) {
-            Console.Error.WriteLine("Использование: dvfolio export-pdf <archive.djvu> <out.pdf> [--node <path>] [--pages 1-5] [--no-text] [--overwrite]");
+            Console.Error.WriteLine("Использование: dvfolio export-pdf <archive.djvu> <out.pdf> [--node <path>] [--pages 1-5] [--no-text] [--no-outline] [--overwrite]");
             return 2;
         }
         string archive = parsed.Positionals[0];
@@ -362,7 +362,8 @@ internal static class Program {
                     stream,
                     parsed.GetValue("--node"),
                     ParsePageSelection(parsed.GetValue("--pages")),
-                    includeTextLayer: !parsed.Has("--no-text"));
+                    includeTextLayer: !parsed.Has("--no-text"),
+                    includeOutline: !parsed.Has("--no-outline"));
             }
             if (File.Exists(fullOutput)) {
                 File.Replace(temporary, fullOutput, null);

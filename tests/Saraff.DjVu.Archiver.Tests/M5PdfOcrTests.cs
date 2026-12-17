@@ -1,10 +1,13 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using PDFiumCore;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Extraction;
@@ -86,6 +89,96 @@ public sealed class M5PdfOcrTests {
         Assert.Equal(expected.Width, actual.Width);
         Assert.Equal(expected.Height, actual.Height);
         Assert.Equal(expected.Pixels, actual.Pixels);
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_WritesOutlineFromArchiveTree() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(Path.Combine(input, "Документы"));
+        WritePng(Path.Combine(input, "Документы", "page-1.png"), "ONE");
+        WritePng(Path.Combine(input, "Документы", "page-2.png"), "TWO");
+        WritePng(Path.Combine(input, "cover.png"), "COVER");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest {
+            IncludeRootFolder = true,
+            Recursive = true,
+            PreserveHierarchy = true,
+        };
+        request.Sources.Add(input);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+
+        string exported = Path.Combine(temp.Root, "export.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            int count = SkiaPdfExporter.Export(archive, stream);
+            Assert.Equal(3, count);
+        }
+
+        IReadOnlyList<PdfBookmarkSnapshot> bookmarks = ReadPdfBookmarks(exported);
+        PdfBookmarkSnapshot root = Assert.Single(bookmarks);
+        Assert.Equal("input", root.Title);
+        Assert.Equal(0, root.PageIndex);
+        Assert.Equal(new[] { "Документы", "cover.png" }, root.Children.Select(item => item.Title));
+        PdfBookmarkSnapshot documents = root.Children[0];
+        Assert.Equal(0, documents.PageIndex);
+        Assert.Equal(new[] { "page-1.png", "page-2.png" }, documents.Children.Select(item => item.Title));
+        Assert.Equal(0, documents.Children[0].PageIndex);
+        Assert.Equal(1, documents.Children[1].PageIndex);
+        Assert.Equal(2, root.Children[1].PageIndex);
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_OutlineMapsSelectedPagesAndCanBeDisabled() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(Path.Combine(input, "Документы"));
+        WritePng(Path.Combine(input, "Документы", "page-1.png"), "ONE");
+        WritePng(Path.Combine(input, "Документы", "page-2.png"), "TWO");
+        WritePng(Path.Combine(input, "cover.png"), "COVER");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest {
+            IncludeRootFolder = true,
+            Recursive = true,
+            PreserveHierarchy = true,
+        };
+        request.Sources.Add(input);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+
+        string subset = Path.Combine(temp.Root, "subset.pdf");
+        using (FileStream stream = File.Create(subset)) {
+            int count = SkiaPdfExporter.Export(archive, stream, pageIndices: new[] { 1 });
+            Assert.Equal(1, count);
+        }
+        IReadOnlyList<PdfBookmarkSnapshot> bookmarks = ReadPdfBookmarks(subset);
+        PdfBookmarkSnapshot root = Assert.Single(bookmarks);
+        Assert.Null(root.PageIndex);
+        PdfBookmarkSnapshot folder = Assert.Single(root.Children);
+        Assert.Equal("Документы", folder.Title);
+        Assert.Null(folder.PageIndex);
+        PdfBookmarkSnapshot page = Assert.Single(folder.Children);
+        Assert.Equal("page-2.png", page.Title);
+        Assert.Equal(0, page.PageIndex);
+
+        string withoutOutline = Path.Combine(temp.Root, "without-outline.pdf");
+        using (FileStream stream = File.Create(withoutOutline)) {
+            int count = SkiaPdfExporter.Export(archive, stream, includeOutline: false);
+            Assert.Equal(3, count);
+        }
+        Assert.Empty(ReadPdfBookmarks(withoutOutline));
     }
 
     [SkippableFact]
@@ -412,6 +505,65 @@ public sealed class M5PdfOcrTests {
         string? text = document.GetPageText(0);
         Assert.False(string.IsNullOrWhiteSpace(text));
         Assert.Contains("HELLO", text!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed record PdfBookmarkSnapshot(
+        string Title,
+        int? PageIndex,
+        IReadOnlyList<PdfBookmarkSnapshot> Children);
+
+    private static IReadOnlyList<PdfBookmarkSnapshot> ReadPdfBookmarks(string path) {
+        PdfiumRasterizer.GetPageCount(path);
+        FpdfDocumentT? document = fpdfview.FPDF_LoadDocument(path, null);
+        Assert.NotNull(document);
+        try {
+            return ReadPdfBookmarksCore(document!, null);
+        } finally {
+            fpdfview.FPDF_CloseDocument(document!);
+        }
+    }
+
+    private static IReadOnlyList<PdfBookmarkSnapshot> ReadPdfBookmarksCore(
+        FpdfDocumentT document,
+        FpdfBookmarkT? parent) {
+
+        var result = new List<PdfBookmarkSnapshot>();
+        FpdfBookmarkT? bookmark = fpdf_doc.FPDFBookmarkGetFirstChild(document, parent!);
+        int guard = 0;
+        while (bookmark != null) {
+            Assert.True(guard++ < 10000, "Bookmark hierarchy contains a cycle.");
+            string title = ReadBookmarkTitle(bookmark);
+            FpdfDestT? destination = fpdf_doc.FPDFBookmarkGetDest(document, bookmark);
+            int? pageIndex = destination == null
+                ? null
+                : fpdf_doc.FPDFDestGetDestPageIndex(document, destination);
+            if (pageIndex < 0) {
+                pageIndex = null;
+            }
+            IReadOnlyList<PdfBookmarkSnapshot> children = ReadPdfBookmarksCore(document, bookmark);
+            result.Add(new PdfBookmarkSnapshot(title, pageIndex, children));
+            bookmark = fpdf_doc.FPDFBookmarkGetNextSibling(document, bookmark);
+        }
+        return result;
+    }
+
+    private static string ReadBookmarkTitle(FpdfBookmarkT bookmark) {
+        ulong byteLength = fpdf_doc.FPDFBookmarkGetTitle(bookmark, IntPtr.Zero, 0);
+        if (byteLength <= 2) {
+            return "";
+        }
+        var buffer = new byte[checked((int)byteLength)];
+        GCHandle handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try {
+            fpdf_doc.FPDFBookmarkGetTitle(bookmark, handle.AddrOfPinnedObject(), byteLength);
+        } finally {
+            handle.Free();
+        }
+        int charCount = buffer.Length / 2;
+        while (charCount > 0 && buffer[(charCount - 1) * 2] == 0 && buffer[(charCount - 1) * 2 + 1] == 0) {
+            charCount--;
+        }
+        return Encoding.Unicode.GetString(buffer, 0, charCount * 2);
     }
 
     private static void WritePng(string path, string text) {

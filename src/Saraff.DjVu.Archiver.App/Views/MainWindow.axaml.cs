@@ -1393,7 +1393,8 @@ public partial class MainWindow : Window {
             file.Path.LocalPath,
             result.AllPages ? null : targetNode?.Path,
             result.AllPages,
-            result.IncludeTextLayer);
+            result.IncludeTextLayer,
+            result.IncludeOutline);
     }
 
     private async Task RunExportTiffAsync(ArchiveNodeViewModel? targetNode) {

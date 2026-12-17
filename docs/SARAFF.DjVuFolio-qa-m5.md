@@ -21,6 +21,9 @@ dotnet test tests/Saraff.DjVu.Archiver.Tests -c Debug
 - экспорт PDF создаёт валидный PDF с изображениями страниц;
 - невидимый текстовый слой извлекается PDFium как обычный текст;
 - `includeTextLayer=false` даёт PDF без текстового слоя;
+- оглавление архива переносится в закладки PDF (иерархия, цели страниц и
+  внешние ссылки), `includeOutline=false`/`--no-outline` отключает закладки;
+  закладки читаются через PDFium в автотестах;
 - OCR добавляет `DjVuPageText` и сохраняет его в архиве;
 - `doctor` проверяет PDFium, tessdata, native shim и DjVuLibre.
 
@@ -37,7 +40,6 @@ dotnet test tests/Saraff.DjVu.Archiver.Tests -c Debug
 
 ## Ограничения
 
-- оглавление в PDF пока не переносится;
 - существующий текстовый слой PDF переносится в DjVu при импорте;
 - OCR использует native shim, при его отсутствии — совместимый режим\n  пересборки через single-page и `djvused`;
 - новые языки OCR требуют установки/указания tessdata.

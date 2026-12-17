@@ -244,7 +244,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         string outputPath,
         string? nodePath,
         bool allPages,
-        bool includeTextLayer) {
+        bool includeTextLayer,
+        bool includeOutline = true) {
 
         if (!this._session.HasArchive) {
             this.Status = "Сначала откройте архив.";
@@ -258,6 +259,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 allPages ? null : nodePath,
                 null,
                 includeTextLayer,
+                includeOutline,
                 cancellationToken,
                 progress);
             this.Status = "Экспортировано в PDF страниц: "

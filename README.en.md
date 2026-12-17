@@ -127,8 +127,9 @@ dvfolio export-pdf archive.djvu out.pdf
 dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5,8
 ```
 
-- `export-pdf` includes the invisible text layer by default; `--no-text`
-  exports images only;
+- `export-pdf` includes the invisible text layer and transfers the archive
+  outline to PDF bookmarks by default; `--no-text` exports images only, and
+  `--no-outline` disables bookmarks;
 - OCR does not run automatically on PDF import or before PDF export — run
   `dvfolio ocr` separately;
 - OCR supports page/node selection (`--pages`, `--node`), languages
@@ -155,7 +156,8 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   layer preservation;
 - OCR via Tesseract with text layer writing and a `tesseract`/`djvused`
   fallback when the native shim is unavailable;
-- PDF export via SkiaSharp with an invisible text layer or without it;
+- PDF export via SkiaSharp with an invisible text layer and PDF bookmarks
+  from the archive outline (or without them);
 - scanning via TwainAux (Windows, out-of-process host) and TwainX
   (Windows/Linux), automatic device capability discovery (DPI, mode, ADF,
   duplex, page limit, driver UI) with unsupported controls disabled and
@@ -176,8 +178,8 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
 
 ## Limitations
 
-- PDF export does not transfer the outline/bookmarks; PDF import does not
-  transfer PDF metadata and does not run OCR automatically;
+- PDF import does not transfer PDF metadata and does not run OCR
+  automatically;
 - indirect DjVu is read-only: editing, OCR, and text layer writing are not
   supported for such documents;
 - OCR bundles `rus` and `eng`; additional languages are connected via

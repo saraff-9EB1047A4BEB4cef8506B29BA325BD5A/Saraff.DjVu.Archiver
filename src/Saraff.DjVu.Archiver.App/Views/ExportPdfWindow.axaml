@@ -14,10 +14,7 @@
       <CheckBox x:Name="ScopeAll" Content="Все страницы архива" />
     </StackPanel>
     <CheckBox x:Name="TextLayerBox" Content="Включить невидимый текстовый слой" IsChecked="True" />
-    <TextBlock Text="Оглавление в PDF пока не переносится."
-               Foreground="{DynamicResource FolioSecondaryTextBrush}"
-               FontSize="11"
-               TextWrapping="Wrap" />
+    <CheckBox x:Name="OutlineBox" Content="Перенести оглавление в закладки PDF" IsChecked="True" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
       <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
       <Button Content="Экспортировать..." Click="Export_Click" />

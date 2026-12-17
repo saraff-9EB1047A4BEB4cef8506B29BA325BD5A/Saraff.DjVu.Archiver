@@ -191,6 +191,7 @@ internal sealed class ArchiveSession {
         string? nodePath,
         IReadOnlyList<int>? pageIndices,
         bool includeTextLayer,
+        bool includeOutline = true,
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null) {
 
@@ -212,7 +213,8 @@ internal sealed class ArchiveSession {
                         pageIndices,
                         includeTextLayer,
                         cancellationToken,
-                        progress);
+                        progress,
+                        includeOutline);
                 }
                 if (File.Exists(fullOutput)) {
                     File.Replace(temporary, fullOutput, null);

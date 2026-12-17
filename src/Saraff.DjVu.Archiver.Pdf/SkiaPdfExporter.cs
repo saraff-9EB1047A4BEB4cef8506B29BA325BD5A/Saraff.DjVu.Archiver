@@ -25,7 +25,8 @@ public static class SkiaPdfExporter {
         IReadOnlyList<int>? pageIndices = null,
         bool includeTextLayer = true,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        bool includeOutline = true) {
 
         if (archivePath == null) {
             throw new ArgumentNullException(nameof(archivePath));
@@ -35,12 +36,62 @@ public static class SkiaPdfExporter {
         }
 
         ArchiveInfo archive = ArchiveInspector.Read(archivePath);
-        var pageIndexes = ResolvePages(archive.Tree, nodePath, pageIndices);
+        IReadOnlyList<int> pageIndexes = ResolvePages(archive.Tree, nodePath, pageIndices);
         if (pageIndexes.Count == 0) {
             throw new InvalidOperationException("Не выбрано ни одной страницы для экспорта в PDF.");
         }
 
         using DjVuDocument document = DjVuDocument.Open(archivePath);
+        if (includeOutline) {
+            IReadOnlyList<PdfOutlineEntry> outline = BuildOutline(archive, pageIndexes);
+            if (outline.Count != 0) {
+                string temporary = Path.Combine(
+                    Path.GetTempPath(),
+                    "dvfolio-pdf-" + Guid.NewGuid().ToString("N") + ".tmp");
+                try {
+                    int count;
+                    using (FileStream stream = File.Create(temporary)) {
+                        count = RenderPages(
+                            archivePath,
+                            document,
+                            stream,
+                            pageIndexes,
+                            includeTextLayer,
+                            cancellationToken,
+                            progress);
+                    }
+                    PdfOutlineInjector.Apply(temporary, output, outline, pageIndexes.Count);
+                    return count;
+                } finally {
+                    try {
+                        if (File.Exists(temporary)) {
+                            File.Delete(temporary);
+                        }
+                    } catch (IOException) {
+                    } catch (UnauthorizedAccessException) {
+                    }
+                }
+            }
+        }
+        return RenderPages(
+            archivePath,
+            document,
+            output,
+            pageIndexes,
+            includeTextLayer,
+            cancellationToken,
+            progress);
+    }
+
+    private static int RenderPages(
+        string archivePath,
+        DjVuDocument document,
+        Stream output,
+        IReadOnlyList<int> pageIndexes,
+        bool includeTextLayer,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress) {
+
         // Use the DPI constructor: the zero-initialized struct sets JPEG quality to 0.
         SKDocumentPdfMetadata metadata = new(SKDocumentPdfMetadata.DefaultRasterDpi) {
             Title = Path.GetFileNameWithoutExtension(archivePath),
@@ -79,6 +130,67 @@ public static class SkiaPdfExporter {
         }
         pdf.Close();
         return count;
+    }
+
+    private static IReadOnlyList<PdfOutlineEntry> BuildOutline(
+        ArchiveInfo archive,
+        IReadOnlyList<int> pageIndexes) {
+
+        var pageMap = new Dictionary<int, int>(pageIndexes.Count);
+        for (int i = 0; i < pageIndexes.Count; i++) {
+            pageMap[pageIndexes[i]] = i;
+        }
+        IReadOnlyList<DjVuBookmark> bookmarks = ArchiveOutlineBuilder.Build(
+            archive.Tree,
+            archive.ExternalBookmarks);
+        var result = new List<PdfOutlineEntry>(bookmarks.Count);
+        foreach (DjVuBookmark bookmark in bookmarks) {
+            PdfOutlineEntry? entry = ConvertBookmark(bookmark, pageMap);
+            if (entry != null) {
+                result.Add(entry);
+            }
+        }
+        return result;
+    }
+
+    private static PdfOutlineEntry? ConvertBookmark(
+        DjVuBookmark bookmark,
+        IReadOnlyDictionary<int, int> pageMap) {
+
+        int? pageIndex = null;
+        string? uri = null;
+        if (bookmark.PageNumber is int pageNumber && pageNumber > 0) {
+            if (pageMap.TryGetValue(pageNumber - 1, out int pdfPage)) {
+                pageIndex = pdfPage;
+            }
+        } else {
+            uri = TryGetExternalUri(bookmark.Target);
+        }
+        var children = new List<PdfOutlineEntry>();
+        foreach (DjVuBookmark child in bookmark.Children) {
+            PdfOutlineEntry? converted = ConvertBookmark(child, pageMap);
+            if (converted != null) {
+                children.Add(converted);
+            }
+        }
+        if (pageIndex == null && uri == null && children.Count == 0) {
+            return null;
+        }
+        string title = string.IsNullOrWhiteSpace(bookmark.Title) ? "Закладка" : bookmark.Title;
+        return new PdfOutlineEntry(title, pageIndex, uri, children);
+    }
+
+    private static string? TryGetExternalUri(string? target) {
+        if (string.IsNullOrWhiteSpace(target)) {
+            return null;
+        }
+        if (!Uri.TryCreate(target, UriKind.Absolute, out Uri? uri)) {
+            return null;
+        }
+        return uri.Scheme switch {
+            "http" or "https" or "mailto" or "ftp" => target,
+            _ => null,
+        };
     }
 
     private static void DrawTextLayer(
