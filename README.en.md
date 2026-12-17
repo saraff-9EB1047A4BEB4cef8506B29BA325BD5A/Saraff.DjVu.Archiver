@@ -166,7 +166,8 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   archive or adding to the current one;
 - Create Archive wizard: files, folders, PDF and scanner; compression profile,
   DPI, hierarchy and root folder;
-- asynchronous thumbnails, zoomable preview, page-number navigation;
+- asynchronous thumbnails, zoomable preview (Ctrl+wheel), fullscreen page
+  viewer, page-number navigation;
 - operation progress and cancellation, archive check, environment diagnostics;
 - settings in `%AppData%/SARAFF/DjVuFolio/settings.json` (theme, profile/DPI,
   scanning, PDF/OCR, shell integration);
