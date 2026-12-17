@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.Compression;
+using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Integration;
 
 namespace Saraff.DjVu.Archiver.App.Views;
@@ -51,6 +52,7 @@ public partial class SettingsWindow : Window {
         this.PdfDpiBox.Value = settings.PdfDpi;
         this.OcrLanguageBox.Text = settings.OcrLanguage;
         this.OcrTessdataBox.Text = settings.OcrTessdataPath ?? "";
+        this.OcrMinConfidenceBox.Value = (decimal)Math.Clamp(settings.OcrMinConfidence, 0, 100);
         this.OcrReplaceBox.IsChecked = settings.OcrReplaceExisting;
         this.SettingsPathBox.Text = AppSettingsService.FilePath;
 
@@ -149,6 +151,12 @@ public partial class SettingsWindow : Window {
         }
     }
 
+    private async void ManageLanguages_Click(object? sender, RoutedEventArgs e) {
+        string? tessdata = this.OcrTessdataBox.Text?.Trim();
+        await new OcrLanguagesWindow(string.IsNullOrWhiteSpace(tessdata) ? null : tessdata)
+            .ShowDialog(this);
+    }
+
     private async void EditProfiles_Click(object? sender, RoutedEventArgs e) {
         var window = new ProfilesWindow();
         await window.ShowDialog(this);
@@ -190,6 +198,7 @@ public partial class SettingsWindow : Window {
         this._settings.OcrTessdataPath = string.IsNullOrWhiteSpace(this.OcrTessdataBox.Text)
             ? null
             : this.OcrTessdataBox.Text!.Trim();
+        this._settings.OcrMinConfidence = (double)(this.OcrMinConfidenceBox.Value ?? 0);
         this._settings.OcrReplaceExisting = this.OcrReplaceBox.IsChecked == true;
         this.Close(true);
     }

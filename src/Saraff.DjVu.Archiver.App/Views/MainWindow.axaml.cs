@@ -328,6 +328,7 @@ public partial class MainWindow : Window {
     private void UpdateArchiveCommands() {
         bool hasArchive = this.ViewModel.HasArchive;
         this.OcrMenuItem.IsEnabled = hasArchive;
+        this.ExportTextMenuItem.IsEnabled = hasArchive;
         this.PdfMenuItem.IsEnabled = hasArchive;
         this.TiffMenuItem.IsEnabled = hasArchive;
         this.TestMenuItem.IsEnabled = hasArchive;
@@ -543,7 +544,11 @@ public partial class MainWindow : Window {
                     return;
                 case Key.F:
                     e.Handled = true;
-                    this.FocusSearch();
+                    if (shift) {
+                        await this.RunTextSearchAsync(this.ViewModel.SelectedNode);
+                    } else {
+                        this.FocusSearch();
+                    }
                     return;
             }
         }
@@ -1129,6 +1134,10 @@ public partial class MainWindow : Window {
         this.FocusSearch();
     }
 
+    private async void FindText_Click(object? sender, RoutedEventArgs e) {
+        await this.RunTextSearchAsync(this.ViewModel.SelectedNode);
+    }
+
     private void Exit_Click(object? sender, RoutedEventArgs e) {
         this.Close();
     }
@@ -1590,6 +1599,7 @@ public partial class MainWindow : Window {
         this.DeleteKeepPagesMenuItem.IsEnabled = isFolder;
         this.ExtractNodeMenuItem.IsEnabled = hasNode;
         this.OcrNodeMenuItem.IsEnabled = hasNode;
+        this.ExportTextNodeMenuItem.IsEnabled = hasNode;
         this.ExportPdfNodeMenuItem.IsEnabled = hasNode;
         this.ExportTiffNodeMenuItem.IsEnabled = hasNode;
         this.CopyCliNodeMenuItem.IsEnabled = hasNode;
@@ -1711,6 +1721,18 @@ public partial class MainWindow : Window {
             return;
         }
         await this.RunOcrAsync(node);
+    }
+
+    private async void ExportText_Click(object? sender, RoutedEventArgs e) {
+        await this.RunExportTextAsync(this.ViewModel.SelectedNode);
+    }
+
+    private async void ExportTextNode_Click(object? sender, RoutedEventArgs e) {
+        ArchiveNodeViewModel? node = this.CurrentContextNode();
+        if (node == null) {
+            return;
+        }
+        await this.RunExportTextAsync(node);
     }
 
     private async void ExportPdf_Click(object? sender, RoutedEventArgs e) {
@@ -2012,6 +2034,7 @@ public partial class MainWindow : Window {
             Language = result.Language,
             TessdataPath = result.TessdataPath,
             ReplaceExisting = result.ReplaceExisting,
+            MinConfidence = result.MinConfidence,
             NodePath = effectivePath,
         };
         bool success = await this.ViewModel.OcrAsync(options, effectivePath);
@@ -2019,8 +2042,69 @@ public partial class MainWindow : Window {
             this._appSettings.OcrLanguage = result.Language;
             this._appSettings.OcrTessdataPath = result.TessdataPath;
             this._appSettings.OcrReplaceExisting = result.ReplaceExisting;
+            this._appSettings.OcrMinConfidence = result.MinConfidence;
             this.SaveSettingsSafe();
         }
+    }
+
+    private async Task RunTextSearchAsync(ArchiveNodeViewModel? targetNode) {
+        if (!this.ViewModel.HasArchive) {
+            this.ViewModel.Status = Loc.T("Status.OpenFirst");
+            return;
+        }
+        if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
+            return;
+        }
+        string archivePath = this.ViewModel.ArchivePath;
+        TextSearchMatch? match = await new TextSearchWindow(
+            archivePath,
+            targetNode?.Path,
+            DescribeScope(targetNode),
+            (query, options, cancellationToken) => this.ViewModel.SearchTextAsync(
+                query,
+                options,
+                cancellationToken)).ShowDialog<TextSearchMatch?>(this);
+        if (match == null
+            || !string.Equals(this.ViewModel.ArchivePath, archivePath, StringComparison.Ordinal)) {
+            return;
+        }
+        this.ViewModel.GoToPage(match.PageIndex + 1);
+        if (!string.IsNullOrEmpty(match.PagePath)) {
+            this.RevealTreeNode(match.PagePath);
+        }
+    }
+
+    private async Task RunExportTextAsync(ArchiveNodeViewModel? targetNode) {
+        if (!this.ViewModel.HasArchive) {
+            this.ViewModel.Status = Loc.T("Status.OpenFirst");
+            return;
+        }
+        if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
+            return;
+        }
+        ExportTextDialogResult? result = await new ExportTextWindow(DescribeScope(targetNode))
+            .ShowDialog<ExportTextDialogResult?>(this);
+        if (result == null
+            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            return;
+        }
+        IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
+            new FilePickerSaveOptions {
+                Title = Loc.T("Dialogs.Picker.ExportText"),
+                SuggestedFileName = "export.txt",
+                DefaultExtension = "txt",
+                FileTypeChoices = new[] {
+                    new FilePickerFileType("Text") { Patterns = new[] { "*.txt" } },
+                },
+            });
+        if (file == null
+            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            return;
+        }
+        await this.ViewModel.ExportTextAsync(
+            file.Path.LocalPath,
+            result.AllPages ? null : targetNode?.Path,
+            result.IncludePageHeaders);
     }
 
     private async Task RunExportPdfAsync(ArchiveNodeViewModel? targetNode) {

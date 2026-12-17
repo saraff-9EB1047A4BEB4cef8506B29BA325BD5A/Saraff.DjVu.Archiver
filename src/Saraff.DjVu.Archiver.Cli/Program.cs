@@ -251,6 +251,9 @@ internal static class Program {
             "rm" => RemoveCommand(args.Skip(1).ToArray()),
             "scan" => ScanCommand(args.Skip(1).ToArray()),
             "ocr" => OcrCommand(args.Skip(1).ToArray()),
+            "languages" or "ocr-languages" => LanguagesCommand(args.Skip(1).ToArray()),
+            "search" or "search-text" or "find" => SearchTextCommand(args.Skip(1).ToArray()),
+            "export-text" => ExportTextCommand(args.Skip(1).ToArray()),
             "export-pdf" => ExportPdfCommand(args.Skip(1).ToArray()),
             "export-tiff" => ExportTiffCommand(args.Skip(1).ToArray()),
             "integrate" => IntegrateCommand(args.Skip(1).ToArray()),
@@ -690,13 +693,15 @@ internal static class Program {
     private static int OcrCommand(string[] args) {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         if (parsed.Positionals.Count != 1) {
-            Console.Error.WriteLine("Использование: dvfolio ocr <archive.djvu> [--node <path>] [--pages 1-5] [--lang rus+eng] [--tessdata <dir>] [--no-replace] [--json]");
+            Console.Error.WriteLine("Использование: dvfolio ocr <archive.djvu> [--node <path>] [--pages 1-5] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--no-replace] [--json]");
             return 2;
         }
+        double minConfidence = ParseMinConfidence(parsed);
         var options = new OcrOptions {
             Language = parsed.GetValue("--lang") ?? "rus+eng",
             TessdataPath = parsed.GetValue("--tessdata"),
             ReplaceExisting = !parsed.Has("--no-replace"),
+            MinConfidence = minConfidence,
             NodePath = parsed.GetValue("--node"),
             PageIndices = ParsePageSelection(parsed.GetValue("--pages")),
         };
@@ -707,9 +712,238 @@ internal static class Program {
                 product = ProductName,
                 archive = parsed.Positionals[0],
                 pages = count,
+                minConfidence,
             }, JsonOptions));
+        } else if (minConfidence > 0) {
+            Console.Out.WriteLine(
+                "Распознано страниц: " + count
+                + " (порог уверенности: " + minConfidence.ToString(CultureInfo.InvariantCulture) + ")");
         } else {
             Console.Out.WriteLine("Распознано страниц: " + count);
+        }
+        return 0;
+    }
+
+    private static double ParseMinConfidence(ParsedArguments parsed) {
+        string? value = parsed.GetValue("--min-confidence") ?? parsed.GetValue("--confidence");
+        if (value == null) {
+            return 0;
+        }
+        if (!double.TryParse(
+            value,
+            NumberStyles.Float,
+            CultureInfo.InvariantCulture,
+            out double confidence)
+            || double.IsNaN(confidence)
+            || double.IsInfinity(confidence)
+            || confidence < 0
+            || confidence > 100) {
+            throw new ArgumentException("Некорректное значение --min-confidence (0-100): " + value);
+        }
+        return confidence;
+    }
+
+    private static int LanguagesCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        string action = parsed.Positionals.Count == 0
+            ? "list"
+            : parsed.Positionals[0].ToLowerInvariant();
+        string? tessdata = parsed.GetValue("--tessdata");
+        switch (action) {
+            case "list": {
+                IReadOnlyList<OcrLanguageInfo> languages = OcrLanguageManager.ListLanguages(tessdata);
+                if (parsed.Has("--json")) {
+                    Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                        product = ProductName,
+                        tessdata = TesseractOcrEngine.ResolveTessdata(tessdata),
+                        count = languages.Count,
+                        languages = languages.Select(item => new {
+                            code = item.Code,
+                            name = item.Name,
+                            displayName = item.DisplayName,
+                            path = item.FilePath,
+                            size = item.SizeBytes,
+                        }).ToArray(),
+                    }, JsonOptions));
+                } else {
+                    Console.Out.WriteLine("Каталог tessdata: " + TesseractOcrEngine.ResolveTessdata(tessdata));
+                    if (languages.Count == 0) {
+                        Console.Out.WriteLine("Языковые модели OCR не установлены.");
+                    } else {
+                        foreach (OcrLanguageInfo language in languages) {
+                            Console.Out.WriteLine(
+                                "  " + language.DisplayName + " — " + language.FilePath);
+                        }
+                    }
+                }
+                return 0;
+            }
+            case "add": {
+                if (parsed.Positionals.Count != 2) {
+                    Console.Error.WriteLine("Использование: dvfolio languages add <file.traineddata> [--tessdata <dir>] [--overwrite] [--json]");
+                    return 2;
+                }
+                OcrLanguageInfo added = OcrLanguageManager.AddLanguage(
+                    parsed.Positionals[1],
+                    tessdata,
+                    overwrite: parsed.Has("--overwrite") || parsed.Has("--yes"));
+                if (parsed.Has("--json")) {
+                    Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                        product = ProductName,
+                        code = added.Code,
+                        name = added.Name,
+                        path = added.FilePath,
+                    }, JsonOptions));
+                } else {
+                    Console.Out.WriteLine("Язык OCR установлен: " + added.DisplayName + " → " + added.FilePath);
+                }
+                return 0;
+            }
+            case "remove": {
+                if (parsed.Positionals.Count != 2) {
+                    Console.Error.WriteLine("Использование: dvfolio languages remove <code> [--tessdata <dir>] [--json]");
+                    return 2;
+                }
+                bool removed = OcrLanguageManager.RemoveLanguage(parsed.Positionals[1], tessdata);
+                if (parsed.Has("--json")) {
+                    Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                        product = ProductName,
+                        code = parsed.Positionals[1],
+                        removed,
+                    }, JsonOptions));
+                } else {
+                    Console.Out.WriteLine(removed
+                        ? "Язык OCR удалён: " + parsed.Positionals[1]
+                        : "Язык OCR не найден: " + parsed.Positionals[1]);
+                }
+                return removed ? 0 : 1;
+            }
+            default:
+                Console.Error.WriteLine("Использование: dvfolio languages [list|add <file.traineddata>|remove <code>] [--tessdata <dir>] [--json]");
+                return 2;
+        }
+    }
+
+    private static int SearchTextCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count < 2) {
+            Console.Error.WriteLine("Использование: dvfolio search <archive.djvu> <query> [--node <path>] [--pages 1-5] [--case-sensitive] [--whole-word] [--max N] [--json]");
+            return 2;
+        }
+        string archive = parsed.Positionals[0];
+        string query = string.Join(" ", parsed.Positionals.Skip(1));
+        int maxResults = 0;
+        string? maxText = parsed.GetValue("--max");
+        if (!string.IsNullOrWhiteSpace(maxText)
+            && (!int.TryParse(maxText, NumberStyles.Integer, CultureInfo.InvariantCulture, out maxResults)
+                || maxResults < 0)) {
+            throw new ArgumentException("Некорректное значение --max: " + maxText);
+        }
+        var options = new TextSearchOptions {
+            NodePath = parsed.GetValue("--node"),
+            PageIndices = ParsePageSelection(parsed.GetValue("--pages")),
+            CaseSensitive = parsed.Has("--case-sensitive"),
+            WholeWord = parsed.Has("--whole-word"),
+            MaxResults = maxResults,
+        };
+        IReadOnlyList<TextSearchMatch> matches = ArchiveTextService.Search(
+            archive,
+            query,
+            options,
+            progress: CreateProgress());
+        if (parsed.Has("--json")) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                product = ProductName,
+                archive,
+                query,
+                count = matches.Count,
+                matches = matches.Select(match => new {
+                    page = match.PageIndex + 1,
+                    pageIndex = match.PageIndex,
+                    path = match.PagePath,
+                    name = match.PageName,
+                    line = match.LineIndex + 1,
+                    snippet = match.Snippet,
+                    x = match.X,
+                    y = match.Y,
+                    width = match.Width,
+                    height = match.Height,
+                }).ToArray(),
+            }, JsonOptions));
+        } else if (matches.Count == 0) {
+            Console.Out.WriteLine("Совпадения не найдены.");
+        } else {
+            foreach (TextSearchMatch match in matches) {
+                string location = match.PagePath.Length != 0
+                    ? match.PagePath
+                    : "page-" + (match.PageIndex + 1).ToString(CultureInfo.InvariantCulture);
+                Console.Out.WriteLine(
+                    "Страница " + (match.PageIndex + 1).ToString(CultureInfo.InvariantCulture)
+                    + " (" + location + "): " + match.Snippet);
+            }
+            Console.Out.WriteLine("Найдено совпадений: " + matches.Count);
+        }
+        return 0;
+    }
+
+    private static int ExportTextCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count != 2) {
+            Console.Error.WriteLine("Использование: dvfolio export-text <archive.djvu> <out.txt> [--node <path>] [--pages 1-5] [--page-markers] [--overwrite] [--json]");
+            return 2;
+        }
+        string archive = parsed.Positionals[0];
+        string output = parsed.Positionals[1];
+        if (File.Exists(output) && !CanOverwrite(parsed)) {
+            Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + output);
+            return 5;
+        }
+        string fullOutput = Path.GetFullPath(output);
+        string? directory = Path.GetDirectoryName(fullOutput);
+        if (!string.IsNullOrEmpty(directory)) {
+            Directory.CreateDirectory(directory);
+        }
+        BackupExistingFile(fullOutput);
+        string temporary = fullOutput + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            var options = new TextExportOptions {
+                NodePath = parsed.GetValue("--node"),
+                PageIndices = ParsePageSelection(parsed.GetValue("--pages")),
+                IncludePageHeaders = parsed.Has("--page-markers") || parsed.Has("--headers"),
+            };
+            TextExportResult result;
+            using (var writer = new StreamWriter(temporary, append: false, new System.Text.UTF8Encoding(true))) {
+                result = ArchiveTextService.Export(
+                    archive,
+                    writer,
+                    options,
+                    progress: CreateProgress());
+            }
+            if (File.Exists(fullOutput)) {
+                File.Replace(temporary, fullOutput, null);
+            } else {
+                File.Move(temporary, fullOutput);
+            }
+            if (parsed.Has("--json")) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    archive,
+                    output = fullOutput,
+                    pages = result.ExportedPageCount,
+                    totalPages = result.PageCount,
+                    characters = result.CharacterCount,
+                }, JsonOptions));
+            } else {
+                Console.Out.WriteLine(
+                    "Экспортировано страниц: " + result.ExportedPageCount + " → " + output);
+            }
+        } catch {
+            try {
+                File.Delete(temporary);
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
+            throw;
         }
         return 0;
     }
@@ -2048,6 +2282,10 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio tree <archive.djvu> [--json]");
         Console.Out.WriteLine("  dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--keep-extension] [--multipage] [--sidecar] [--overwrite] [--dry-run] [--json]");
         Console.Out.WriteLine("  dvfolio export-tiff <archive.djvu> <out.tif> [--node <path>] [--pages 1-5] [--overwrite] [--json]");
+        Console.Out.WriteLine("  dvfolio ocr <archive.djvu> [--node <path>] [--pages 1-5] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--no-replace] [--json]");
+        Console.Out.WriteLine("  dvfolio languages [list|add <file.traineddata>|remove <code>] [--tessdata <dir>] [--overwrite] [--json]");
+        Console.Out.WriteLine("  dvfolio search <archive.djvu> <query> [--node <path>] [--pages 1-5] [--case-sensitive] [--whole-word] [--max N] [--json]");
+        Console.Out.WriteLine("  dvfolio export-text <archive.djvu> <out.txt> [--node <path>] [--pages 1-5] [--page-markers] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio add <archive.djvu> <sources...> [--at <folder>] [--before <page>] [--after <page>] [--merge-policy merge|replace|suffix] [--sort name|date|size] [--no-reencode] [--profile auto] [--dpi N]");
         Console.Out.WriteLine("  dvfolio mkdir <archive.djvu> <folder-path>");
         Console.Out.WriteLine("  dvfolio rename <archive.djvu> <path> <new-name>");
@@ -2089,6 +2327,7 @@ internal static class Program {
             "--pages", "--node", "--at", "--before", "--after", "--pattern", "--include", "--exclude",
             "--backend", "--source", "--pixel-type", "--max-pages", "--output", "--add-to", "--dsm", "--host",
             "--pdf", "--password", "--lang", "--tessdata", "--app",
+            "--min-confidence", "--confidence", "--max",
             "--sort", "--merge-policy", "--jobs", "--temp", "--log",
         };
 

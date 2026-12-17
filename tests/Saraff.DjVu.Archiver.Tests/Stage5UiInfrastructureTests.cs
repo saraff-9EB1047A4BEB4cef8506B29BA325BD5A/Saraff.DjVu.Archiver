@@ -39,12 +39,13 @@ public sealed class Stage5UiInfrastructureTests {
         string root = FindRepositoryRoot();
         string appRoot = Path.Combine(root, "src", "Saraff.DjVu.Archiver.App");
         var keys = new HashSet<string>(StringComparer.Ordinal);
+        var xamlKeys = new HashSet<string>(StringComparer.Ordinal);
         var dynamicResourcePattern = new Regex(@"\{DynamicResource\s+Loc_([A-Za-z0-9_]+)\}", RegexOptions.Compiled);
         var locCallPattern = new Regex(@"Loc\.(?:T|F)\(\s*""([A-Za-z0-9_.]+)""", RegexOptions.Compiled);
         foreach (string file in Directory.EnumerateFiles(appRoot, "*.axaml", SearchOption.AllDirectories)) {
             string content = File.ReadAllText(file);
             foreach (Match match in dynamicResourcePattern.Matches(content)) {
-                keys.Add(match.Groups[1].Value);
+                xamlKeys.Add(match.Groups[1].Value);
             }
         }
         foreach (string file in Directory.EnumerateFiles(appRoot, "*.cs", SearchOption.AllDirectories)) {
@@ -61,19 +62,18 @@ public sealed class Stage5UiInfrastructureTests {
             }
         }
         Assert.NotEmpty(keys);
+        Assert.NotEmpty(xamlKeys);
         var russian = new HashSet<string>(LocalizationManager.GetKeys("ru"), StringComparer.Ordinal);
         var english = new HashSet<string>(LocalizationManager.GetKeys("en"), StringComparer.Ordinal);
         var normalizedRussian = new HashSet<string>(russian.Select(key => key.Replace('.', '_')), StringComparer.Ordinal);
         var normalizedEnglish = new HashSet<string>(english.Select(key => key.Replace('.', '_')), StringComparer.Ordinal);
         foreach (string key in keys) {
-            string normalized = key.Replace('.', '_');
-            Assert.True(normalizedRussian.Contains(normalized), "Missing Russian localization key: " + key);
-            Assert.True(normalizedEnglish.Contains(normalized), "Missing English localization key: " + key);
+            Assert.True(russian.Contains(key), "Missing Russian localization key: " + key);
+            Assert.True(english.Contains(key), "Missing English localization key: " + key);
         }
-        foreach (string xamlKey in Directory.EnumerateFiles(appRoot, "*.axaml", SearchOption.AllDirectories)
-            .SelectMany(file => dynamicResourcePattern.Matches(File.ReadAllText(file)))
-            .Select(match => match.Groups[1].Value)) {
-            Assert.True(normalizedRussian.Contains(xamlKey), "Missing XAML localization key: " + xamlKey);
+        foreach (string xamlKey in xamlKeys) {
+            Assert.True(normalizedRussian.Contains(xamlKey), "Missing Russian XAML localization key: " + xamlKey);
+            Assert.True(normalizedEnglish.Contains(xamlKey), "Missing English XAML localization key: " + xamlKey);
         }
     }
 

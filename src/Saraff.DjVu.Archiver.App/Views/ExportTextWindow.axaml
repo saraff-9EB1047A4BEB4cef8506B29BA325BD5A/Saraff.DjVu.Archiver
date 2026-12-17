@@ -1,0 +1,26 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ExportTextWindow"
+        Title="{DynamicResource Loc_ExportText_Title}"
+        Width="460"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="10">
+    <TextBlock Text="{DynamicResource Loc_Ocr_Scope}" FontWeight="SemiBold" />
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="ScopeSelectedLabel" IsVisible="{Binding !#ScopeAll.IsChecked}" TextWrapping="Wrap" />
+      <TextBlock Text="{DynamicResource Loc_ExportPdf_WholeArchive}" IsVisible="{Binding #ScopeAll.IsChecked}" />
+      <CheckBox x:Name="ScopeAll" Content="{DynamicResource Loc_ExportPdf_All}" />
+    </StackPanel>
+    <CheckBox x:Name="PageMarkersBox" Content="{DynamicResource Loc_ExportText_PageMarkers}" />
+    <TextBlock Text="{DynamicResource Loc_ExportText_Note}"
+               Foreground="{DynamicResource FolioSecondaryTextBrush}"
+               FontSize="11"
+               TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="{DynamicResource Loc_Common_Cancel}" IsCancel="True" Click="Cancel_Click" />
+      <Button Content="{DynamicResource Loc_Common_Export}" IsDefault="True" Click="Export_Click" />
+    </StackPanel>
+  </StackPanel>
+</Window>

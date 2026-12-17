@@ -23,6 +23,11 @@ public sealed class OcrOptions {
 
     public bool ReplaceExisting { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets the minimum word confidence (0-100) kept in the text layer.
+    /// </summary>
+    public double MinConfidence { get; set; }
+
     public string? NodePath { get; set; }
 
     public IReadOnlyList<int>? PageIndices { get; set; }
@@ -40,6 +45,14 @@ public static class ArchiveOcrService {
         IProgress<ArchiveProgress>? progress = null) {
 
         options ??= new OcrOptions();
+        if (double.IsNaN(options.MinConfidence)
+            || double.IsInfinity(options.MinConfidence)
+            || options.MinConfidence < 0
+            || options.MinConfidence > 100) {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                "Порог уверенности OCR должен быть в диапазоне от 0 до 100.");
+        }
         string tessdataPath = TesseractOcrEngine.ResolveTessdata(options.TessdataPath);
         TesseractOcrEngine.EnsureLanguages(tessdataPath, options.Language);
 
@@ -82,7 +95,13 @@ public static class ArchiveOcrService {
                     }
 
                     OcrPage ocr = engine.RecognizePng(png, options.Language, tessdataPath);
-                    DjVuPageText text = MapPage(ocr, pageInfo.Width, pageInfo.Height, rendered.Width, rendered.Height);
+                    DjVuPageText text = MapPage(
+                        ocr,
+                        pageInfo.Width,
+                        pageInfo.Height,
+                        rendered.Width,
+                        rendered.Height,
+                        options.MinConfidence);
                     recognized[pageIndex] = text;
                     processed++;
                     progress?.Report(new ArchiveProgress("ocr", processed, pageIndexes.Count, "Страница " + (pageIndex + 1)));
@@ -106,12 +125,13 @@ public static class ArchiveOcrService {
         }
     }
 
-    private static DjVuPageText MapPage(
+    internal static DjVuPageText MapPage(
         OcrPage page,
         int pageWidth,
         int pageHeight,
         int sourceWidth,
-        int sourceHeight) {
+        int sourceHeight,
+        double minConfidence = 0) {
 
         double sx = (double)pageWidth / Math.Max(1, sourceWidth);
         double sy = (double)pageHeight / Math.Max(1, sourceHeight);
@@ -123,6 +143,9 @@ public static class ArchiveOcrService {
             int maxX = 0;
             int maxY = 0;
             foreach (OcrWord word in line.Words) {
+                if (minConfidence > 0 && word.Confidence < minConfidence) {
+                    continue;
+                }
                 int x = Math.Clamp((int)Math.Round(word.X * sx), 0, Math.Max(0, pageWidth - 1));
                 int y = Math.Clamp(
                     (int)Math.Round((sourceHeight - (word.Y + word.Height)) * sy),

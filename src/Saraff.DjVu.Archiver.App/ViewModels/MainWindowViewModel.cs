@@ -406,6 +406,51 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         });
     }
 
+    public async Task<IReadOnlyList<TextSearchMatch>> SearchTextAsync(
+        string query,
+        TextSearchOptions? options = null,
+        CancellationToken cancellationToken = default) {
+
+        if (!this._session.HasArchive) {
+            throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
+        }
+        options ??= new TextSearchOptions();
+        await this.SavePendingIfDirtyAsync(cancellationToken, progress: null).ConfigureAwait(true);
+        string archive = this._session.ArchivePath!;
+        return await this._session.SearchTextAsync(
+            archive,
+            query,
+            options,
+            cancellationToken).ConfigureAwait(true);
+    }
+
+    public async Task<bool> ExportTextAsync(
+        string outputPath,
+        string? nodePath,
+        bool includePageHeaders) {
+
+        if (!this._session.HasArchive) {
+            this.Status = Loc.T("Status.OpenFirst");
+            return false;
+        }
+        string archive = this._session.ArchivePath!;
+        var options = new TextExportOptions {
+            NodePath = nodePath,
+            IncludePageHeaders = includePageHeaders,
+            HeaderFormat = Loc.T("ExportText.HeaderFormat"),
+        };
+        return await this.RunAsync(Loc.T("Status.ExportText"), "Export", async (cancellationToken, progress) => {
+            await this.SavePendingIfDirtyAsync(cancellationToken, progress);
+            TextExportResult result = await this._session.ExportTextAsync(
+                archive,
+                outputPath,
+                options,
+                cancellationToken,
+                progress);
+            this.Status = Loc.F("Status.ExportTextDone", result.ExportedPageCount);
+        });
+    }
+
     public async Task<bool> ExportPdfAsync(
         string outputPath,
         string? nodePath,

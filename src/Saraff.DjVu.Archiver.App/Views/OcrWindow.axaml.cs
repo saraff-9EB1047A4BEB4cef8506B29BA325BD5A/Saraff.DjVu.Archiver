@@ -1,3 +1,4 @@
+using System;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Saraff.DjVu.Archiver.App.Services;
@@ -8,7 +9,8 @@ public sealed record OcrDialogResult(
     bool AllPages,
     string Language,
     string? TessdataPath,
-    bool ReplaceExisting);
+    bool ReplaceExisting,
+    double MinConfidence);
 
 public partial class OcrWindow : Window {
 
@@ -24,7 +26,14 @@ public partial class OcrWindow : Window {
         this.LanguageBox.Text = settings.OcrLanguage;
         this.TessdataBox.Text = settings.OcrTessdataPath ?? "";
         this.ReplaceBox.IsChecked = settings.OcrReplaceExisting;
+        this.ConfidenceBox.Value = (decimal)Math.Clamp(settings.OcrMinConfidence, 0, 100);
         this.Opened += (_, _) => this.LanguageBox.Focus();
+    }
+
+    private async void Languages_Click(object? sender, RoutedEventArgs e) {
+        string? tessdata = this.TessdataBox.Text?.Trim();
+        await new OcrLanguagesWindow(string.IsNullOrWhiteSpace(tessdata) ? null : tessdata)
+            .ShowDialog(this);
     }
 
     private void Start_Click(object? sender, RoutedEventArgs e) {
@@ -38,7 +47,8 @@ public partial class OcrWindow : Window {
             this.ScopeAll.IsChecked == true,
             language,
             string.IsNullOrWhiteSpace(tessdata) ? null : tessdata,
-            this.ReplaceBox.IsChecked == true));
+            this.ReplaceBox.IsChecked == true,
+            (double)(this.ConfidenceBox.Value ?? 0)));
     }
 
     private void Cancel_Click(object? sender, RoutedEventArgs e) {

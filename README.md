@@ -135,7 +135,11 @@ dvfolio integrate open-default-apps
 ```text
 dvfolio create out.djvu --pdf input.pdf --pages 1-10 --dpi 300
 dvfolio add archive.djvu --pdf input.pdf --at "Документы" --pages 1-5
-dvfolio ocr archive.djvu --pages all --lang rus+eng
+dvfolio ocr archive.djvu --pages all --lang rus+eng --min-confidence 60
+dvfolio languages list
+dvfolio languages add /path/to/deu.traineddata
+dvfolio search archive.djvu "поиск по тексту" --json
+dvfolio export-text archive.djvu book.txt --node "Документы" --page-markers
 dvfolio export-pdf archive.djvu out.pdf
 dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5,8
 ```
@@ -146,8 +150,15 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
 - OCR при импорте PDF и перед экспортом в PDF автоматически не выполняется —
   `dvfolio ocr` запускается отдельно;
 - для OCR доступны выбор страниц/узла (`--pages`, `--node`), языки
-  (`--lang`), каталог `tessdata` (`--tessdata`) и режим `--no-replace`
-  (пропускать страницы с уже существующим текстом).
+  (`--lang`), каталог `tessdata` (`--tessdata`), порог уверенности слов
+  (`--min-confidence`, 0–100), режим `--no-replace` (пропускать страницы с
+  уже существующим текстом) и менеджер языковых моделей
+  (`dvfolio languages list|add|remove`);
+- `search` ищет по текстовому слою с учётом/без учёта регистра, целых слов,
+  узла и страниц; `export-text` сохраняет текст выбранных страниц в UTF-8
+  (опционально с заголовками страниц);
+- в UI доступны менеджер языков OCR, порог уверенности, поиск по тексту
+  (Ctrl+Shift+F) и экспорт текста.
 
 ## Возможности
 
@@ -170,8 +181,9 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
 - экспорт в многостраничный TIFF (`export-tiff` и пункт UI);
 - импорт PDF через PDFium (выбор страниц, DPI, пароль) с переносом
   существующего текстового слоя;
-- OCR через Tesseract с записью текстового слоя и fallback через
-  `tesseract`/`djvused` при отсутствии native shim;
+- OCR через Tesseract с записью текстового слоя, порогом уверенности,
+  менеджером языковых моделей, fallback через `tesseract`/`djvused` при
+  отсутствии native shim; поиск и экспорт текста;
 - экспорт в PDF через SkiaSharp с невидимым текстовым слоем и закладками
   из оглавления архива (или без них);
 - сканирование через TwainAux (Windows, out-of-process host) и TwainX
@@ -212,8 +224,8 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   текстового слоя; структура indirect сохраняется при изменении (документы
   с общими `FORM:DJVI` и нестандартной структурой пересобираются как bundled);
 - для OCR поставляются языки `rus` и `eng`; дополнительные языки подключаются
-  через `tessdata` (`TESSDATA_PREFIX` или `--tessdata`); нет порога
-  уверенности, менеджера языков, поиска по тексту и экспорта текста в UI;
+  через `tessdata` (`TESSDATA_PREFIX`, `--tessdata`, команду `languages` или
+  менеджер языков в UI);
 - интерфейс приложения локализован на русский и английский; редактирование
   оглавления и расширенные свойства страниц (DPI/поворот) пока не входят в UI;
   очередь заданий выполняет операции последовательно, пауза кооперативная

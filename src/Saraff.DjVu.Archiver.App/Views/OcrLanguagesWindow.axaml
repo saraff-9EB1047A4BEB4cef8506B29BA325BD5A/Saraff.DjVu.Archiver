@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.OcrLanguagesWindow"
+        Title="{DynamicResource Loc_OcrLanguages_Title}"
+        Width="560"
+        Height="460"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="16" RowSpacing="10">
+    <StackPanel Grid.Row="0" Spacing="4">
+      <TextBlock Text="{DynamicResource Loc_OcrLanguages_Path}" FontWeight="SemiBold" />
+      <SelectableTextBlock x:Name="PathText" TextWrapping="Wrap" Foreground="{DynamicResource FolioSecondaryTextBrush}" />
+      <TextBlock x:Name="SummaryText" Foreground="{DynamicResource FolioSecondaryTextBrush}" />
+      <TextBlock x:Name="ErrorText" Foreground="{DynamicResource FolioErrorBrush}" TextWrapping="Wrap" IsVisible="False" />
+    </StackPanel>
+    <ListBox x:Name="LanguagesList" Grid.Row="1">
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="2">
+            <StackPanel Spacing="2">
+              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding FilePath}" FontSize="11" Foreground="{DynamicResource FolioSecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="11" Foreground="{DynamicResource FolioSecondaryTextBrush}" VerticalAlignment="Center" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+      <Button Content="{DynamicResource Loc_OcrLanguages_Add}" Click="Add_Click" />
+      <Button Grid.Column="1" Content="{DynamicResource Loc_OcrLanguages_Remove}" Click="Remove_Click" />
+      <Button Grid.Column="3" Content="{DynamicResource Loc_Common_Close}" IsDefault="True" IsCancel="True" Click="Close_Click" />
+    </Grid>
+  </Grid>
+</Window>

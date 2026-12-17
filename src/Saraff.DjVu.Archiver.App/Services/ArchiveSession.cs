@@ -358,6 +358,64 @@ internal sealed class ArchiveSession {
         return count;
     }
 
+    public async Task<IReadOnlyList<TextSearchMatch>> SearchTextAsync(
+        string archivePath,
+        string query,
+        TextSearchOptions options,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        return await Task.Run(
+            () => ArchiveTextService.Search(archivePath, query, options, cancellationToken, progress),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<TextExportResult> ExportTextAsync(
+        string archivePath,
+        string outputPath,
+        TextExportOptions options,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        return await Task.Run(() => {
+            cancellationToken.ThrowIfCancellationRequested();
+            string fullOutput = Path.GetFullPath(outputPath);
+            string? directory = Path.GetDirectoryName(fullOutput);
+            if (!string.IsNullOrEmpty(directory)) {
+                Directory.CreateDirectory(directory);
+            }
+            string temporary = fullOutput + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try {
+                TextExportResult result;
+                using (var writer = new StreamWriter(
+                    temporary,
+                    append: false,
+                    new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true))) {
+                    result = ArchiveTextService.Export(
+                        archivePath,
+                        writer,
+                        options,
+                        cancellationToken,
+                        progress);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (File.Exists(fullOutput)) {
+                    File.Replace(temporary, fullOutput, null);
+                } else {
+                    File.Move(temporary, fullOutput);
+                }
+                return result;
+            } catch {
+                try {
+                    File.Delete(temporary);
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+                throw;
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<int> ExportPdfAsync(
         string archivePath,
         string outputPath,

@@ -55,13 +55,20 @@ public partial class CliCommandWindow : Window {
                 Loc.T("Cli.Kind.ExportTiff"),
                 CliCommandBuilder.ExportTiffCommand(archivePath, nodePath, "output.tif")));
             options.Add(new CliCommandOption(
+                Loc.T("Cli.Kind.ExportText"),
+                CliCommandBuilder.ExportTextCommand(archivePath, nodePath, "output.txt")));
+            options.Add(new CliCommandOption(
+                Loc.T("Cli.Kind.SearchText"),
+                CliCommandBuilder.SearchTextCommand(archivePath, nodePath, "")));
+            options.Add(new CliCommandOption(
                 Loc.T("Cli.Kind.Ocr"),
                 CliCommandBuilder.OcrCommand(
                     archivePath,
                     nodePath,
                     settings.OcrLanguage,
                     settings.OcrTessdataPath,
-                    settings.OcrReplaceExisting)));
+                    settings.OcrReplaceExisting,
+                    settings.OcrMinConfidence)));
             options.Add(new CliCommandOption(
                 Loc.T("Cli.Kind.Add"),
                 CliCommandBuilder.AddCommand(

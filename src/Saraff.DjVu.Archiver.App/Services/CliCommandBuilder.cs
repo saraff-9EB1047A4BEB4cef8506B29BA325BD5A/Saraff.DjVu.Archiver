@@ -126,7 +126,8 @@ public static class CliCommandBuilder {
         string? nodePath,
         string language,
         string? tessdataPath,
-        bool replaceExisting) {
+        bool replaceExisting,
+        double minConfidence = 0) {
 
         var arguments = new List<string?> {
             archivePath,
@@ -141,10 +142,62 @@ public static class CliCommandBuilder {
             arguments.Add("--tessdata");
             arguments.Add(tessdataPath);
         }
+        if (minConfidence > 0) {
+            arguments.Add("--min-confidence");
+            arguments.Add(minConfidence.ToString("0.##", CultureInfo.InvariantCulture));
+        }
         if (!replaceExisting) {
             arguments.Add("--no-replace");
         }
         return FormatCommand("ocr", arguments);
+    }
+
+    public static string ExportTextCommand(
+        string archivePath,
+        string? nodePath,
+        string outputPath,
+        bool includePageMarkers = false,
+        bool overwrite = false) {
+
+        var arguments = new List<string?> {
+            archivePath,
+            outputPath,
+        };
+        if (!string.IsNullOrWhiteSpace(nodePath)) {
+            arguments.Add("--node");
+            arguments.Add(nodePath);
+        }
+        if (includePageMarkers) {
+            arguments.Add("--page-markers");
+        }
+        if (overwrite) {
+            arguments.Add("--overwrite");
+        }
+        return FormatCommand("export-text", arguments);
+    }
+
+    public static string SearchTextCommand(
+        string archivePath,
+        string? nodePath,
+        string query,
+        bool caseSensitive = false,
+        bool wholeWord = false) {
+
+        var arguments = new List<string?> {
+            archivePath,
+            string.IsNullOrWhiteSpace(query) ? Loc.T("Cli.Placeholder.Query") : query,
+        };
+        if (!string.IsNullOrWhiteSpace(nodePath)) {
+            arguments.Add("--node");
+            arguments.Add(nodePath);
+        }
+        if (caseSensitive) {
+            arguments.Add("--case-sensitive");
+        }
+        if (wholeWord) {
+            arguments.Add("--whole-word");
+        }
+        return FormatCommand("search", arguments);
     }
 
     public static string AddCommand(

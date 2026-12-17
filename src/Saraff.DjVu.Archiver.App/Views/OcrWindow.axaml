@@ -14,7 +14,12 @@
       <CheckBox x:Name="ScopeAll" Content="{DynamicResource Loc_ExportPdf_All}" />
     </StackPanel>
     <TextBlock Text="{DynamicResource Loc_Ocr_Languages}" FontWeight="SemiBold" />
-    <TextBox x:Name="LanguageBox" />
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+      <TextBox x:Name="LanguageBox" />
+      <Button Grid.Column="1" Content="{DynamicResource Loc_Ocr_LanguagesManage}" Click="Languages_Click" />
+    </Grid>
+    <TextBlock Text="{DynamicResource Loc_Ocr_MinConfidence}" FontWeight="SemiBold" />
+    <NumericUpDown x:Name="ConfidenceBox" Minimum="0" Maximum="100" Increment="5" FormatString="0.##" />
     <TextBlock Text="{DynamicResource Loc_Ocr_Tessdata}" FontWeight="SemiBold" />
     <TextBox x:Name="TessdataBox" Watermark="{DynamicResource Loc_Ocr_TessdataWatermark}" />
     <CheckBox x:Name="ReplaceBox" Content="{DynamicResource Loc_Ocr_Replace}" />

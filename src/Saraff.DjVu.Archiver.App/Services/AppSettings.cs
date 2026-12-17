@@ -52,6 +52,8 @@ public sealed class AppSettings {
     public string? OcrTessdataPath { get; set; }
 
     public bool OcrReplaceExisting { get; set; } = true;
+
+    public double OcrMinConfidence { get; set; }
 }
 
 public static class AppSettingsService {

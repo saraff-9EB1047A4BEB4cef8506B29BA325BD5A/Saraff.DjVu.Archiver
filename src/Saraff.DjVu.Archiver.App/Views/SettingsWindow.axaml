@@ -65,13 +65,18 @@
         </Grid>
 
         <TextBlock Text="{DynamicResource Loc_Settings_PdfOcr}" FontWeight="SemiBold" Margin="0,8,0,0" />
-        <Grid ColumnDefinitions="Auto,140,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="6">
+        <Grid ColumnDefinitions="Auto,140,*" ColumnSpacing="10" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
           <TextBlock Text="PDF DPI" VerticalAlignment="Center" />
           <NumericUpDown x:Name="PdfDpiBox" Grid.Column="1" Minimum="50" Maximum="1200" Increment="50" />
-          <TextBlock Grid.Column="2" Text="{DynamicResource Loc_Settings_OcrLanguages}" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0" />
-          <TextBlock Grid.Row="1" Text="Tessdata" VerticalAlignment="Center" />
-          <TextBox x:Name="OcrLanguageBox" Grid.Row="1" Grid.Column="1" />
-          <TextBox x:Name="OcrTessdataBox" Grid.Row="1" Grid.Column="2" Watermark="{DynamicResource Loc_Settings_TessdataWatermark}" />
+          <TextBlock Grid.Row="1" Text="{DynamicResource Loc_Settings_OcrLanguages}" VerticalAlignment="Center" />
+          <Grid Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <TextBox x:Name="OcrLanguageBox" Watermark="{DynamicResource Loc_Settings_OcrLanguageWatermark}" />
+            <Button Grid.Column="1" Content="{DynamicResource Loc_Ocr_LanguagesManage}" Click="ManageLanguages_Click" />
+          </Grid>
+          <TextBlock Grid.Row="2" Text="Tessdata" VerticalAlignment="Center" />
+          <TextBox x:Name="OcrTessdataBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Watermark="{DynamicResource Loc_Settings_TessdataWatermark}" />
+          <TextBlock Grid.Row="3" Text="{DynamicResource Loc_Settings_OcrMinConfidence}" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="OcrMinConfidenceBox" Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="100" Increment="5" FormatString="0.##" />
         </Grid>
         <CheckBox x:Name="OcrReplaceBox" Content="{DynamicResource Loc_Settings_OcrReplace}" />
 

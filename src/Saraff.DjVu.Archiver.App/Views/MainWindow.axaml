@@ -105,6 +105,7 @@
         <MenuItem Header="{DynamicResource Loc_Menu_Redo}" InputGesture="Ctrl+Y" Click="Redo_Click" />
         <Separator />
         <MenuItem Header="{DynamicResource Loc_Menu_Find}" InputGesture="Ctrl+F" Click="Find_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_FindText}" InputGesture="Ctrl+Shift+F" Click="FindText_Click" />
       </MenuItem>
       <MenuItem Header="{DynamicResource Loc_Menu_Archive}">
         <MenuItem Header="{DynamicResource Loc_Menu_AddFiles}" InputGesture="Insert" Click="AddFiles_Click" />
@@ -123,6 +124,7 @@
         <MenuItem Header="{DynamicResource Loc_Menu_Delete}" InputGesture="Delete" Click="DeleteSelectionMenuItem_Click" />
         <Separator />
         <MenuItem Header="{DynamicResource Loc_Menu_Ocr}" Click="Ocr_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_ExportText}" Click="ExportText_Click" />
         <MenuItem Header="{DynamicResource Loc_Menu_ExportPdf}" Click="ExportPdf_Click" />
         <MenuItem Header="{DynamicResource Loc_Menu_ExportTiff}" Click="ExportTiff_Click" />
       </MenuItem>
@@ -211,6 +213,7 @@
           <Button.Flyout>
             <MenuFlyout>
               <MenuItem x:Name="OcrMenuItem" Header="{DynamicResource Loc_Toolbar_Ocr}" Click="Ocr_Click" />
+              <MenuItem x:Name="ExportTextMenuItem" Header="{DynamicResource Loc_Toolbar_ExportText}" Click="ExportText_Click" />
               <MenuItem x:Name="PdfMenuItem" Header="{DynamicResource Loc_Toolbar_ExportPdf}" Click="ExportPdf_Click" />
               <MenuItem x:Name="TiffMenuItem" Header="{DynamicResource Loc_Toolbar_ExportTiff}" Click="ExportTiff_Click" />
               <Separator />
@@ -317,6 +320,7 @@
                 <MenuItem x:Name="CopyCliNodeMenuItem" Header="{DynamicResource Loc_Tree_CopyCli}" Click="CopyCliNode_Click" />
                 <Separator />
                 <MenuItem x:Name="OcrNodeMenuItem" Header="{DynamicResource Loc_Tree_Ocr}" Click="OcrNode_Click" />
+                <MenuItem x:Name="ExportTextNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportText}" Click="ExportTextNode_Click" />
                 <MenuItem x:Name="ExportPdfNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportPdf}" Click="ExportPdfNode_Click" />
                 <MenuItem x:Name="ExportTiffNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportTiff}" Click="ExportTiffNode_Click" />
               </ContextMenu>
