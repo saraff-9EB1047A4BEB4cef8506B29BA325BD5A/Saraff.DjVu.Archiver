@@ -13,6 +13,10 @@
 
 ## Публикация
 
+Версия продукта задаётся в `Directory.Build.props` (`Version`) и попадает в
+`AssemblyInformationalVersion`; при релизной публикации её переопределяет
+параметр `-Version` (workflow передаёт версию из тега).
+
 Windows x64:
 
 ```powershell

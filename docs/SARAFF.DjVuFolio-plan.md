@@ -502,8 +502,7 @@ dvfolio help
   `--multipage`, `--sidecar`, `--keep-extension`;
 - общие опции `--jobs`, `--temp`, `--log`, `--progress`, `--yes`,
   `--backup`, `--quiet`, `--verbose`;
-- `--dry-run` реализован только для `plan` и `extract`;
-- `version` пока выводит захардкоженное `0.1.0-dev` вместо версии сборки.
+- `--dry-run` реализован только для `plan` и `extract`.
 
 Коды возврата:
 
@@ -1170,8 +1169,8 @@ v1.4.2:
    `per-folder`) в Core, CLI (`--mode`) и мастере создания UI.~~ Выполнено.
 2. ~~Добавить перенос оглавления/закладок в экспорт PDF и закрыть критерий
    приёмки M5 №3.~~ Выполнено.
-3. Исправить `dvfolio version` (брать версию сборки) и показывать версию
-   в UI/«О программе».
+3. ~~Исправить `dvfolio version` (брать версию сборки) и показывать версию
+   в UI/«О программе».~~ Выполнено.
 4. Синхронизировать документацию и QA с фактическим состоянием v1.4.x:
    сканерные возможности, источник «сканер», x86/x64 hosts, multi-select,
    многостраничный TIFF; обновить QA-документы по v1.4.
@@ -1298,7 +1297,6 @@ v1.4.2:
 - CLI: нет `info`, `test`, опций `--mode per-*`, `--sort`, `--no-reencode`,
   `--multipage`, `--sidecar`, `--jobs`, `--log`, `--progress`, `--backup`,
   `--quiet`, `--verbose`; `--dry-run` только у `plan`/`extract`;
-  `dvfolio version` выводит заглушку `0.1.0-dev`;
 - автоматическими тестами не покрыты `TwainAuxScannerProvider`,
   `TwainXScannerProvider`, `ScanViewModel` и окна Avalonia (ручная
   проверка, в т.ч. на реальном TWAIN-оборудовании);
@@ -1375,7 +1373,7 @@ hosts/twain-aux/
       (`ImportPlanner`), CLI (`--mode`), мастер создания UI, тесты.
 - [x] Перенос оглавления/закладок в экспорт PDF (критерий M5 №3), тест
       чтения закладок через PDFium.
-- [ ] Исправить `dvfolio version` (брать `AssemblyInformationalVersion` /
+- [x] Исправить `dvfolio version` (брать `AssemblyInformationalVersion` /
       версию пакета), добавить отображение версии в UI.
 - [ ] Синхронизировать README/README.en/руководство/RELEASE/QA с v1.4.x:
       возможности сканера, источник «сканер», x86/x64 hosts, multi-select,

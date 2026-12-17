@@ -64,6 +64,7 @@ public partial class MainWindow : Window {
     public MainWindow(StartupRequest startupRequest) {
         App.ApplyTheme(this._appSettings.Theme);
         this.InitializeComponent();
+        this.StartVersionText.Text = "Версия " + ProductVersion.Current;
         this.DataContext = new MainWindowViewModel();
         this.ViewModel.ApplySettings(this._appSettings);
         this.Closed += (_, _) => this.ViewModel.Dispose();
@@ -702,7 +703,8 @@ public partial class MainWindow : Window {
             }
             string tools = string.Join(Environment.NewLine,
                 report.Tools.Select(tool => $"{tool.Name}: {tool.Path ?? "не найден"}"));
-            text = $"libdjvulibre: {(report.IsDjVuLibreAvailable ? report.DjVuLibreVersion ?? "доступна" : "не найдена")}\n"
+            text = $"SARAFF DjVuFolio: {ProductVersion.Current}\n"
+                + $"libdjvulibre: {(report.IsDjVuLibreAvailable ? report.DjVuLibreVersion ?? "доступна" : "не найдена")}\n"
                 + $"Native shim: {(report.IsShimAvailable ? $"ABI {report.ShimAbiVersion}" : "не найден")}\n"
                 + $"Модели OCR: {tessdata}\n\n{tools}\n\n"
                 + "Если не найдена библиотека или утилита, проверьте установку приложения и DjVuLibre. "

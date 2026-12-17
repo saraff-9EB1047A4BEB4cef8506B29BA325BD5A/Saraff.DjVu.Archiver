@@ -1314,7 +1314,7 @@ internal static class Program {
     }
 
     private static int PrintVersion() {
-        Console.Out.WriteLine(ProductName + " 0.1.0-dev");
+        Console.Out.WriteLine(ProductName + " " + ProductVersion.Current);
         return 0;
     }
 

@@ -172,6 +172,7 @@
       <ScrollViewer IsEnabled="{Binding !IsBusy}">
         <StackPanel Width="510" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" Spacing="16">
           <TextBlock Text="SARAFF DjVuFolio" FontSize="30" FontWeight="SemiBold" />
+          <TextBlock x:Name="StartVersionText" FontSize="13" Foreground="{DynamicResource FolioSecondaryTextBrush}" />
           <TextBlock Text="Откройте архив или соберите новый из изображений, папки или PDF." TextWrapping="Wrap" />
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button Content="Открыть DjVu" Click="OpenArchive_Click" Classes="accent" />
