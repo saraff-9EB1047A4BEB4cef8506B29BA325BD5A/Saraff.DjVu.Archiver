@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -11,6 +12,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.GestureRecognizers;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -31,9 +33,14 @@ public partial class MainWindow : Window {
     private static readonly DataFormat<string> NodePathsFormat =
         DataFormat.CreateStringApplicationFormat("dvfolio-node-paths");
 
+    private const double MinPreviewZoomPercent = 10;
+    private const double MaxPreviewZoomPercent = 400;
+
     private readonly AppSettings _appSettings = AppSettingsService.Load();
     private bool? _compactLayout;
     private string? _dropDestination;
+    private bool _updatingPreviewZoom;
+    private ComboBoxItem? _customPreviewZoomItem;
 
     private ArchiveNodeViewModel? _contextNode;
     private Point _dragStart;
@@ -92,6 +99,11 @@ public partial class MainWindow : Window {
                 this.UpdateWorkspaceLayout();
             }
         };
+        this.PreviewScroll.AddHandler(
+            InputElement.PointerWheelChangedEvent,
+            this.PreviewScroll_PointerWheelChanged,
+            RoutingStrategies.Tunnel);
+        this.KeyDown += this.MainWindow_KeyDown;
         DragDrop.SetAllowDrop(this.StartDropZone, true);
         DragDrop.AddDragOverHandler(this.StartDropZone, this.StartZone_DragOver);
         DragDrop.AddDragLeaveHandler(this.StartDropZone, (_, _) => this.StartDropZone.Classes.Remove("dropTarget"));
@@ -290,11 +302,127 @@ public partial class MainWindow : Window {
     }
 
     private void PreviewZoom_Changed(object? sender, SelectionChangedEventArgs e) {
+        if (this._updatingPreviewZoom) {
+            return;
+        }
+        if (!ReferenceEquals(this.PreviewZoom.SelectedItem, this._customPreviewZoomItem)) {
+            this.RemoveCustomPreviewZoomItem();
+        }
         if (this.DataContext is MainWindowViewModel
             && sender is ComboBox { SelectedItem: ComboBoxItem { Tag: "page" or "width" } }) {
             this.PreviewScroll.Offset = default;
         }
         this.UpdatePreviewSize();
+    }
+
+    private void PreviewScroll_PointerWheelChanged(object? sender, PointerWheelEventArgs e) {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.Delta.Y == 0) {
+            return;
+        }
+        if (this.ViewModel.Preview is not { } bitmap || this.ViewModel.IsBusy) {
+            return;
+        }
+        e.Handled = true;
+        double current = this.GetCurrentPreviewZoomPercent(bitmap);
+        double factor = e.Delta.Y > 0 ? 1.1 : 1 / 1.1;
+        int next = (int)Math.Clamp(
+            Math.Round(current * factor),
+            MinPreviewZoomPercent,
+            MaxPreviewZoomPercent);
+        if (next == (int)Math.Round(current)) {
+            return;
+        }
+
+        Point pointer = e.GetPosition(this.PreviewScroll);
+        Vector oldOffset = this.PreviewScroll.Offset;
+        double oldWidth = Math.Max(1, this.PreviewImage.Bounds.Width + 20);
+        double oldHeight = Math.Max(1, this.PreviewImage.Bounds.Height + 20);
+        double relativeX = Math.Clamp((oldOffset.X + pointer.X) / oldWidth, 0, 1);
+        double relativeY = Math.Clamp((oldOffset.Y + pointer.Y) / oldHeight, 0, 1);
+
+        this.SetCustomPreviewZoom(next);
+        this.UpdatePreviewSize();
+
+        Dispatcher.UIThread.Post(() => {
+            double newWidth = Math.Max(1, this.PreviewImage.Bounds.Width + 20);
+            double newHeight = Math.Max(1, this.PreviewImage.Bounds.Height + 20);
+            double x = Math.Max(0, relativeX * newWidth - pointer.X);
+            double y = Math.Max(0, relativeY * newHeight - pointer.Y);
+            this.PreviewScroll.Offset = new Vector(x, y);
+        }, DispatcherPriority.Loaded);
+    }
+
+    private double GetCurrentPreviewZoomPercent(Bitmap bitmap) {
+        if (this.PreviewImage.Bounds.Width > 0 && bitmap.PixelSize.Width > 0) {
+            return this.PreviewImage.Bounds.Width / bitmap.PixelSize.Width * 100;
+        }
+        string? zoom = (this.PreviewZoom.SelectedItem as ComboBoxItem)?.Tag as string;
+        return int.TryParse(zoom, out int percent) ? percent : 100;
+    }
+
+    private void SetCustomPreviewZoom(int percent) {
+        ComboBoxItem item = this._customPreviewZoomItem ??= new ComboBoxItem();
+        if (!this.PreviewZoom.Items.Contains(item)) {
+            this.PreviewZoom.Items.Add(item);
+        }
+        item.Tag = percent.ToString(CultureInfo.InvariantCulture);
+        item.Content = percent.ToString(CultureInfo.InvariantCulture) + "%";
+        this._updatingPreviewZoom = true;
+        try {
+            this.PreviewZoom.SelectedItem = item;
+        } finally {
+            this._updatingPreviewZoom = false;
+        }
+    }
+
+    private void RemoveCustomPreviewZoomItem() {
+        if (this._customPreviewZoomItem is not { } item) {
+            return;
+        }
+        this._customPreviewZoomItem = null;
+        this._updatingPreviewZoom = true;
+        try {
+            this.PreviewZoom.Items.Remove(item);
+        } finally {
+            this._updatingPreviewZoom = false;
+        }
+    }
+
+    private async void PreviewScroll_DoubleTapped(object? sender, TappedEventArgs e) {
+        if (this.ViewModel.Preview != null) {
+            e.Handled = true;
+            await this.OpenFullscreenAsync();
+        }
+    }
+
+    private async void Fullscreen_Click(object? sender, RoutedEventArgs e) {
+        await this.OpenFullscreenAsync();
+    }
+
+    private void MainWindow_KeyDown(object? sender, KeyEventArgs e) {
+        if (e.Key == Key.F11
+            && !e.Handled
+            && this.ViewModel.HasArchive
+            && this.ViewModel.Preview != null
+            && !this.ViewModel.IsBusy) {
+            e.Handled = true;
+            _ = this.OpenFullscreenAsync();
+        }
+    }
+
+    private async Task OpenFullscreenAsync() {
+        if (!this.ViewModel.HasArchive
+            || this.ViewModel.SelectedPage == null
+            || this.ViewModel.Preview == null
+            || this.ViewModel.IsBusy) {
+            return;
+        }
+        var window = new PageViewerWindow(this.ViewModel);
+        await window.ShowDialog(this);
+        if (this.PagesPane.IsVisible && this.ViewModel.SelectedPage is { } page) {
+            this.PageList.ScrollIntoView(page);
+        }
+        this.UpdatePageNumber();
     }
 
     private void PreviewScroll_SizeChanged(object? sender, SizeChangedEventArgs e) {

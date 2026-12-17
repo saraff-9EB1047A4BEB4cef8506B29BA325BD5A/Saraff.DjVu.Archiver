@@ -313,9 +313,11 @@
             <TextBox x:Name="PageNumber" Width="64" Watermark="№" AutomationProperties.Name="Номер страницы" KeyDown="PageNumber_KeyDown" />
             <TextBlock Text="{Binding PageCount, StringFormat='из {0}'}" Margin="6,0" VerticalAlignment="Center" />
             <Button Content="Перейти" Click="GoToPage_Click" />
+            <Button Content="Во весь экран" Margin="8,0,0,0" ToolTip.Tip="Полноэкранный просмотр (F11)" Click="Fullscreen_Click" />
           </WrapPanel>
           <TextBlock DockPanel.Dock="Bottom" Margin="10" Foreground="{DynamicResource FolioSecondaryTextBrush}" Text="{Binding PageInfo}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PageInfo}" />
-          <ScrollViewer x:Name="PreviewScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" SizeChanged="PreviewScroll_SizeChanged">
+          <ScrollViewer x:Name="PreviewScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" SizeChanged="PreviewScroll_SizeChanged"
+                        DoubleTapped="PreviewScroll_DoubleTapped">
             <Image x:Name="PreviewImage" Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"
                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10" />
           </ScrollViewer>

@@ -1,0 +1,64 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.PageViewerWindow"
+        Title="Просмотр страницы"
+        Background="Black"
+        WindowStartupLocation="CenterOwner"
+        x:CompileBindings="False">
+  <Window.Styles>
+    <Style Selector="Button.viewerButton">
+      <Setter Property="Background" Value="#33000000" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="BorderBrush" Value="#55FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="MinWidth" Value="36" />
+    </Style>
+    <Style Selector="Button.viewerButton:pointerover">
+      <Setter Property="Background" Value="#66000000" />
+    </Style>
+    <Style Selector="Button.viewerButton:pressed">
+      <Setter Property="Background" Value="#88000000" />
+    </Style>
+    <Style Selector="Button.viewerButton:disabled">
+      <Setter Property="Opacity" Value="0.4" />
+    </Style>
+  </Window.Styles>
+  <Grid>
+    <ScrollViewer x:Name="ViewerScroll"
+                  HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Disabled"
+                  SizeChanged="ViewerScroll_SizeChanged">
+      <Image x:Name="ViewerImage"
+             Source="{Binding Preview}"
+             Stretch="Uniform"
+             RenderOptions.BitmapInterpolationMode="HighQuality"
+             HorizontalAlignment="Center"
+             VerticalAlignment="Center"
+             Margin="8" />
+    </ScrollViewer>
+    <TextBlock Text="{Binding PageInfo}"
+               Foreground="#CCCCCC"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Top"
+               Margin="16,12"
+               TextTrimming="CharacterEllipsis" />
+    <Border VerticalAlignment="Bottom"
+            HorizontalAlignment="Center"
+            Margin="0,0,0,18"
+            Background="#99000000"
+            CornerRadius="8"
+            Padding="8,6">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button x:Name="PreviousButton" Classes="viewerButton" Content="◀ Предыдущая" Click="Previous_Click" />
+        <TextBlock x:Name="PageCounter" Foreground="White" VerticalAlignment="Center" MinWidth="90" TextAlignment="Center" />
+        <Button x:Name="NextButton" Classes="viewerButton" Content="Следующая ▶" Click="Next_Click" />
+        <Border Width="1" Background="#44FFFFFF" Margin="4,2" />
+        <TextBlock x:Name="ZoomText" Foreground="#DDDDDD" VerticalAlignment="Center" MinWidth="64" TextAlignment="Center" />
+        <Button x:Name="FitButton" Classes="viewerButton" Content="По размеру" Click="Fit_Click" />
+        <Button Classes="viewerButton" Content="Закрыть (Esc)" Click="Close_Click" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>
