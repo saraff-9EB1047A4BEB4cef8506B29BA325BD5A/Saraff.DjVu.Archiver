@@ -4,7 +4,7 @@ using Saraff.DjVu;
 
 namespace Saraff.DjVu.Archiver.Archives;
 
-internal static class ArchiveBookmarkMapper {
+public static class ArchiveBookmarkMapper {
 
     public static IReadOnlyDictionary<string, int>? CreateTargetPageMap(ArchiveInfo info) {
         if (info.IndirectPageIds == null || info.IndirectPageIds.Count == 0) {
@@ -60,7 +60,7 @@ internal static class ArchiveBookmarkMapper {
         return result;
     }
 
-    private static bool TryGetIndirectTargetPage(
+    public static bool TryGetIndirectTargetPage(
         string? target,
         IReadOnlyDictionary<string, int> targetPageMap,
         out int page) {

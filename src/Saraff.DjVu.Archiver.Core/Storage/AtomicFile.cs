@@ -15,6 +15,35 @@ public static class AtomicFile {
         Write(path, stream => stream.Write(data, 0, data.Length));
     }
 
+    private const string BackupSuffix = ".bak";
+
+    /// <summary>
+    /// Restores a deterministic backup left by an interrupted in-place write, if present.
+    /// </summary>
+    public static bool TryRestoreBackup(string path) {
+        if (path == null) {
+            throw new ArgumentNullException(nameof(path));
+        }
+        string fullPath = Path.GetFullPath(path);
+        string backup = GetBackupPath(fullPath);
+        if (!File.Exists(backup)) {
+            return false;
+        }
+        try {
+            if (File.Exists(fullPath)) {
+                File.Copy(backup, fullPath, overwrite: true);
+            } else {
+                File.Move(backup, fullPath);
+            }
+            TryDelete(backup);
+            return true;
+        } catch (IOException) {
+            return false;
+        } catch (UnauthorizedAccessException) {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Writes bytes atomically, falling back to an in-place overwrite when the destination is locked.
     /// </summary>
@@ -58,14 +87,18 @@ public static class AtomicFile {
     }
 
     private static void WriteInPlaceWithBackup(string path, byte[] data) {
-        string backup = path + "." + Guid.NewGuid().ToString("N") + ".bak";
-        File.Copy(path, backup, overwrite: false);
+        string backup = GetBackupPath(path);
+        if (File.Exists(backup)) {
+            File.Copy(backup, path, overwrite: true);
+        } else {
+            File.Copy(path, backup, overwrite: false);
+        }
         bool writeStarted = false;
         try {
             using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read)) {
                 writeStarted = true;
                 stream.Write(data, 0, data.Length);
-                stream.Flush();
+                stream.Flush(flushToDisk: true);
             }
         } catch (Exception exception) {
             if (writeStarted) {
@@ -82,6 +115,10 @@ public static class AtomicFile {
             throw;
         }
         TryDelete(backup);
+    }
+
+    private static string GetBackupPath(string fullPath) {
+        return fullPath + BackupSuffix;
     }
 
     /// <summary>

@@ -121,6 +121,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             outputPath,
             this._session.CreationSettings with {
                 IncludeRootFolder = includeRootFolder,
+                Mode = ImportMode.OneDocument,
             },
             cancellationToken,
             allowOverwrite: allowOverwrite);

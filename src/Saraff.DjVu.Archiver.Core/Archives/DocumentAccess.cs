@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Runtime;
+using Saraff.DjVu.Archiver.Storage;
 
 namespace Saraff.DjVu.Archiver.Archives;
 
@@ -16,6 +17,8 @@ namespace Saraff.DjVu.Archiver.Archives;
 /// Opens DjVu documents without caching indirect index files under the caller's path.
 /// </summary>
 public static class DocumentAccess {
+
+    private const int IndirectPageListTimeoutMilliseconds = 15000;
 
     private static readonly Regex PageListRegex = new(
         @"^\s*(?<index>\d+)\s+\S+\s+\d+\s+(?<id>.+?)\s*$",
@@ -29,6 +32,7 @@ public static class DocumentAccess {
             throw new ArgumentNullException(nameof(path));
         }
         string fullPath = Path.GetFullPath(path);
+        AtomicFile.TryRestoreBackup(fullPath);
         if (!OperatingSystem.IsWindows() || !IsIndirectDocument(fullPath)) {
             return fullPath;
         }
@@ -43,14 +47,23 @@ public static class DocumentAccess {
     /// Reads the ordered page identifiers of an indirect document.
     /// </summary>
     public static IReadOnlyList<string> GetIndirectPageIds(string path) {
+        return GetIndirectPageIds(path, out _);
+    }
+
+    /// <summary>
+    /// Reads the ordered page identifiers of an indirect document and reports a failure reason.
+    /// </summary>
+    public static IReadOnlyList<string> GetIndirectPageIds(string path, out string? warning) {
         if (path == null) {
             throw new ArgumentNullException(nameof(path));
         }
+        warning = null;
         string fullPath = Path.GetFullPath(path);
         string? tool = DjVuEnvironment.Probe().Tools
             .FirstOrDefault(item => item.Name == "djvused" && item.IsAvailable)?
             .Path;
         if (string.IsNullOrWhiteSpace(tool)) {
+            warning = "djvused не найден: не удалось определить идентификаторы страниц косвенного документа.";
             return Array.Empty<string>();
         }
         try {
@@ -65,12 +78,31 @@ public static class DocumentAccess {
             startInfo.ArgumentList.Add("ls");
             using Process? process = Process.Start(startInfo);
             if (process == null) {
+                warning = "Не удалось запустить djvused для чтения списка страниц косвенного документа.";
                 return Array.Empty<string>();
             }
-            string output = process.StandardOutput.ReadToEnd();
-            process.StandardError.ReadToEnd();
-            process.WaitForExit();
+            Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> errorTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(IndirectPageListTimeoutMilliseconds)) {
+                try {
+                    process.Kill(entireProcessTree: true);
+                } catch (InvalidOperationException) {
+                } catch (System.ComponentModel.Win32Exception) {
+                }
+                process.WaitForExit(5000);
+                warning = "Истекло время ожидания djvused ("
+                    + (IndirectPageListTimeoutMilliseconds / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + " с); список страниц косвенного документа не получен.";
+                return Array.Empty<string>();
+            }
+            string output = outputTask.GetAwaiter().GetResult();
+            string errorOutput = errorTask.GetAwaiter().GetResult();
             if (process.ExitCode != 0) {
+                string detail = errorOutput.Trim();
+                warning = "djvused завершился с кодом "
+                    + process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + " при чтении списка страниц косвенного документа."
+                    + (detail.Length == 0 ? "" : " " + detail);
                 return Array.Empty<string>();
             }
             var pages = new SortedDictionary<int, string>();
@@ -83,11 +115,17 @@ public static class DocumentAccess {
                 }
                 pages[index] = match.Groups["id"].Value.Trim();
             }
+            if (pages.Count == 0) {
+                warning = "djvused не вернул идентификаторы страниц косвенного документа.";
+                return Array.Empty<string>();
+            }
             return pages.Values.ToArray();
         } catch (Exception exception) when (
             exception is IOException
             || exception is UnauthorizedAccessException
             || exception is System.ComponentModel.Win32Exception) {
+            warning = "Не удалось получить идентификаторы страниц косвенного документа: "
+                + exception.Message;
             return Array.Empty<string>();
         }
     }

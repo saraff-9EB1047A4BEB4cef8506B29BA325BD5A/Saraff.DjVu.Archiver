@@ -13,6 +13,7 @@ public sealed class ProductVersionTests {
             .InformationalVersion;
 
         Assert.False(string.IsNullOrWhiteSpace(ProductVersion.Current));
+        Assert.DoesNotContain("+", ProductVersion.Current, StringComparison.Ordinal);
         if (!string.IsNullOrWhiteSpace(expected)) {
             Assert.Equal(expected, ProductVersion.Current);
         }

@@ -366,12 +366,25 @@ public static class ArchiveCreator {
                     createdFiles.Add(outputPath);
                 }
             }
-        } catch {
+        } catch (Exception exception) {
             foreach (string created in createdFiles) {
                 TryDelete(created);
             }
+            var rollbackErrors = new List<string>();
             for (int i = backups.Count - 1; i >= 0; i--) {
-                RestoreBackup(backups[i].BackupPath, backups[i].OutputPath);
+                if (!RestoreBackup(backups[i].BackupPath, backups[i].OutputPath)) {
+                    rollbackErrors.Add(
+                        File.Exists(backups[i].BackupPath)
+                            ? "Не удалось восстановить " + backups[i].OutputPath
+                                + ". Резервная копия сохранена: " + backups[i].BackupPath
+                            : "Не удалось восстановить " + backups[i].OutputPath
+                                + ": резервная копия не найдена (" + backups[i].BackupPath + ").");
+                }
+            }
+            if (rollbackErrors.Count != 0) {
+                throw new IOException(
+                    exception.Message + Environment.NewLine + string.Join(Environment.NewLine, rollbackErrors),
+                    exception);
             }
             throw;
         }
@@ -489,14 +502,17 @@ public static class ArchiveCreator {
         }
     }
 
-    private static void RestoreBackup(string backupPath, string outputPath) {
+    private static bool RestoreBackup(string backupPath, string outputPath) {
         try {
             if (!File.Exists(backupPath)) {
-                return;
+                return false;
             }
             File.Move(backupPath, outputPath, overwrite: true);
+            return true;
         } catch (IOException) {
+            return false;
         } catch (UnauthorizedAccessException) {
+            return false;
         }
     }
 

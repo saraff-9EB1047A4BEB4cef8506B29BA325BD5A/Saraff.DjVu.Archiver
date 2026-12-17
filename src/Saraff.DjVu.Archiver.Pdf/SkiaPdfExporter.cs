@@ -162,9 +162,11 @@ public static class SkiaPdfExporter {
             !archive.HasManifest && archive.OriginalBookmarks is { Count: > 0 } original
                 ? original
                 : ArchiveOutlineBuilder.Build(archive.Tree, archive.ExternalBookmarks);
+        IReadOnlyDictionary<string, int>? targetPageMap =
+            ArchiveBookmarkMapper.CreateTargetPageMap(archive);
         var result = new List<PdfOutlineEntry>(bookmarks.Count);
         foreach (DjVuBookmark bookmark in bookmarks) {
-            PdfOutlineEntry? entry = ConvertBookmark(bookmark, pageMap);
+            PdfOutlineEntry? entry = ConvertBookmark(bookmark, pageMap, targetPageMap);
             if (entry != null) {
                 result.Add(entry);
             }
@@ -174,11 +176,21 @@ public static class SkiaPdfExporter {
 
     private static PdfOutlineEntry? ConvertBookmark(
         DjVuBookmark bookmark,
-        IReadOnlyDictionary<int, int> pageMap) {
+        IReadOnlyDictionary<int, int> pageMap,
+        IReadOnlyDictionary<string, int>? targetPageMap) {
 
         int? pageIndex = null;
         string? uri = null;
-        if (bookmark.PageNumber is int pageNumber && pageNumber > 0) {
+        int? targetPage = bookmark.PageNumber;
+        if ((!targetPage.HasValue || targetPage.Value <= 0)
+            && targetPageMap != null
+            && ArchiveBookmarkMapper.TryGetIndirectTargetPage(
+                bookmark.Target,
+                targetPageMap,
+                out int indirectPage)) {
+            targetPage = indirectPage;
+        }
+        if (targetPage is int pageNumber && pageNumber > 0) {
             if (pageMap.TryGetValue(pageNumber - 1, out int pdfPage)) {
                 pageIndex = pdfPage;
             }
@@ -187,7 +199,7 @@ public static class SkiaPdfExporter {
         }
         var children = new List<PdfOutlineEntry>();
         foreach (DjVuBookmark child in bookmark.Children) {
-            PdfOutlineEntry? converted = ConvertBookmark(child, pageMap);
+            PdfOutlineEntry? converted = ConvertBookmark(child, pageMap, targetPageMap);
             if (converted != null) {
                 children.Add(converted);
             }

@@ -34,54 +34,64 @@ public static class ArchiveInspector {
             throw new ArgumentNullException(nameof(path));
         }
 
-        using DjVuDocument document = DocumentAccess.Open(path);
-        int pageCount = document.PageCount;
-        IReadOnlyDictionary<string, string> metadata;
-        try {
-            metadata = document.GetDocumentMetadata();
-        } catch (Exception) {
-            metadata = new Dictionary<string, string>(StringComparer.Ordinal);
-        }
-
-        bool isIndirect = document.IsIndirect;
-        IReadOnlyList<DjVuBookmark> bookmarks;
-        try {
-            bookmarks = document.GetBookmarks();
-        } catch (Exception) {
-            bookmarks = Array.Empty<DjVuBookmark>();
-        }
-
         var warnings = new List<string>();
-        ArchiveTree? tree = null;
-        try {
-            tree = ArchiveManifestSerializer.TryReadFromMetadata(metadata, pageCount);
-        } catch (Exception exception) when (
-            exception is ArchiveManifestException
-            || exception is ArchiveValidationException
-            || exception is ArgumentException
-            || exception is InvalidOperationException) {
-            warnings.Add("The archive tree manifest could not be read: " + exception.Message);
-        }
-        bool hasManifest = tree != null;
-        bool usedPageMetadata = false;
-        if (tree == null) {
-            tree = BuildFromPageMetadata(document, bookmarks, pageCount);
-            usedPageMetadata = tree != null;
-        }
-        if (tree == null) {
-            tree = BuildFromBookmarks(bookmarks, pageCount);
-        }
+        int pageCount;
+        IReadOnlyDictionary<string, string> metadata;
+        bool isIndirect;
+        IReadOnlyList<DjVuBookmark> bookmarks;
+        ArchiveTree tree;
+        bool hasManifest;
+        IReadOnlyList<DjVuBookmark> external;
+        using (DjVuDocument document = DocumentAccess.Open(path)) {
+            pageCount = document.PageCount;
+            try {
+                metadata = document.GetDocumentMetadata();
+            } catch (Exception) {
+                metadata = new Dictionary<string, string>(StringComparer.Ordinal);
+            }
 
-        tree.RefreshPageIndices();
-        tree.Validate(pageCount, allowEmptyFolders: true);
-        IReadOnlyList<DjVuBookmark> external = CollectExternalBookmarks(
-            bookmarks,
-            tree,
-            includePageBookmarks: hasManifest || usedPageMetadata);
-        document.Dispose();
-        IReadOnlyList<string> indirectPageIds = isIndirect && bookmarks.Count != 0
-            ? DocumentAccess.GetIndirectPageIds(path)
-            : Array.Empty<string>();
+            isIndirect = document.IsIndirect;
+            try {
+                bookmarks = document.GetBookmarks();
+            } catch (Exception) {
+                bookmarks = Array.Empty<DjVuBookmark>();
+            }
+
+            ArchiveTree? parsedTree = null;
+            try {
+                parsedTree = ArchiveManifestSerializer.TryReadFromMetadata(metadata, pageCount);
+            } catch (Exception exception) when (
+                exception is ArchiveManifestException
+                || exception is ArchiveValidationException
+                || exception is ArgumentException
+                || exception is InvalidOperationException) {
+                warnings.Add("The archive tree manifest could not be read: " + exception.Message);
+            }
+            hasManifest = parsedTree != null;
+            bool usedPageMetadata = false;
+            if (parsedTree == null) {
+                parsedTree = BuildFromPageMetadata(document, bookmarks, pageCount);
+                usedPageMetadata = parsedTree != null;
+            }
+            if (parsedTree == null) {
+                parsedTree = BuildFromBookmarks(bookmarks, pageCount);
+            }
+
+            tree = parsedTree;
+            tree.RefreshPageIndices();
+            tree.Validate(pageCount, allowEmptyFolders: true);
+            external = CollectExternalBookmarks(
+                bookmarks,
+                tree,
+                includePageBookmarks: hasManifest || usedPageMetadata);
+        }
+        IReadOnlyList<string> indirectPageIds = Array.Empty<string>();
+        if (isIndirect && bookmarks.Count != 0) {
+            indirectPageIds = DocumentAccess.GetIndirectPageIds(path, out string? indirectWarning);
+            if (!string.IsNullOrWhiteSpace(indirectWarning)) {
+                warnings.Add(indirectWarning!);
+            }
+        }
         return new ArchiveInfo(
             Path.GetFullPath(path),
             pageCount,

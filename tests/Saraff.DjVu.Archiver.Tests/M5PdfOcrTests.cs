@@ -238,6 +238,42 @@ public sealed class M5PdfOcrTests {
     }
 
     [SkippableFact]
+    public void Pdf_Export_MapsIndirectBookmarksByPageIds() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        Skip.IfNot(environment.CanExtractPages, "djvused is not available.");
+        using var temp = new TempDirectory();
+        string archive = CreateIndirectArchive(temp, 2);
+        IReadOnlyList<string> ids = DocumentAccess.GetIndirectPageIds(archive);
+        Assert.Equal(2, ids.Count);
+
+        string outline = Path.Combine(temp.Root, "outline.txt");
+        File.WriteAllText(
+            outline,
+            "(bookmarks (\"Second\" \"#" + ids[1] + "\" (\"First\" \"#" + ids[0] + "\")) "
+            + "(\"Site\" \"https://example.com/\"))");
+        RunDjVuUsed(archive, temp.Root, "set-outline outline.txt");
+        ArchiveInfo info = ArchiveInspector.Read(archive);
+        Assert.True(info.IsIndirect);
+        Assert.Equal(2, info.OriginalBookmarks?.Count ?? 0);
+
+        string exported = Path.Combine(temp.Root, "export.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            int count = SkiaPdfExporter.Export(archive, stream, includeTextLayer: false);
+            Assert.Equal(2, count);
+        }
+
+        IReadOnlyList<PdfBookmarkSnapshot> bookmarks = ReadPdfBookmarks(exported);
+        PdfBookmarkSnapshot second = Assert.Single(bookmarks, item => item.Title == "Second");
+        Assert.Equal(1, second.PageIndex);
+        PdfBookmarkSnapshot first = Assert.Single(second.Children);
+        Assert.Equal("First", first.Title);
+        Assert.Equal(0, first.PageIndex);
+        Assert.Contains(bookmarks, item => item.Title == "Site");
+    }
+
+    [SkippableFact]
     public void Pdf_Export_OutlineInjectionHonorsCancellationBeforeCopying() {
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
         using var temp = new TempDirectory();
@@ -653,6 +689,58 @@ public sealed class M5PdfOcrTests {
             charCount--;
         }
         return Encoding.Unicode.GetString(buffer, 0, charCount * 2);
+    }
+
+    private static void RunDjVuUsed(string archive, string workingDirectory, params string[] commands) {
+        string? tool = DjVuEnvironment.Probe().Tools
+            .FirstOrDefault(item => item.Name == "djvused" && item.IsAvailable)?
+            .Path;
+        Assert.False(string.IsNullOrWhiteSpace(tool));
+        var startInfo = new ProcessStartInfo(tool!) {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add(archive);
+        startInfo.ArgumentList.Add("-s");
+        startInfo.ArgumentList.Add("-e");
+        startInfo.ArgumentList.Add(string.Join("; ", commands));
+        using Process process = Process.Start(startInfo)!;
+        string output = process.StandardOutput.ReadToEnd();
+        string error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, error + output);
+    }
+
+    private static string CreateIndirectArchive(TempDirectory temp, int pageCount) {
+        string directory = Path.Combine(temp.Root, "archive-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var encoder = new DjVuEncoder(DjVuEnvironment.CreateEncoderOptions());
+        byte[][] pages = new byte[pageCount][];
+        for (int i = 0; i < pageCount; i++) {
+            const int width = 64;
+            const int height = 48;
+            int stride = DjVuBitmap.GetStride(width, DjVuPixelFormat.BilevelMsb);
+            var data = new byte[stride * height];
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    if ((x / 3 + y / 2 + i) % 3 == 0) {
+                        data[y * stride + (x >> 3)] |= (byte)(0x80 >> (x & 7));
+                    }
+                }
+            }
+            pages[i] = encoder.EncodePage(
+                new DjVuBitmap(width, height, stride, DjVuPixelFormat.BilevelMsb, data, 300),
+                new DjVuEncodeOptions { Lossless = true });
+        }
+        DjVuIndirectDocumentResult result = encoder.EncodeIndirectDocument(
+            directory,
+            "archive.djvu",
+            pages,
+            new DjVuEncodeOptions());
+        return result.DocumentPath;
     }
 
     private static void WritePng(string path, string text) {
