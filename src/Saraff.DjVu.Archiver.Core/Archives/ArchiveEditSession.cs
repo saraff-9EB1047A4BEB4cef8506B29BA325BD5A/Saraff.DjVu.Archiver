@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
+using Saraff.DjVu;
 
 namespace Saraff.DjVu.Archiver.Archives;
 
@@ -12,6 +14,14 @@ public sealed class ArchiveEditSession {
 
     private readonly ArchiveCreationOptions defaultOptions;
     private readonly ArchiveEditor.EditContext context;
+    private readonly object syncRoot = new();
+    private readonly List<SessionSnapshot> undoStack = new();
+    private readonly List<SessionSnapshot> redoStack = new();
+    private string savedSignature;
+    private Dictionary<ArchivePage, byte[]> savedPages;
+    private SessionSnapshot savedSnapshot;
+    private volatile bool canUndo;
+    private volatile bool canRedo;
 
     private ArchiveEditSession(
         ArchiveEditor.EditContext context,
@@ -20,6 +30,9 @@ public sealed class ArchiveEditSession {
         this.context = context;
         this.defaultOptions = defaultOptions;
         this.ArchivePath = context.Info.Path;
+        this.savedSignature = Signature(context.Tree);
+        this.savedPages = new Dictionary<ArchivePage, byte[]>(context.Pages);
+        this.savedSnapshot = this.CaptureSnapshot();
     }
 
     /// <summary>
@@ -33,26 +46,36 @@ public sealed class ArchiveEditSession {
     public bool HasUnsavedChanges { get; private set; }
 
     /// <summary>
+    /// Gets whether an undo operation is available.
+    /// </summary>
+    public bool CanUndo => this.canUndo;
+
+    /// <summary>
+    /// Gets whether a redo operation is available.
+    /// </summary>
+    public bool CanRedo => this.canRedo;
+
+    /// <summary>
     /// Gets the current archive information, including unsaved tree changes.
     /// </summary>
     public ArchiveInfo Info {
         get {
-            int pageCount = this.context.Tree.EnumeratePages().Count();
-            if (this.context.Info.PageCount != pageCount
-                || !ReferenceEquals(this.context.Info.Tree, this.context.Tree)) {
-                return this.context.Info with {
-                    PageCount = pageCount,
-                    Tree = this.context.Tree,
-                };
+            lock (this.syncRoot) {
+                return this.CreateInfo();
             }
-            return this.context.Info;
         }
     }
 
     /// <summary>
     /// Gets the archive tree edited by the session.
     /// </summary>
-    public ArchiveTree Tree => this.context.Tree;
+    public ArchiveTree Tree {
+        get {
+            lock (this.syncRoot) {
+                return this.context.Tree;
+            }
+        }
+    }
 
     /// <summary>
     /// Opens an archive for batched editing.
@@ -86,31 +109,55 @@ public sealed class ArchiveEditSession {
         ArchiveCreationOptions? options = null,
         CancellationToken cancellationToken = default) {
 
-        ArchiveEditor.AddPagesCore(
-            this.context,
-            sources,
-            folderPath,
-            beforePagePath,
-            afterPagePath,
-            options ?? this.defaultOptions,
-            cancellationToken);
-        this.HasUnsavedChanges = true;
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.AddPagesCore(
+                    this.context,
+                    sources,
+                    folderPath,
+                    beforePagePath,
+                    afterPagePath,
+                    options ?? this.defaultOptions,
+                    cancellationToken);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
     }
 
     /// <summary>
     /// Creates an empty folder in the tree.
     /// </summary>
     public void CreateFolder(string folderPath) {
-        ArchiveEditor.CreateFolderCore(this.context, folderPath);
-        this.HasUnsavedChanges = true;
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.CreateFolderCore(this.context, folderPath);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
     }
 
     /// <summary>
     /// Renames a folder or page in the tree.
     /// </summary>
     public void Rename(string path, string newName) {
-        ArchiveEditor.RenameCore(this.context, path, newName);
-        this.HasUnsavedChanges = true;
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.RenameCore(this.context, path, newName);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
     }
 
     /// <summary>
@@ -155,21 +202,137 @@ public sealed class ArchiveEditSession {
         string? beforePath = null,
         string? afterPath = null) {
 
-        ArchiveEditor.MoveManyCore(
-            this.context,
-            paths,
-            destinationFolderPath,
-            beforePath,
-            afterPath);
-        this.HasUnsavedChanges = true;
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.MoveManyCore(
+                    this.context,
+                    paths,
+                    destinationFolderPath,
+                    beforePath,
+                    afterPath);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
     }
 
     /// <summary>
     /// Removes a folder or page from the tree.
     /// </summary>
     public void Remove(string path, bool keepPages = false) {
-        ArchiveEditor.RemoveCore(this.context, path, keepPages);
-        this.HasUnsavedChanges = true;
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.RemoveCore(this.context, path, keepPages);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
+    }
+
+    /// <summary>
+    /// Reverts the most recent unsaved tree mutation.
+    /// </summary>
+    public bool Undo() {
+        lock (this.syncRoot) {
+            if (this.undoStack.Count == 0) {
+                return false;
+            }
+            SessionSnapshot current = this.CaptureSnapshot();
+            SessionSnapshot previous = this.undoStack[^1];
+            this.undoStack.RemoveAt(this.undoStack.Count - 1);
+            this.redoStack.Add(current);
+            this.RestoreSnapshot(previous);
+            this.UpdateDirtyState();
+            this.UpdateHistoryFlags();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Reapplies the most recently undone tree mutation.
+    /// </summary>
+    public bool Redo() {
+        lock (this.syncRoot) {
+            if (this.redoStack.Count == 0) {
+                return false;
+            }
+            SessionSnapshot current = this.CaptureSnapshot();
+            SessionSnapshot next = this.redoStack[^1];
+            this.redoStack.RemoveAt(this.redoStack.Count - 1);
+            this.undoStack.Add(current);
+            this.RestoreSnapshot(next);
+            this.UpdateDirtyState();
+            this.UpdateHistoryFlags();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Discards all pending changes and restores the last saved state.
+    /// </summary>
+    public bool DiscardChanges() {
+        lock (this.syncRoot) {
+            if (!this.HasUnsavedChanges && this.undoStack.Count == 0 && this.redoStack.Count == 0) {
+                return false;
+            }
+            this.RestoreSnapshot(this.savedSnapshot);
+            this.undoStack.Clear();
+            this.redoStack.Clear();
+            this.HasUnsavedChanges = false;
+            this.UpdateHistoryFlags();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Renders a page using the current tree order, including unsaved edits.
+    /// </summary>
+    public DjVuBitmap RenderPage(
+        int pageIndex,
+        DjVuRenderOptions? options = null) {
+
+        lock (this.syncRoot) {
+            ArchivePage page = this.FindPage(pageIndex);
+            if (this.context.Pages.TryGetValue(page, out byte[]? bytes)) {
+                using var stream = new MemoryStream(bytes, writable: false);
+                using DjVuDocument document = DjVuDocument.Open(stream);
+                return document.RenderPage(0, options ?? new DjVuRenderOptions());
+            }
+            if (this.context.OriginalPageIndices.TryGetValue(page, out int originalIndex)) {
+                using DjVuDocument document = DocumentAccess.Open(this.context.Info.Path);
+                return document.RenderPage(originalIndex, options ?? new DjVuRenderOptions());
+            }
+            throw new InvalidOperationException("Page data is not available for: " + page.Path);
+        }
+    }
+
+    /// <summary>
+    /// Renders a page thumbnail using the current tree order, including unsaved edits.
+    /// </summary>
+    public DjVuBitmap? RenderThumbnail(
+        int pageIndex,
+        DjVuRenderOptions? options = null) {
+
+        lock (this.syncRoot) {
+            ArchivePage page = this.FindPage(pageIndex);
+            DjVuRenderOptions renderOptions = options ?? new DjVuRenderOptions();
+            if (this.context.Pages.TryGetValue(page, out byte[]? bytes)) {
+                using var stream = new MemoryStream(bytes, writable: false);
+                using DjVuDocument document = DjVuDocument.Open(stream);
+                return document.RenderThumbnail(0, renderOptions);
+            }
+            if (this.context.OriginalPageIndices.TryGetValue(page, out int originalIndex)) {
+                using DjVuDocument document = DocumentAccess.Open(this.context.Info.Path);
+                return document.RenderThumbnail(originalIndex, renderOptions);
+            }
+            return null;
+        }
     }
 
     /// <summary>
@@ -180,13 +343,196 @@ public sealed class ArchiveEditSession {
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null) {
 
-        ArchiveEditResult result = ArchiveEditor.SaveContext(
-            this.context,
-            this.ArchivePath,
-            options ?? this.defaultOptions,
-            cancellationToken,
-            progress);
-        this.HasUnsavedChanges = false;
-        return result;
+        lock (this.syncRoot) {
+            ArchiveEditResult result = ArchiveEditor.SaveContext(
+                this.context,
+                this.ArchivePath,
+                options ?? this.defaultOptions,
+                cancellationToken,
+                progress);
+            this.HasUnsavedChanges = false;
+            this.savedSignature = Signature(this.context.Tree);
+            this.savedPages = new Dictionary<ArchivePage, byte[]>(this.context.Pages);
+            this.savedSnapshot = this.CaptureSnapshot();
+            this.undoStack.Clear();
+            this.redoStack.Clear();
+            this.UpdateHistoryFlags();
+            return result;
+        }
     }
+
+    /// <summary>
+    /// Writes the current state to a different archive path without modifying this session or its source file.
+    /// </summary>
+    public ArchiveEditResult SaveCopyTo(
+        string targetPath,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (targetPath == null) {
+            throw new ArgumentNullException(nameof(targetPath));
+        }
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (string.Equals(
+            Path.GetFullPath(this.ArchivePath),
+            Path.GetFullPath(targetPath),
+            comparison)) {
+            throw new InvalidOperationException(
+                "The copy target must differ from the source archive: " + targetPath);
+        }
+        lock (this.syncRoot) {
+            return ArchiveEditor.SaveCopy(
+                this.context,
+                targetPath,
+                options ?? this.defaultOptions,
+                cancellationToken,
+                progress);
+        }
+    }
+
+    private ArchiveInfo CreateInfo() {
+        int pageCount = this.context.Tree.EnumeratePages().Count();
+        if (this.context.Info.PageCount != pageCount
+            || !ReferenceEquals(this.context.Info.Tree, this.context.Tree)) {
+            return this.context.Info with {
+                PageCount = pageCount,
+                Tree = this.context.Tree,
+            };
+        }
+        return this.context.Info;
+    }
+
+    private ArchivePage FindPage(int pageIndex) {
+        ArchivePage? page = this.context.Tree.EnumeratePages().ElementAtOrDefault(pageIndex);
+        if (page == null) {
+            throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        }
+        return page;
+    }
+
+    private void CommitMutation(SessionSnapshot before) {
+        this.undoStack.Add(before);
+        this.redoStack.Clear();
+        this.HasUnsavedChanges = true;
+        this.UpdateHistoryFlags();
+    }
+
+    private void UpdateHistoryFlags() {
+        this.canUndo = this.undoStack.Count != 0;
+        this.canRedo = this.redoStack.Count != 0;
+    }
+
+    private void UpdateDirtyState() {
+        this.HasUnsavedChanges = !string.Equals(
+                Signature(this.context.Tree),
+                this.savedSignature,
+                StringComparison.Ordinal)
+            || !PagesMatch(this.context.Pages, this.savedPages);
+    }
+
+    private static bool PagesMatch(
+        Dictionary<ArchivePage, byte[]> current,
+        Dictionary<ArchivePage, byte[]> saved) {
+
+        if (current.Count != saved.Count) {
+            return false;
+        }
+        foreach (KeyValuePair<ArchivePage, byte[]> item in saved) {
+            if (!current.TryGetValue(item.Key, out byte[]? bytes)) {
+                return false;
+            }
+            if (!ReferenceEquals(bytes, item.Value)
+                && !bytes.AsSpan().SequenceEqual(item.Value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static string Signature(ArchiveTree tree) {
+        return ArchiveManifestSerializer.Serialize(tree);
+    }
+
+    private SessionSnapshot CaptureSnapshot() {
+        return new SessionSnapshot(
+            CaptureNode(this.context.Tree.Root),
+            new Dictionary<ArchivePage, byte[]>(this.context.Pages));
+    }
+
+    private static NodeSnapshot CaptureNode(ArchiveNode node) {
+        if (node is ArchiveFolder folder) {
+            var children = new List<NodeSnapshot>(folder.Children.Count);
+            foreach (ArchiveNode child in folder.Children) {
+                children.Add(CaptureNode(child));
+            }
+            return new FolderSnapshot(folder.Name, children);
+        }
+        var page = (ArchivePage)node;
+        return new PageSnapshot(
+            page,
+            page.Name,
+            page.OriginalPath,
+            page.OriginalExtension,
+            page.SourceSize,
+            page.SourceModifiedUtc);
+    }
+
+    private void RestoreSnapshot(SessionSnapshot snapshot) {
+        var pageStates = new List<(ArchivePage Page, PageSnapshot State)>();
+        ArchiveFolder root = RestoreNode(snapshot.Root, pageStates) as ArchiveFolder
+            ?? throw new InvalidOperationException("The archive tree root must be a folder.");
+        var tree = new ArchiveTree(root);
+        foreach ((ArchivePage page, PageSnapshot state) in pageStates) {
+            page.Name = state.Name;
+            page.OriginalPath = state.OriginalPath;
+            page.OriginalExtension = state.OriginalExtension;
+            page.SourceSize = state.SourceSize;
+            page.SourceModifiedUtc = state.SourceModifiedUtc;
+        }
+        tree.RefreshPageIndices();
+        this.context.Info = this.context.Info with {
+            PageCount = tree.EnumeratePages().Count(),
+            Tree = tree,
+        };
+        this.context.Pages.Clear();
+        foreach (KeyValuePair<ArchivePage, byte[]> item in snapshot.Pages) {
+            this.context.Pages[item.Key] = item.Value;
+        }
+    }
+
+    private static ArchiveNode RestoreNode(
+        NodeSnapshot snapshot,
+        List<(ArchivePage Page, PageSnapshot State)> pageStates) {
+
+        if (snapshot is FolderSnapshot folderSnapshot) {
+            var folder = new ArchiveFolder(folderSnapshot.Name);
+            foreach (NodeSnapshot child in folderSnapshot.Children) {
+                folder.Add(RestoreNode(child, pageStates));
+            }
+            return folder;
+        }
+        var pageState = (PageSnapshot)snapshot;
+        pageState.Page.Parent = null;
+        pageStates.Add((pageState.Page, pageState));
+        return pageState.Page;
+    }
+
+    private abstract record NodeSnapshot(string Name);
+
+    private sealed record FolderSnapshot(string Name, List<NodeSnapshot> Children)
+        : NodeSnapshot(Name);
+
+    private sealed record PageSnapshot(
+        ArchivePage Page,
+        string Name,
+        string OriginalPath,
+        string? OriginalExtension,
+        long? SourceSize,
+        DateTimeOffset? SourceModifiedUtc)
+        : NodeSnapshot(Name);
+
+    private sealed record SessionSnapshot(NodeSnapshot Root, Dictionary<ArchivePage, byte[]> Pages);
 }

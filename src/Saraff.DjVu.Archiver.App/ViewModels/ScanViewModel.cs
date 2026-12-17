@@ -43,7 +43,7 @@ public sealed partial class ScanViewModel : ObservableObject {
             this.UseAdf = appSettings.ScanUseAdf;
             this.MaxPages = appSettings.ScanMaxPages;
         }
-        this.Status = "Выберите сканер (" + this._provider.Id + ").";
+        this.Status = Loc.F("Scan.Status.Initial", this._provider.Id);
     }
 
     public void SaveSettings(AppSettings settings) {
@@ -158,7 +158,7 @@ public sealed partial class ScanViewModel : ObservableObject {
         this._capabilitiesCancellation = cancellation;
         this.IsLoadingCapabilities = true;
         this.SetCapabilityControlsEnabled(false);
-        this.Status = "Запрос возможностей сканера...";
+        this.Status = Loc.T("Scan.Status.LoadingCaps");
         _ = this.LoadCapabilitiesAsync(device, this._provider, version, cancellation);
     }
 
@@ -187,7 +187,7 @@ public sealed partial class ScanViewModel : ObservableObject {
                         return;
                     }
                     this.ApplyCapabilitiesUnavailable(enabled: true);
-                    this.Status = "Не удалось получить возможности сканера: " + exception.Message;
+                    this.Status = Loc.F("Scan.Status.CapsFailed", exception.Message);
                     return;
                 }
 
@@ -198,7 +198,7 @@ public sealed partial class ScanViewModel : ObservableObject {
                 }
 
                 this.ApplyCapabilities(capabilities);
-                this.Status = "Возможности сканера загружены (" + provider.Id + ").";
+                this.Status = Loc.F("Scan.Status.CapsLoaded", provider.Id);
             } finally {
                 this._operationGate.Release();
             }
@@ -206,7 +206,7 @@ public sealed partial class ScanViewModel : ObservableObject {
         } catch (Exception exception) {
             if (version == this._capabilitiesVersion) {
                 this.ApplyCapabilitiesUnavailable(enabled: true);
-                this.Status = "Не удалось получить возможности сканера: " + exception.Message;
+                this.Status = Loc.F("Scan.Status.CapsFailed", exception.Message);
             }
         } finally {
             if (version == this._capabilitiesVersion) {
@@ -444,12 +444,12 @@ public sealed partial class ScanViewModel : ObservableObject {
             try {
                 await this.LoadDevicesFromAsync(this._provider);
             } catch (Exception exception) when (this._provider.Id == "twain-aux") {
-                this.Status = "TwainAux недоступен, переключение на TwainX: " + exception.Message;
+                this.Status = Loc.F("Scan.Status.TwainAuxFallback", exception.Message);
                 this._provider = new TwainXScannerProvider();
                 await this.LoadDevicesFromAsync(this._provider);
             }
         } catch (Exception exception) {
-            this.Status = "Ошибка TWAIN: " + exception.Message;
+            this.Status = Loc.F("Scan.Status.TwainError", exception.Message);
         } finally {
             this._operationGate.Release();
             this.IsBusy = false;
@@ -464,21 +464,21 @@ public sealed partial class ScanViewModel : ObservableObject {
         }
         this.SelectedDevice = this.Devices.Count == 0 ? null : this.Devices[0];
         this.Status = this.Devices.Count == 0
-            ? "Устройства не найдены (" + provider.Id + ")."
-            : "Найдено устройств: " + this.Devices.Count + " (" + provider.Id + ")";
+            ? Loc.F("Scan.Status.NoDevices", provider.Id)
+            : Loc.F("Scan.Status.DevicesFound", this.Devices.Count, provider.Id);
         this.OnPropertyChanged(nameof(this.HasDevices));
     }
 
     public async Task<ScanCapture> AcquireAsync(CancellationToken cancellationToken = default) {
         if (this.SelectedDevice == null) {
-            throw new InvalidOperationException("Сканер не выбран.");
+            throw new InvalidOperationException(Loc.T("Scan.Status.NoDeviceSelected"));
         }
 
         await this._operationGate.WaitAsync(cancellationToken).ConfigureAwait(true);
         try {
             ScannerDevice? device = this.SelectedDevice;
             if (device == null) {
-                throw new InvalidOperationException("Сканер не выбран.");
+                throw new InvalidOperationException(Loc.T("Scan.Status.NoDeviceSelected"));
             }
 
             var settings = new ScanSettings {
@@ -491,7 +491,7 @@ public sealed partial class ScanViewModel : ObservableObject {
             };
 
             this.IsBusy = true;
-            this.Status = "Сканирование...";
+            this.Status = Loc.T("Scan.Status.Scanning");
             string directory = Path.Combine(
                 Path.GetTempPath(),
                 "dvfolio-scan-ui-" + Guid.NewGuid().ToString("N"));
@@ -499,8 +499,8 @@ public sealed partial class ScanViewModel : ObservableObject {
                 var progress = new Progress<ArchiveProgress>(report => {
                     if (this.IsBusy && !cancellationToken.IsCancellationRequested) {
                         this.Status = settings.MaxPages > 0
-                            ? $"Сканирование · {report.Current} из (не более) {settings.MaxPages}"
-                            : $"Сканирование · получено страниц: {report.Current}";
+                            ? Loc.F("Scan.Status.ScanningMax", report.Current, settings.MaxPages)
+                            : Loc.F("Scan.Status.ScanningCount", report.Current);
                     }
                 });
                 IReadOnlyList<ScannedFile> files = await ScanAcquisitionService.CaptureAsync(
@@ -511,13 +511,13 @@ public sealed partial class ScanViewModel : ObservableObject {
                     cancellationToken,
                     progress);
                 if (files.Count == 0) {
-                    throw new InvalidOperationException("Сканер не вернул ни одной страницы.");
+                    throw new InvalidOperationException(Loc.T("Scan.Status.NoPages"));
                 }
-                this.Status = "Получено страниц: " + files.Count;
+                this.Status = Loc.F("Scan.Status.Received", files.Count);
                 return new ScanCapture(directory, files);
             } catch {
                 TryDelete(directory);
-                this.Status = "Ошибка сканирования.";
+                this.Status = Loc.T("Scan.Status.Failed");
                 throw;
             } finally {
                 this.IsBusy = false;

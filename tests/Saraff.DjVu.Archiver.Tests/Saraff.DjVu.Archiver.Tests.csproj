@@ -24,6 +24,7 @@
     <ProjectReference Include="..\..\src\Saraff.DjVu.Archiver.Integration\Saraff.DjVu.Archiver.Integration.csproj" />
     <ProjectReference Include="..\..\src\Saraff.DjVu.Archiver.Pdf\Saraff.DjVu.Archiver.Pdf.csproj" />
     <ProjectReference Include="..\..\src\Saraff.DjVu.Archiver.Ocr\Saraff.DjVu.Archiver.Ocr.csproj" />
+    <ProjectReference Include="..\..\src\Saraff.DjVu.Archiver.App\Saraff.DjVu.Archiver.App.csproj" />
   </ItemGroup>
 
 </Project>

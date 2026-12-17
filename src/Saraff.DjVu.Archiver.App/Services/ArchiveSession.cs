@@ -30,14 +30,33 @@ internal sealed class ArchiveSession {
 
     public bool HasArchive => this.Info != null;
 
+    public bool HasUnsavedChanges => this.editSession?.HasUnsavedChanges == true;
+
+    public bool CanUndo => this.editSession?.CanUndo == true;
+
+    public bool CanRedo => this.editSession?.CanRedo == true;
+
     public void Load(string path) {
+        ArchiveInfo info = ArchiveInspector.Read(path);
         this.editSession = null;
-        this.Info = ArchiveInspector.Read(path);
+        this.Info = info;
+    }
+
+    public void DiscardChanges() {
+        if (this.editSession != null) {
+            this.editSession.DiscardChanges();
+            this.Info = this.editSession.Info;
+            this.editSession = null;
+            return;
+        }
+        if (this.Info != null) {
+            this.Info = ArchiveInspector.Read(this.Info.Path);
+        }
     }
 
     private ArchiveEditSession GetEditSession(CancellationToken cancellationToken) {
         ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
+            ?? throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
         StringComparison comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
@@ -56,24 +75,129 @@ internal sealed class ArchiveSession {
         CancellationToken cancellationToken) {
 
         ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
+            ?? throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
         return await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
             ArchiveEditSession session = this.GetEditSession(cancellationToken);
-            try {
-                ArchiveCreationOptions options = CreateOptions(this.CreationSettings, cancellationToken);
-                ArchiveEditResult result = operation(session, options, cancellationToken);
-                this.Info = session.Info;
-                return result;
-            } catch {
-                this.editSession = null;
-                try {
-                    this.Info = ArchiveInspector.Read(info.Path);
-                } catch (Exception exception) when (exception is not OutOfMemoryException) {
-                }
-                throw;
-            }
+            ArchiveCreationOptions options = CreateOptions(this.CreationSettings, cancellationToken);
+            ArchiveEditResult result = operation(session, options, cancellationToken);
+            this.Info = session.Info;
+            return result;
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ArchiveEditResult> SaveAsync(
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        ArchiveInfo info = this.Info
+            ?? throw new InvalidOperationException("The archive is not open.");
+        return await Task.Run(() => {
+            cancellationToken.ThrowIfCancellationRequested();
+            ArchiveEditSession session = this.GetEditSession(cancellationToken);
+            ArchiveEditResult result = session.Save(
+                CreateOptions(this.CreationSettings, cancellationToken),
+                cancellationToken,
+                progress);
+            this.Info = session.Info;
+            return result;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task SaveIfDirtyAsync(
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (this.HasUnsavedChanges) {
+            await this.SaveAsync(cancellationToken, progress).ConfigureAwait(false);
+        }
+    }
+
+    public bool Undo() {
+        if (this.editSession == null || !this.editSession.Undo()) {
+            return false;
+        }
+        this.Info = this.editSession.Info;
+        return true;
+    }
+
+    public bool Redo() {
+        if (this.editSession == null || !this.editSession.Redo()) {
+            return false;
+        }
+        this.Info = this.editSession.Info;
+        return true;
+    }
+
+    public async Task SaveAsAsync(
+        string targetPath,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        ArchiveInfo info = this.Info
+            ?? throw new InvalidOperationException("The archive is not open.");
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        string fullTarget = Path.GetFullPath(targetPath);
+        if (string.Equals(info.Path, fullTarget, comparison)) {
+            await this.SaveAsync(cancellationToken, progress).ConfigureAwait(false);
+            return;
+        }
+        bool missingIndirectComponents = false;
+        if (info.IsIndirect) {
+            if (info.IndirectPageIds is not { Count: > 0 }) {
+                missingIndirectComponents = true;
+            } else {
+                string sourceDirectory = Path.GetDirectoryName(info.Path) ?? "";
+                missingIndirectComponents = info.IndirectPageIds.Any(
+                    name => !File.Exists(Path.Combine(sourceDirectory, name)));
+            }
+        }
+        if (this.HasUnsavedChanges || missingIndirectComponents) {
+            await Task.Run(() => {
+                cancellationToken.ThrowIfCancellationRequested();
+                ArchiveEditSession session = this.GetEditSession(cancellationToken);
+                session.SaveCopyTo(
+                    fullTarget,
+                    CreateOptions(this.CreationSettings, cancellationToken, allowOverwrite: true),
+                    cancellationToken,
+                    progress);
+            }, cancellationToken).ConfigureAwait(false);
+            this.Load(fullTarget);
+            return;
+        }
+        await Task.Run(() => {
+            cancellationToken.ThrowIfCancellationRequested();
+            string? directory = Path.GetDirectoryName(fullTarget);
+            if (!string.IsNullOrEmpty(directory)) {
+                Directory.CreateDirectory(directory);
+            }
+            string? sourceDirectory = Path.GetDirectoryName(info.Path) ?? "";
+            bool sameDirectory = string.Equals(
+                Path.GetFullPath(sourceDirectory),
+                Path.GetFullPath(directory ?? ""),
+                comparison);
+            if (info.IsIndirect && !sameDirectory && info.IndirectPageIds is { Count: > 0 }) {
+                foreach (string name in info.IndirectPageIds) {
+                    string source = Path.Combine(sourceDirectory, name);
+                    string destination = Path.Combine(directory ?? "", name);
+                    if (!File.Exists(source)) {
+                        continue;
+                    }
+                    if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(destination), comparison)) {
+                        continue;
+                    }
+                    string? destinationDirectory = Path.GetDirectoryName(destination);
+                    if (!string.IsNullOrEmpty(destinationDirectory)) {
+                        Directory.CreateDirectory(destinationDirectory);
+                    }
+                    File.Copy(source, destination, overwrite: true);
+                }
+            }
+            File.Copy(info.Path, fullTarget, overwrite: true);
+        }, cancellationToken).ConfigureAwait(false);
+        this.Load(fullTarget);
     }
 
     public Task CreateAsync(
@@ -105,7 +229,7 @@ internal sealed class ArchiveSession {
             cancellationToken.ThrowIfCancellationRequested();
             if (settings.Mode != ImportMode.OneDocument) {
                 throw new InvalidOperationException(
-                    "Для многодокументного режима используйте CreateBatchAsync.");
+                    Loc.T("Status.UseBatch"));
             }
             ImportRequest request = CreateImportRequest(sources, settings, logicalSources);
             ImportPlan plan = ImportPlanner.Create(request);
@@ -339,21 +463,21 @@ internal sealed class ArchiveSession {
                 folderPath,
                 options: options,
                 cancellationToken: token);
-            return session.Save(options, token, progress);
+            return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
         }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task CreateFolderAsync(string folderPath, CancellationToken cancellationToken = default) {
         await this.RunEditAsync((session, options, token) => {
             session.CreateFolder(folderPath);
-            return session.Save(options, token);
+            return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
         }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task RenameAsync(string path, string newName, CancellationToken cancellationToken = default) {
         await this.RunEditAsync((session, options, token) => {
             session.Rename(path, newName);
-            return session.Save(options, token);
+            return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -381,7 +505,7 @@ internal sealed class ArchiveSession {
 
         await this.RunEditAsync((session, options, token) => {
             session.MoveMany(paths, destinationFolder, beforePath, afterPath);
-            return session.Save(options, token);
+            return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -392,7 +516,7 @@ internal sealed class ArchiveSession {
 
         await this.RunEditAsync((session, options, token) => {
             session.Remove(path, keepPages);
-            return session.Save(options, token);
+            return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -409,7 +533,7 @@ internal sealed class ArchiveSession {
         IProgress<ArchiveProgress>? progress = null) {
 
         ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
+            ?? throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
         return await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
             bool skipAll = false;
@@ -490,7 +614,7 @@ internal sealed class ArchiveSession {
 
     public Task<ArchiveInfo> TestAsync(CancellationToken cancellationToken = default) {
         ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
+            ?? throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
         return Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
             return ArchiveInspector.Read(info.Path);
@@ -502,15 +626,18 @@ internal sealed class ArchiveSession {
         CancellationToken cancellationToken = default) {
 
         ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
+            ?? throw new InvalidOperationException("The archive is not open.");
+        ArchiveEditSession? pending = this.GetPendingSession(info);
         return Task.Run<Bitmap>(() => {
             cancellationToken.ThrowIfCancellationRequested();
-            using DjVuDocument document = DocumentAccess.Open(info.Path);
-            DjVuBitmap bitmap = document.RenderPage(pageIndex, new DjVuRenderOptions {
+            var options = new DjVuRenderOptions {
                 PixelFormat = DjVuPixelFormat.Rgb24,
                 Timeout = TimeSpan.FromSeconds(30),
                 CancellationToken = cancellationToken,
-            });
+            };
+            DjVuBitmap bitmap = pending != null
+                ? pending.RenderPage(pageIndex, options)
+                : RenderFromDisk(info.Path, pageIndex, options);
             cancellationToken.ThrowIfCancellationRequested();
             return BitmapAdapter.ToBitmap(bitmap);
         }, cancellationToken);
@@ -522,19 +649,50 @@ internal sealed class ArchiveSession {
         CancellationToken cancellationToken = default) {
 
         ArchiveInfo info = this.Info
-            ?? throw new InvalidOperationException("Архив не открыт.");
+            ?? throw new InvalidOperationException("The archive is not open.");
+        ArchiveEditSession? pending = this.GetPendingSession(info);
         return Task.Run<Bitmap?>(() => {
             cancellationToken.ThrowIfCancellationRequested();
-            using DjVuDocument document = DocumentAccess.Open(info.Path);
             var options = new DjVuRenderOptions {
                 PixelFormat = DjVuPixelFormat.Rgb24,
                 ThumbnailSize = maxSize,
                 Timeout = TimeSpan.FromSeconds(30),
                 CancellationToken = cancellationToken,
             };
-            DjVuBitmap? bitmap = document.RenderThumbnail(pageIndex, options);
+            DjVuBitmap? bitmap = pending != null
+                ? pending.RenderThumbnail(pageIndex, options)
+                : RenderThumbnailFromDisk(info.Path, pageIndex, options);
             return bitmap == null ? null : BitmapAdapter.ToBitmap(bitmap);
         }, cancellationToken);
+    }
+
+    private ArchiveEditSession? GetPendingSession(ArchiveInfo info) {
+        ArchiveEditSession? session = this.editSession;
+        if (session == null || !session.HasUnsavedChanges) {
+            return null;
+        }
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        return string.Equals(session.ArchivePath, info.Path, comparison) ? session : null;
+    }
+
+    private static DjVuBitmap RenderFromDisk(
+        string path,
+        int pageIndex,
+        DjVuRenderOptions options) {
+
+        using DjVuDocument document = DocumentAccess.Open(path);
+        return document.RenderPage(pageIndex, options);
+    }
+
+    private static DjVuBitmap? RenderThumbnailFromDisk(
+        string path,
+        int pageIndex,
+        DjVuRenderOptions options) {
+
+        using DjVuDocument document = DocumentAccess.Open(path);
+        return document.RenderThumbnail(pageIndex, options);
     }
 
     private static ArchiveCreationOptions CreateOptions() {

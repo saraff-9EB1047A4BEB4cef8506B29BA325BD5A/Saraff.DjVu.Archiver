@@ -707,6 +707,75 @@ public static class ArchiveEditor {
         return result;
     }
 
+    internal static ArchiveEditResult SaveCopy(
+        EditContext context,
+        string targetPath,
+        ArchiveCreationOptions options,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        string fullTarget = Path.GetFullPath(targetPath);
+        if (File.Exists(fullTarget) && !options.AllowOverwrite) {
+            throw new IOException("The target file already exists: " + fullTarget);
+        }
+        context.Tree.RefreshPageIndices();
+        var ordered = context.Tree.EnumeratePages().ToList();
+        context.Tree.Validate(ordered.Count, allowEmptyFolders: true);
+        var pages = new List<byte[]>(ordered.Count);
+        MemoryStream? sourceStream = null;
+        try {
+            if (context.Layout != null) {
+                byte[] bundledSnapshot = File.ReadAllBytes(context.Info.Path);
+                sourceStream = new MemoryStream(bundledSnapshot, writable: false);
+            }
+            int loaded = 0;
+            foreach (ArchivePage page in ordered) {
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[]? standalone;
+                if (context.Pages.TryGetValue(page, out byte[]? pending)) {
+                    standalone = pending;
+                } else if (context.Layout != null
+                    && context.OriginalPageIndices.TryGetValue(page, out int originalIndex)) {
+                    standalone = context.Layout.ReadStandalonePage(sourceStream!, originalIndex);
+                } else if (context.IndirectLayout != null
+                    && context.OriginalPageIndices.TryGetValue(page, out int indirectIndex)) {
+                    standalone = context.IndirectLayout.ReadStandalonePage(indirectIndex);
+                } else if (context.OriginalPageIndices.TryGetValue(page, out int fallbackIndex)) {
+                    standalone = context.Encoder.ExtractPage(
+                        context.Info.Path,
+                        fallbackIndex,
+                        new DjVuEncodeOptions { CancellationToken = cancellationToken });
+                } else {
+                    throw new InvalidOperationException("Missing page data for: " + page.Path);
+                }
+                pages.Add(standalone);
+                loaded++;
+                progress?.Report(new ArchiveProgress("read", loaded, ordered.Count, page.Path));
+            }
+        } finally {
+            sourceStream?.Dispose();
+        }
+        byte[] document = pages.Count == 1
+            ? pages[0]
+            : context.Encoder.EncodeDocument(pages, options.EncodeOptions);
+        ArchiveWriteResult writeResult = ArchiveDocumentWriter.Apply(
+            document,
+            context.Tree,
+            context.Encoder,
+            options.EncodeOptions,
+            context.Info.Metadata,
+            options.RequireOutline,
+            cancellationToken,
+            RemapPreservedBookmarks(context, ordered));
+        string? directory = Path.GetDirectoryName(fullTarget);
+        if (!string.IsNullOrEmpty(directory)) {
+            Directory.CreateDirectory(directory);
+        }
+        AtomicFile.WriteAllBytesAllowLocked(fullTarget, writeResult.Document);
+        progress?.Report(new ArchiveProgress("write", pages.Count, pages.Count, Path.GetFileName(fullTarget)));
+        return new ArchiveEditResult(fullTarget, pages.Count, writeResult.Warnings);
+    }
+
     private static void RefreshAfterSave(
         EditContext context,
         string archivePath,

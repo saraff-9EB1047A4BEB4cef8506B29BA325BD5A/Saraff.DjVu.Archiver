@@ -26,6 +26,8 @@ public partial class SettingsWindow : Window {
     public SettingsWindow(AppSettings settings) {
         this.InitializeComponent();
         this._settings = settings;
+        this.LanguageBox.SelectedItem = this.LanguageBox.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => Equals(item.Tag, settings.Language)) ?? this.LanguageBox.Items[0];
         this.ThemeBox.SelectedItem = this.ThemeBox.Items.OfType<ComboBoxItem>()
             .FirstOrDefault(item => Equals(item.Tag, settings.Theme)) ?? this.ThemeBox.Items[0];
         this.ProfileBox.ItemsSource = CompressionProfileStore.Shared.All;
@@ -70,7 +72,7 @@ public partial class SettingsWindow : Window {
             this.ContextMenuCheck.IsEnabled = false;
             this.FileAssociationCheck.IsEnabled = false;
             this.DefaultAppButton.IsVisible = false;
-            this.IntegrationStatusText.Text = "Интеграция с системой недоступна на этой платформе.";
+            this.IntegrationStatusText.Text = Loc.T("Settings.IntegrationUnsupported");
             return;
         }
         ShellIntegrationStatus status = this._integration.GetStatus(this._integrationOptions);
@@ -84,11 +86,11 @@ public partial class SettingsWindow : Window {
     }
 
     private void UpdateIntegrationStatusText(ShellIntegrationStatus status) {
-        string menu = status.ContextMenuInstalled ? "установлено" : "не установлено";
-        string association = status.FileAssociationInstalled ? "установлена" : "не установлена";
-        string text = "Меню: " + menu + "; ассоциация .djvu: " + association + ".";
+        string menu = status.ContextMenuInstalled ? Loc.T("Settings.Installed") : Loc.T("Settings.NotInstalled");
+        string association = status.FileAssociationInstalled ? Loc.T("Settings.AssocInstalled") : Loc.T("Settings.AssocNotInstalled");
+        string text = Loc.F("Settings.IntegrationStatus", menu, association);
         if (status.FileAssociationInstalled && !status.MatchesCurrentExecutable) {
-            text += " Записи указывают на другой путь к приложению — сохраните настройки для обновления.";
+            text += " " + Loc.T("Settings.OtherPath");
         }
         this.IntegrationStatusText.Text = text;
     }
@@ -103,7 +105,7 @@ public partial class SettingsWindow : Window {
             return;
         }
         if (!this._integration.OpenDefaultAppsSettings()) {
-            this.ShowIntegrationError("Не удалось открыть параметры приложений по умолчанию.");
+            this.ShowIntegrationError(Loc.T("Settings.DefaultAppFailed"));
         } else {
             this.IntegrationErrorText.IsVisible = false;
         }
@@ -142,7 +144,7 @@ public partial class SettingsWindow : Window {
             || exception is IOException
             || exception is InvalidOperationException
             || exception is NotSupportedException) {
-            this.ShowIntegrationError("Не удалось применить интеграцию: " + exception.Message);
+            this.ShowIntegrationError(Loc.F("Settings.IntegrationFailed", exception.Message));
             return false;
         }
     }
@@ -162,6 +164,7 @@ public partial class SettingsWindow : Window {
         if (!this.ApplyIntegration()) {
             return;
         }
+        this._settings.Language = (this.LanguageBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ru";
         this._settings.Theme = (this.ThemeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system";
         CompressionProfile profile = this.ProfileBox.SelectedItem as CompressionProfile
             ?? CompressionProfileStore.Shared.Get("auto");

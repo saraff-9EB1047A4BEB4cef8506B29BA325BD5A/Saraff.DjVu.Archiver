@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Saraff.DjVu.Archiver.App.Services;
 
 namespace Saraff.DjVu.Archiver.App.Views;
 
@@ -41,7 +42,7 @@ public partial class TextPromptWindow : Window {
     private void Ok_Click(object? sender, RoutedEventArgs e) {
         string value = this.NameBox.Text?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(value)) {
-            this.ShowError("Введите имя.");
+            this.ShowError(Loc.T("Dialogs.Prompt.EnterName"));
             return;
         }
         string? error = this._validate?.Invoke(value);

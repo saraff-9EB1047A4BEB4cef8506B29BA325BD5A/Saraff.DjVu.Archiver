@@ -1,7 +1,7 @@
 ﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.CreateArchiveWindow"
-        Title="Создание архива"
+        Title="{DynamicResource Loc_Create_Title}"
         Width="680"
         Height="620"
         CanResize="False"
@@ -10,10 +10,10 @@
     <ScrollViewer Grid.Row="0">
       <StackPanel Spacing="14" Margin="0,0,8,0">
         <StackPanel Spacing="6">
-          <TextBlock Text="1. Источники" FontWeight="SemiBold" />
+          <TextBlock Text="{DynamicResource Loc_Create_SourcesHeader}" FontWeight="SemiBold" />
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
             <ListBox x:Name="SourcesList" Height="150" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     AutomationProperties.Name="Источники архива">
+                     AutomationProperties.Name="{DynamicResource Loc_Create_SourcesAutomation}">
               <ListBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayName}" />
@@ -21,24 +21,24 @@
               </ListBox.ItemTemplate>
             </ListBox>
             <StackPanel Grid.Column="1" Spacing="6">
-              <Button Content="Добавить изображения..." HorizontalAlignment="Stretch" Click="AddFiles_Click" />
-              <Button Content="Добавить папку..." HorizontalAlignment="Stretch" Click="AddFolder_Click" />
-              <Button Content="Добавить PDF..." HorizontalAlignment="Stretch" Click="AddPdf_Click" />
-              <Button Content="Добавить со сканера..." HorizontalAlignment="Stretch" Click="AddScanner_Click" />
-              <Button Content="Удалить выбранное" HorizontalAlignment="Stretch" Click="RemoveSource_Click" />
+              <Button Content="{DynamicResource Loc_Create_AddImages}" HorizontalAlignment="Stretch" Click="AddFiles_Click" />
+              <Button Content="{DynamicResource Loc_Create_AddFolder}" HorizontalAlignment="Stretch" Click="AddFolder_Click" />
+              <Button Content="{DynamicResource Loc_Create_AddPdf}" HorizontalAlignment="Stretch" Click="AddPdf_Click" />
+              <Button Content="{DynamicResource Loc_Create_AddScanner}" HorizontalAlignment="Stretch" Click="AddScanner_Click" />
+              <Button Content="{DynamicResource Loc_Create_RemoveSelected}" HorizontalAlignment="Stretch" Click="RemoveSource_Click" />
             </StackPanel>
           </Grid>
-          <TextBlock x:Name="SourceHint" Text="PDF можно импортировать только как единственный источник. Сканер добавляет страницы как источник архива."
+          <TextBlock x:Name="SourceHint" Text="{DynamicResource Loc_Create_SourceHint}"
                      FontSize="12" TextWrapping="Wrap" />
           <TextBlock x:Name="SourceConflict" IsVisible="False" Foreground="{DynamicResource FolioErrorBrush}"
-                     Text="Оставьте один PDF без других источников или удалите все PDF."
+                     Text="{DynamicResource Loc_Create_SourceConflict}"
                      FontSize="12" TextWrapping="Wrap" />
         </StackPanel>
 
         <StackPanel Spacing="6">
-          <TextBlock Text="2. Профиль сжатия" FontWeight="SemiBold" />
+          <TextBlock Text="{DynamicResource Loc_Create_ProfileHeader}" FontWeight="SemiBold" />
           <ComboBox x:Name="ProfileBox" Width="320" HorizontalAlignment="Left"
-                    AutomationProperties.Name="Профиль сжатия" SelectionChanged="Profile_Changed">
+                    AutomationProperties.Name="{DynamicResource Loc_Create_ProfileAutomation}" SelectionChanged="Profile_Changed">
             <ComboBox.ItemTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
@@ -49,40 +49,40 @@
         </StackPanel>
 
         <StackPanel Spacing="6">
-          <TextBlock x:Name="OutputLabel" Text="3. Выходной файл DjVu" FontWeight="SemiBold" />
+          <TextBlock x:Name="OutputLabel" Text="{DynamicResource Loc_Create_OutputFileHeader}" FontWeight="SemiBold" />
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBox x:Name="OutputBox" Watermark="путь к .djvu" AutomationProperties.Name="Выходной файл DjVu" />
-            <Button x:Name="BrowseOutputButton" Grid.Column="1" Content="Обзор..." Click="BrowseOutput_Click" />
+            <TextBox x:Name="OutputBox" Watermark="{DynamicResource Loc_Create_OutputWatermarkFile}" AutomationProperties.Name="{DynamicResource Loc_Create_OutputAutomation}" />
+            <Button x:Name="BrowseOutputButton" Grid.Column="1" Content="{DynamicResource Loc_Common_Browse}" Click="BrowseOutput_Click" />
           </Grid>
-          <CheckBox x:Name="Overwrite" Content="Перезаписывать существующий файл" />
+          <CheckBox x:Name="Overwrite" Content="{DynamicResource Loc_Create_Overwrite}" />
         </StackPanel>
 
         <StackPanel Spacing="6">
-          <TextBlock Text="Дополнительные параметры" FontWeight="SemiBold" />
+          <TextBlock Text="{DynamicResource Loc_Create_Advanced}" FontWeight="SemiBold" />
           <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="10" MinHeight="32">
             <TextBlock Text="DPI" VerticalAlignment="Center" />
-            <CheckBox x:Name="AutoDpi" Grid.Column="1" Content="Авто" AutomationProperties.Name="Авто DPI" />
-            <TextBox x:Name="DpiBox" Grid.Column="2" Width="105" Watermark="1–1200"
-                     AutomationProperties.Name="DPI вручную" IsVisible="{Binding !#AutoDpi.IsChecked}" />
+            <CheckBox x:Name="AutoDpi" Grid.Column="1" Content="{DynamicResource Loc_Create_AutoDpi}" AutomationProperties.Name="{DynamicResource Loc_Create_AutoDpiAutomation}" />
+            <TextBox x:Name="DpiBox" Grid.Column="2" Width="105" Watermark="{DynamicResource Loc_Create_DpiWatermark}"
+                     AutomationProperties.Name="{DynamicResource Loc_Create_DpiAutomation}" IsVisible="{Binding !#AutoDpi.IsChecked}" />
           </Grid>
           <StackPanel x:Name="FolderOptions" IsVisible="False" Spacing="4">
-            <TextBlock Text="Импорт папок" FontWeight="SemiBold" />
+            <TextBlock Text="{DynamicResource Loc_Create_FolderImport}" FontWeight="SemiBold" />
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-              <TextBlock Text="Режим" VerticalAlignment="Center" />
+              <TextBlock Text="{DynamicResource Loc_Create_Mode}" VerticalAlignment="Center" />
               <ComboBox x:Name="ImportModeBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                        AutomationProperties.Name="Режим импорта папки"
+                        AutomationProperties.Name="{DynamicResource Loc_Create_ModeAutomation}"
                         SelectionChanged="ImportMode_Changed">
-                <ComboBoxItem Content="Один документ" Tag="OneDocument" />
-                <ComboBoxItem Content="Документ на файл" Tag="PerFile" />
-                <ComboBoxItem Content="Зеркало папки" Tag="Mirror" />
-                <ComboBoxItem Content="Документ на папку" Tag="PerFolder" />
+                <ComboBoxItem Content="{DynamicResource Loc_Create_ModeOne}" Tag="OneDocument" />
+                <ComboBoxItem Content="{DynamicResource Loc_Create_ModePerFile}" Tag="PerFile" />
+                <ComboBoxItem Content="{DynamicResource Loc_Create_ModeMirror}" Tag="Mirror" />
+                <ComboBoxItem Content="{DynamicResource Loc_Create_ModePerFolder}" Tag="PerFolder" />
               </ComboBox>
             </Grid>
             <TextBlock x:Name="ImportModeDescription" FontSize="12" TextWrapping="Wrap" />
             <WrapPanel>
-              <CheckBox x:Name="IncludeRootFolder" Content="Сохранять корневую папку" Margin="0,0,14,0" />
-              <CheckBox x:Name="Recursive" Content="Включать подпапки" Margin="0,0,14,0" />
-              <CheckBox x:Name="PreserveHierarchy" Content="Сохранять иерархию" />
+              <CheckBox x:Name="IncludeRootFolder" Content="{DynamicResource Loc_Create_IncludeRoot}" Margin="0,0,14,0" />
+              <CheckBox x:Name="Recursive" Content="{DynamicResource Loc_Create_Recursive}" Margin="0,0,14,0" />
+              <CheckBox x:Name="PreserveHierarchy" Content="{DynamicResource Loc_Create_PreserveHierarchy}" />
             </WrapPanel>
           </StackPanel>
         </StackPanel>
@@ -92,8 +92,8 @@
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,12,0,0">
       <TextBlock x:Name="ValidationText" Foreground="{DynamicResource FolioErrorBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-        <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
-        <Button x:Name="CreateButton" Content="Создать" IsDefault="True" Click="Create_Click" />
+        <Button Content="{DynamicResource Loc_Common_Cancel}" IsCancel="True" Click="Cancel_Click" />
+        <Button x:Name="CreateButton" Content="{DynamicResource Loc_Common_Create}" IsDefault="True" Click="Create_Click" />
       </StackPanel>
     </Grid>
   </Grid>

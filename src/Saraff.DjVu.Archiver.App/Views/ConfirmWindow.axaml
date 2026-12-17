@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.ConfirmWindow"
-        Title="Подтверждение"
+        Title="{DynamicResource Loc_Dialogs_Confirm_Title}"
         Width="420"
         SizeToContent="Height"
         CanResize="False"
@@ -9,8 +9,8 @@
   <StackPanel Margin="16" Spacing="12">
     <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button x:Name="CancelButton" Content="Отмена" IsCancel="True" Click="Cancel_Click" />
-      <Button x:Name="YesButton" Content="Да" IsDefault="True" Click="Yes_Click" />
+      <Button x:Name="CancelButton" Content="{DynamicResource Loc_Common_Cancel}" IsCancel="True" Click="Cancel_Click" />
+      <Button x:Name="YesButton" Content="{DynamicResource Loc_Common_Yes}" IsDefault="True" Click="Yes_Click" />
     </StackPanel>
   </StackPanel>
 </Window>

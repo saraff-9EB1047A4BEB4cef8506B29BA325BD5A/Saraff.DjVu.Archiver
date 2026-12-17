@@ -1,45 +1,45 @@
 ﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.ExtractOptionsWindow"
-        Title="Извлечение"
+        Title="{DynamicResource Loc_Extract_Title}"
         Width="460"
         SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
   <StackPanel Margin="16" Spacing="12">
-    <TextBlock Text="Что извлекать" FontWeight="SemiBold" />
+    <TextBlock Text="{DynamicResource Loc_Extract_Scope}" FontWeight="SemiBold" />
     <StackPanel Spacing="4">
       <TextBlock x:Name="ScopeSelectedLabel" IsVisible="{Binding !#ScopeAll.IsChecked}" TextWrapping="Wrap" />
-      <TextBlock Text="Весь архив" IsVisible="{Binding #ScopeAll.IsChecked}" />
-      <CheckBox x:Name="ScopeAll" Content="Все страницы архива" />
+      <TextBlock Text="{DynamicResource Loc_ExportPdf_WholeArchive}" IsVisible="{Binding #ScopeAll.IsChecked}" />
+      <CheckBox x:Name="ScopeAll" Content="{DynamicResource Loc_ExportPdf_All}" />
     </StackPanel>
 
-    <TextBlock Text="Формат" FontWeight="SemiBold" />
+    <TextBlock Text="{DynamicResource Loc_Extract_Format}" FontWeight="SemiBold" />
     <ComboBox x:Name="FormatBox" SelectedIndex="0">
-      <ComboBoxItem Content="TIFF (рендер страниц)" />
-      <ComboBoxItem Content="DjVu (исходные страницы)" />
-      <ComboBoxItem Content="PNG (рендер страниц)" />
-      <ComboBoxItem Content="JPEG (рендер страниц)" />
-      <ComboBoxItem Content="BMP (рендер страниц)" />
-      <ComboBoxItem Content="WebP (рендер страниц)" />
+      <ComboBoxItem Content="{DynamicResource Loc_Extract_FormatTiff}" />
+      <ComboBoxItem Content="{DynamicResource Loc_Extract_FormatDjVu}" />
+      <ComboBoxItem Content="{DynamicResource Loc_Extract_FormatPng}" />
+      <ComboBoxItem Content="{DynamicResource Loc_Extract_FormatJpeg}" />
+      <ComboBoxItem Content="{DynamicResource Loc_Extract_FormatBmp}" />
+      <ComboBoxItem Content="{DynamicResource Loc_Extract_FormatWebP}" />
     </ComboBox>
 
-    <TextBlock Text="Пути и файлы" FontWeight="SemiBold" />
+    <TextBlock Text="{DynamicResource Loc_Extract_Paths}" FontWeight="SemiBold" />
     <StackPanel Spacing="4">
-      <CheckBox x:Name="RestorePaths" Content="Восстанавливать исходные пути" IsChecked="True" />
-      <CheckBox x:Name="StripRoot" Content="Убрать корневую папку" />
-      <CheckBox x:Name="Flat" Content="Извлечь все файлы в одну папку" />
-      <CheckBox x:Name="Overwrite" Content="Перезаписывать существующие файлы" />
+      <CheckBox x:Name="RestorePaths" Content="{DynamicResource Loc_Extract_RestorePaths}" IsChecked="True" />
+      <CheckBox x:Name="StripRoot" Content="{DynamicResource Loc_Extract_StripRoot}" />
+      <CheckBox x:Name="Flat" Content="{DynamicResource Loc_Extract_Flat}" />
+      <CheckBox x:Name="Overwrite" Content="{DynamicResource Loc_Extract_Overwrite}" />
     </StackPanel>
 
-    <TextBlock Text="Извлечение в TIFF выполняет рендер страницы; текст и аннотации сохраняются только в sidecar. DjVu-страницы извлекаются без перекодирования."
+    <TextBlock Text="{DynamicResource Loc_Extract_Note}"
                Foreground="{DynamicResource FolioSecondaryTextBrush}"
                FontSize="11"
                TextWrapping="Wrap" />
 
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button Content="Отмена" Click="Cancel_Click" />
-      <Button Content="Продолжить" Click="Ok_Click" />
+      <Button Content="{DynamicResource Loc_Common_Cancel}" Click="Cancel_Click" />
+      <Button Content="{DynamicResource Loc_Common_Continue}" Click="Ok_Click" />
     </StackPanel>
   </StackPanel>
 </Window>

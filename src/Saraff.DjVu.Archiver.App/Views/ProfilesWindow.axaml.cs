@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.Compression;
 
 namespace Saraff.DjVu.Archiver.App.Views;
@@ -43,7 +44,7 @@ public partial class ProfilesWindow : Window {
         this.ProfilesList.SelectedItem = null;
         this.ClearEditor();
         this.NameBox.Text = "custom-profile";
-        this.DisplayNameBox.Text = "Мой профиль";
+        this.DisplayNameBox.Text = Loc.T("Profiles.NewName");
         this.QualityBox.Value = 75;
         this.LossLevelBox.Value = 0;
         this.PaletteBox.Value = 8;
@@ -64,7 +65,7 @@ public partial class ProfilesWindow : Window {
             this.CleanBox.IsChecked == true,
             (int)(this.PaletteBox.Value ?? 8));
         if (!CompressionProfileStore.TryValidate(profile, out string? error)) {
-            this.ErrorText.Text = error ?? "Некорректный профиль.";
+            this.ErrorText.Text = error ?? Loc.T("Profiles.Invalid");
             return;
         }
         try {
@@ -76,7 +77,7 @@ public partial class ProfilesWindow : Window {
                 candidate => string.Equals(candidate.Name, selected, StringComparison.OrdinalIgnoreCase));
             this.ProfilesList.SelectedItem = item;
         } catch (Exception exception) {
-            this.ErrorText.Text = "Не удалось сохранить профиль: " + exception.Message;
+            this.ErrorText.Text = Loc.F("Profiles.SaveFailed", exception.Message);
         }
     }
 
@@ -89,7 +90,7 @@ public partial class ProfilesWindow : Window {
             this.Store.Save();
             this.Reload();
         } catch (Exception exception) {
-            this.ErrorText.Text = "Не удалось удалить профиль: " + exception.Message;
+            this.ErrorText.Text = Loc.F("Profiles.DeleteFailed", exception.Message);
         }
     }
 

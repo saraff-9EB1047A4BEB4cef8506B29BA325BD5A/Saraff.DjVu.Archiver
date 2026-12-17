@@ -113,10 +113,10 @@ public partial class CreateArchiveWindow : Window {
     private async void AddFiles_Click(object? sender, RoutedEventArgs e) {
         IReadOnlyList<IStorageFile> files = await this.StorageProvider.OpenFilePickerAsync(
             new FilePickerOpenOptions {
-                Title = "Добавить изображения",
+                Title = Loc.T("Dialogs.Picker.AddFiles"),
                 AllowMultiple = true,
                 FileTypeFilter = new[] {
-                    new FilePickerFileType("Изображения") {
+                    new FilePickerFileType(Loc.T("Dialogs.Picker.ImageFilter")) {
                         Patterns = new[] { "*.tif", "*.tiff", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif" },
                     },
                     FilePickerFileTypes.All,
@@ -133,7 +133,7 @@ public partial class CreateArchiveWindow : Window {
     private async void AddPdf_Click(object? sender, RoutedEventArgs e) {
         IReadOnlyList<IStorageFile> files = await this.StorageProvider.OpenFilePickerAsync(
             new FilePickerOpenOptions {
-                Title = "Добавить PDF",
+                Title = Loc.T("Dialogs.Picker.AddPdf"),
                 AllowMultiple = false,
                 FileTypeFilter = new[] {
                     new FilePickerFileType("PDF") { Patterns = new[] { "*.pdf" } },
@@ -147,7 +147,7 @@ public partial class CreateArchiveWindow : Window {
 
     private async void AddFolder_Click(object? sender, RoutedEventArgs e) {
         IReadOnlyList<IStorageFolder> folders = await this.StorageProvider.OpenFolderPickerAsync(
-            new FolderPickerOpenOptions { Title = "Добавить папку", AllowMultiple = false });
+            new FolderPickerOpenOptions { Title = Loc.T("Dialogs.Picker.AddFolder"), AllowMultiple = false });
         if (folders.Count != 0) {
             this.AddSource(folders[0].Path.LocalPath);
             this.UpdateSourceState();
@@ -164,17 +164,17 @@ public partial class CreateArchiveWindow : Window {
         try {
             IReadOnlyList<string> staged = this._scanStager.StageFiles(
                 capture.Files.Select(file => file.Path));
-            string deviceName = window.ViewModel.SelectedDevice?.Name ?? "Сканер";
+            string deviceName = window.ViewModel.SelectedDevice?.Name ?? Loc.T("Create.ScannerName");
             this._sources.Add(new CreateArchiveSource(
                 CreateArchiveSourceKind.Scanner,
-                $"Сканер: {deviceName} — {staged.Count} стр.",
+                Loc.F("Create.ScannerSource", deviceName, staged.Count),
                 scannedFiles: staged));
             if (string.IsNullOrWhiteSpace(this.OutputBox.Text)) {
                 this.OutputBox.Text = this.SuggestScanOutput();
             }
             this.UpdateSourceState();
         } catch (Exception exception) {
-            this.ValidationText.Text = "Не удалось добавить сканер: " + exception.Message;
+            this.ValidationText.Text = Loc.F("Create.ScannerAddedFailed", exception.Message);
         } finally {
             capture.Dispose();
         }
@@ -205,7 +205,7 @@ public partial class CreateArchiveWindow : Window {
         if (this.SelectedImportMode != ImportMode.OneDocument) {
             IReadOnlyList<IStorageFolder> folders = await this.StorageProvider.OpenFolderPickerAsync(
                 new FolderPickerOpenOptions {
-                    Title = "Выберите выходную папку",
+                    Title = Loc.T("Dialogs.Picker.OutputFolder"),
                     AllowMultiple = false,
                 });
             if (folders.Count != 0) {
@@ -215,7 +215,7 @@ public partial class CreateArchiveWindow : Window {
         }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
-                Title = "Сохранить DjVu",
+                Title = Loc.T("Dialogs.Picker.SaveDjVu"),
                 SuggestedFileName = "archive.djvu",
                 DefaultExtension = "djvu",
                 FileTypeChoices = new[] {
@@ -272,14 +272,14 @@ public partial class CreateArchiveWindow : Window {
     private void UpdateImportModeUi() {
         ImportMode mode = this.SelectedImportMode;
         bool batch = mode != ImportMode.OneDocument;
-        this.OutputLabel.Text = batch ? "3. Выходная папка" : "3. Выходной файл DjVu";
-        this.OutputBox.Watermark = batch ? "папка для .djvu документов" : "путь к .djvu";
-        this.ImportModeDescription.Text = mode switch {
-            ImportMode.PerFile => "Каждый исходный файл станет отдельным .djvu в выходной папке.",
-            ImportMode.Mirror => "Каждый файл станет отдельным .djvu; структура папок повторяется в выходной папке.",
-            ImportMode.PerFolder => "Изображения одной папки войдут в отдельный .djvu; документы сохраняются в выходной папке.",
-            _ => "Все изображения папки войдут в один .djvu; структура папок сохраняется в оглавлении.",
-        };
+        this.OutputLabel.Text = Loc.T(batch ? "Create.OutputFolderHeader" : "Create.OutputFileHeader");
+        this.OutputBox.Watermark = Loc.T(batch ? "Create.OutputWatermarkFolder" : "Create.OutputWatermarkFile");
+        this.ImportModeDescription.Text = Loc.T(mode switch {
+            ImportMode.PerFile => "Create.Description.PerFile",
+            ImportMode.Mirror => "Create.Description.Mirror",
+            ImportMode.PerFolder => "Create.Description.PerFolder",
+            _ => "Create.Description.One",
+        });
     }
 
     private string? FindFirstFolderSource() {
@@ -307,7 +307,7 @@ public partial class CreateArchiveWindow : Window {
     private async void Create_Click(object? sender, RoutedEventArgs e) {
         this.ValidationText.Text = "";
         if (this._sources.Count == 0) {
-            this.ValidationText.Text = "Добавьте хотя бы один источник.";
+            this.ValidationText.Text = Loc.T("Create.Validation.NoSources");
             return;
         }
         if (this.HasPdfConflict()) {
@@ -318,12 +318,12 @@ public partial class CreateArchiveWindow : Window {
         if (batch && this._sources.Any(source =>
             source.Kind == CreateArchiveSourceKind.Pdf
             || (!string.IsNullOrWhiteSpace(source.Path) && IsPdf(source.Path!)))) {
-            this.ValidationText.Text = "Режимы импорта папки недоступны при импорте PDF.";
+            this.ValidationText.Text = Loc.T("Create.Validation.BatchPdf");
             return;
         }
         string output = this.OutputBox.Text?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(output)) {
-            this.ValidationText.Text = batch ? "Укажите путь к выходной папке." : "Укажите путь к архиву.";
+            this.ValidationText.Text = Loc.T(batch ? "Create.Validation.OutputFolderRequired" : "Create.Validation.OutputFileRequired");
             return;
         }
         if (!batch) {
@@ -332,7 +332,7 @@ public partial class CreateArchiveWindow : Window {
                 output += ".djvu";
             } else if (!extension.Equals(".djvu", StringComparison.OrdinalIgnoreCase)
                 && !extension.Equals(".djv", StringComparison.OrdinalIgnoreCase)) {
-                this.ValidationText.Text = "Файл архива должен иметь расширение .djvu или .djv.";
+                this.ValidationText.Text = Loc.T("Create.Validation.Extension");
                 return;
             }
         } else {
@@ -343,11 +343,11 @@ public partial class CreateArchiveWindow : Window {
                 exception is ArgumentException
                 || exception is NotSupportedException
                 || exception is PathTooLongException) {
-                this.ValidationText.Text = "Некорректный путь к выходной папке.";
+                this.ValidationText.Text = Loc.T("Create.Validation.BadOutputFolder");
                 return;
             }
             if (File.Exists(fullOutput)) {
-                this.ValidationText.Text = "Выходной путь должен быть папкой, а не файлом.";
+                this.ValidationText.Text = Loc.T("Create.Validation.OutputIsFile");
                 return;
             }
             output = fullOutput;
@@ -355,7 +355,7 @@ public partial class CreateArchiveWindow : Window {
         int dpi = 0;
         if (this.AutoDpi.IsChecked != true
             && (!int.TryParse(this.DpiBox.Text, out dpi) || dpi < 1 || dpi > 1200)) {
-            this.ValidationText.Text = "Введите целое значение DPI от 1 до 1200 или выберите «Авто».";
+            this.ValidationText.Text = Loc.T("Create.Validation.Dpi");
             this.DpiBox.Focus();
             return;
         }
@@ -410,13 +410,13 @@ public partial class CreateArchiveWindow : Window {
                 || exception is ArgumentException
                 || exception is IOException
                 || exception is UnauthorizedAccessException) {
-                this.ValidationText.Text = "Не удалось спланировать импорт: " + exception.Message;
+                this.ValidationText.Text = Loc.F("Create.Validation.PlanFailed", exception.Message);
                 return;
             }
             if (existingPaths.Count != 0 && !allowOverwrite) {
                 bool overwrite = await new ConfirmWindow(
-                    "Перезапись",
-                    "Файл уже существует. Перезаписать?\n" + existingPaths[0])
+                    Loc.T("Dialogs.Overwrite.Title"),
+                    Loc.F("Dialogs.Overwrite.Message", existingPaths[0]))
                     .ShowDialog<bool>(this);
                 if (!overwrite) {
                     return;
@@ -425,8 +425,8 @@ public partial class CreateArchiveWindow : Window {
             }
         } else if (File.Exists(output) && !allowOverwrite) {
             bool overwrite = await new ConfirmWindow(
-                "Перезапись",
-                "Файл уже существует. Перезаписать?\n" + output)
+                Loc.T("Dialogs.Overwrite.Title"),
+                Loc.F("Dialogs.Overwrite.Message", output))
                 .ShowDialog<bool>(this);
             if (!overwrite) {
                 return;

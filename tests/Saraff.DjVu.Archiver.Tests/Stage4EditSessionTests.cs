@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Saraff.DjVu;
+using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Runtime;
@@ -215,6 +216,319 @@ public sealed class Stage4EditSessionTests {
         Assert.Equal(2, CountComponentFiles(archive));
     }
 
+    [SkippableFact]
+    public void Session_UndoRedoRestoresTreePagesAndDirtyState() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateBundledArchive(temp, 3);
+        ArchiveCreationOptions options = CreateOptions();
+        string added = Path.Combine(temp.Root, "added.png");
+        WritePng(added, "ADDED");
+
+        ArchiveEditSession session = ArchiveEditSession.Open(archive, options);
+        Assert.False(session.CanUndo);
+        Assert.False(session.CanRedo);
+        Assert.False(session.HasUnsavedChanges);
+
+        session.Rename("input/page-1.png", "cover.png");
+        session.CreateFolder("input/extra");
+        session.MoveRelative("input/page-2.png", "input/extra", beforePath: null, afterPath: null);
+        session.AddPages(new[] { added }, "input/extra", options: options);
+        session.Remove("input/page-3.png");
+
+        Assert.True(session.CanUndo);
+        Assert.True(session.HasUnsavedChanges);
+        Assert.Equal(
+            new[] { "input/extra/page-2.png", "input/extra/added.png", "input/cover.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+
+        Assert.True(session.Undo());
+        Assert.Equal(
+            new[] { "input/extra/page-2.png", "input/extra/added.png", "input/cover.png", "input/page-3.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.True(session.Undo());
+        Assert.Equal(
+            new[] { "input/extra/page-2.png", "input/cover.png", "input/page-3.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.True(session.Undo());
+        Assert.Equal(
+            new[] { "input/cover.png", "input/page-2.png", "input/page-3.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.True(session.Undo());
+        Assert.Equal(
+            new[] { "input/cover.png", "input/page-2.png", "input/page-3.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.True(session.Undo());
+        Assert.Equal(
+            new[] { "input/page-1.png", "input/page-2.png", "input/page-3.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.False(session.HasUnsavedChanges);
+        Assert.False(session.CanUndo);
+        Assert.True(session.CanRedo);
+
+        Assert.True(session.Redo());
+        Assert.Equal(
+            new[] { "input/cover.png", "input/page-2.png", "input/page-3.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.True(session.HasUnsavedChanges);
+        Assert.True(session.Redo());
+        Assert.True(session.Redo());
+        Assert.True(session.Redo());
+        Assert.True(session.Redo());
+        Assert.Equal(
+            new[] { "input/extra/page-2.png", "input/extra/added.png", "input/cover.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.False(session.CanRedo);
+        Assert.True(session.Redo() == false);
+
+        ArchiveInfo onDisk = ArchiveInspector.Read(archive);
+        Assert.Equal(3, onDisk.PageCount);
+        Assert.NotNull(onDisk.Tree.FindPage("input/page-1.png"));
+
+        session.Save(options);
+        Assert.False(session.CanUndo);
+        Assert.False(session.CanRedo);
+        Assert.False(session.HasUnsavedChanges);
+        ArchiveInfo saved = ArchiveInspector.Read(archive);
+        Assert.Equal(
+            new[] { "input/extra/page-2.png", "input/extra/added.png", "input/cover.png" },
+            saved.Tree.EnumeratePages().Select(page => page.Path));
+    }
+
+    [SkippableFact]
+    public void Session_RendersPendingPagesInCurrentOrder() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateBundledArchive(temp, 2);
+        byte[][] before = RenderAllPages(archive);
+        ArchiveCreationOptions options = CreateOptions();
+        string added = Path.Combine(temp.Root, "added.png");
+        WritePng(added, "ADDED");
+
+        ArchiveEditSession session = ArchiveEditSession.Open(archive, options);
+        session.MoveRelative(
+            "input/page-2.png",
+            "input",
+            beforePath: "input/page-1.png",
+            afterPath: null);
+        session.AddPages(new[] { added }, "input", options: options);
+
+        byte[] first = RenderPageBytes(session, 0);
+        byte[] second = RenderPageBytes(session, 1);
+        byte[] third = RenderPageBytes(session, 2);
+        Assert.Equal(before[1], first);
+        Assert.Equal(before[0], second);
+        Assert.NotEqual(before[0], third);
+        Assert.NotNull(session.RenderThumbnail(2, new DjVuRenderOptions { ThumbnailSize = 32 }));
+
+        session.Undo();
+        Assert.Equal(before[1], RenderPageBytes(session, 0));
+        Assert.Equal(before[0], RenderPageBytes(session, 1));
+        session.Undo();
+        Assert.Equal(before[0], RenderPageBytes(session, 0));
+        Assert.Equal(before[1], RenderPageBytes(session, 1));
+    }
+
+    [SkippableFact]
+    public void Session_DiscardChangesRestoresBaselineAndHistory() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateBundledArchive(temp, 2);
+        ArchiveCreationOptions options = CreateOptions();
+        string added = Path.Combine(temp.Root, "added.png");
+        WritePng(added, "ADDED");
+        byte[] originalFirst = RenderAllPages(archive)[0];
+
+        ArchiveEditSession session = ArchiveEditSession.Open(archive, options);
+        session.Rename("input/page-1.png", "cover.png");
+        session.AddPages(new[] { added }, "input", options: options);
+        Assert.True(session.HasUnsavedChanges);
+        Assert.True(session.CanUndo);
+
+        Assert.True(session.DiscardChanges());
+        Assert.False(session.HasUnsavedChanges);
+        Assert.False(session.CanUndo);
+        Assert.False(session.CanRedo);
+        Assert.Equal(
+            new[] { "input/page-1.png", "input/page-2.png" },
+            session.Info.Tree.EnumeratePages().Select(page => page.Path));
+        Assert.Equal(originalFirst, RenderPageBytes(session, 0));
+
+        session.Rename("input/page-2.png", "second.png");
+        Assert.True(session.HasUnsavedChanges);
+        session.Save(options);
+        Assert.False(session.HasUnsavedChanges);
+        Assert.Equal(
+            new[] { "input/page-1.png", "input/second.png" },
+            ArchiveInspector.Read(archive).Tree.EnumeratePages().Select(page => page.Path));
+    }
+
+    [SkippableFact]
+    public void Session_SaveCopyToWritesEditsWithoutChangingSource() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateBundledArchive(temp, 2);
+        byte[] originalPages = RenderAllPages(archive)[0];
+        ArchiveCreationOptions options = CreateOptions();
+        string added = Path.Combine(temp.Root, "added.png");
+        WritePng(added, "ADDED");
+        string copy = Path.Combine(temp.Root, "copy", "saved-as.djvu");
+
+        ArchiveEditSession session = ArchiveEditSession.Open(archive, options);
+        session.Rename("input/page-1.png", "cover.png");
+        session.AddPages(new[] { added }, "input", options: options);
+
+        ArchiveEditResult result = session.SaveCopyTo(copy, options);
+        Assert.Equal(Path.GetFullPath(copy), result.ArchivePath);
+        Assert.True(session.HasUnsavedChanges);
+        Assert.True(session.CanUndo);
+        Assert.Equal(
+            new[] { "input/page-1.png", "input/page-2.png" },
+            ArchiveInspector.Read(archive).Tree.EnumeratePages().Select(page => page.Path));
+        Assert.Equal(originalPages, RenderAllPages(archive)[0]);
+        ArchiveInfo copied = ArchiveInspector.Read(copy);
+        Assert.Equal(
+            new[] { "input/cover.png", "input/page-2.png", "input/added.png" },
+            copied.Tree.EnumeratePages().Select(page => page.Path));
+    }
+
+    [SkippableFact]
+    public void Session_SaveCopyToIndirectCreatesReadableCopy() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateIndirectArchive(temp, 2);
+        ArchiveCreationOptions options = CreateOptions();
+        string copy = Path.Combine(temp.Root, "copies", "indirect-copy.djvu");
+        ArchiveEditSession session = ArchiveEditSession.Open(archive, options);
+        session.Rename("page-0001", "first");
+        ArchiveEditResult result = session.SaveCopyTo(copy, options);
+        Assert.Equal(Path.GetFullPath(copy), result.ArchivePath);
+        ArchiveInfo copied = ArchiveInspector.Read(copy);
+        Assert.Equal(2, copied.PageCount);
+        Assert.Equal(2, RenderAllPages(copy).Length);
+        Assert.True(session.HasUnsavedChanges);
+    }
+
+    [SkippableFact]
+    public void Session_SaveCopyToHonorsOverwriteAndRejectsSourcePath() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateBundledArchive(temp, 2);
+        ArchiveCreationOptions options = CreateOptions();
+        options.AllowOverwrite = false;
+        ArchiveEditSession session = ArchiveEditSession.Open(archive, options);
+        session.Rename("input/page-1.png", "cover.png");
+        string existing = Path.Combine(temp.Root, "existing.djvu");
+        File.WriteAllText(existing, "existing");
+
+        Assert.Throws<IOException>(() => session.SaveCopyTo(existing, options));
+        Assert.Throws<InvalidOperationException>(() => session.SaveCopyTo(archive, options));
+        var overwriteOptions = new ArchiveCreationOptions {
+            AllowOverwrite = true,
+            EncoderOptions = options.EncoderOptions,
+            EncodeOptions = options.EncodeOptions,
+        };
+        ArchiveEditResult result = session.SaveCopyTo(existing, overwriteOptions);
+        Assert.Equal(Path.GetFullPath(existing), result.ArchivePath);
+        Assert.Equal(2, ArchiveInspector.Read(existing).PageCount);
+        Assert.True(session.HasUnsavedChanges);
+        Assert.NotNull(ArchiveInspector.Read(archive).Tree.FindPage("input/page-1.png"));
+    }
+
+    [SkippableFact]
+    public async Task ArchiveSession_SaveAsPreservesSourceAndWritesPendingEdits() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateBundledArchive(temp, 2);
+        string target = Path.Combine(temp.Root, "copy", "saved-as.djvu");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, "existing");
+        var session = new ArchiveSession();
+        session.Load(archive);
+        await session.RenameAsync("input/page-1.png", "cover.png");
+        Assert.True(session.HasUnsavedChanges);
+
+        await session.SaveAsAsync(target);
+        Assert.False(session.HasUnsavedChanges);
+        Assert.Equal(Path.GetFullPath(target), session.ArchivePath);
+        Assert.Equal(
+            new[] { "input/page-1.png", "input/page-2.png" },
+            ArchiveInspector.Read(archive).Tree.EnumeratePages().Select(page => page.Path));
+        Assert.Equal(
+            new[] { "input/cover.png", "input/page-2.png" },
+            ArchiveInspector.Read(target).Tree.EnumeratePages().Select(page => page.Path));
+    }
+
+    [SkippableFact]
+    public async Task ArchiveSession_SaveAsIndirectSameDirectoryIsReadable() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateIndirectArchive(temp, 2);
+        string target = Path.Combine(Path.GetDirectoryName(archive)!, "copy.djvu");
+        var session = new ArchiveSession();
+        session.Load(archive);
+        await session.SaveAsAsync(target);
+        ArchiveInfo copied = ArchiveInspector.Read(target);
+        Assert.Equal(2, copied.PageCount);
+        Assert.Equal(2, RenderAllPages(target).Length);
+        Assert.Equal(2, RenderAllPages(archive).Length);
+    }
+
+    [SkippableFact]
+    public async Task ArchiveSession_FailedLoadPreservesEditsAndSupportsDiscard() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateBundledArchive(temp, 2);
+        string corrupt = Path.Combine(temp.Root, "corrupt.djvu");
+        File.WriteAllText(corrupt, "not a djvu document");
+        var session = new ArchiveSession();
+        session.Load(archive);
+        await session.RenameAsync("input/page-1.png", "cover.png");
+
+        Assert.ThrowsAny<Exception>(() => session.Load(corrupt));
+        Assert.True(session.HasUnsavedChanges);
+        Assert.Equal(Path.GetFullPath(archive), session.Info!.Path);
+        Assert.NotNull(session.Info.Tree.FindPage("input/cover.png"));
+
+        session.DiscardChanges();
+        Assert.False(session.HasUnsavedChanges);
+        Assert.NotNull(session.Info.Tree.FindPage("input/page-1.png"));
+    }
+
+    private static byte[] RenderPageBytes(ArchiveEditSession session, int pageIndex) {
+        DjVuBitmap bitmap = session.RenderPage(pageIndex, new DjVuRenderOptions {
+            PixelFormat = DjVuPixelFormat.Rgb24,
+        });
+        return bitmap.Data.ToArray();
+    }
+
     private static int CountComponentFiles(string archive) {
         string mainName = Path.GetFileName(archive);
         return Directory.GetFiles(Path.GetDirectoryName(archive)!)
@@ -263,7 +577,7 @@ public sealed class Stage4EditSessionTests {
         return null;
     }
 
-    private static string CreateBundledArchive(TempDirectory temp, int pageCount) {
+    internal static string CreateBundledArchive(TempDirectory temp, int pageCount) {
         string input = Path.Combine(temp.Root, "input");
         Directory.CreateDirectory(input);
         for (int i = 0; i < pageCount; i++) {
@@ -308,7 +622,7 @@ public sealed class Stage4EditSessionTests {
             new DjVuEncodeOptions()).DocumentPath;
     }
 
-    private static ArchiveCreationOptions CreateOptions() {
+    internal static ArchiveCreationOptions CreateOptions() {
         return new ArchiveCreationOptions {
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
             EncodeOptions = new DjVuEncodeOptions { Lossless = true },

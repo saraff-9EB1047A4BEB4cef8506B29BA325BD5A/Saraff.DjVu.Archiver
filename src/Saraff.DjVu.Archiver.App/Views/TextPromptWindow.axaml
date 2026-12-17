@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.TextPromptWindow"
-        Title="Введите имя"
+        Title="{DynamicResource Loc_Dialogs_TextPrompt_Title}"
         Width="420"
         SizeToContent="Height"
         CanResize="False"
@@ -14,8 +14,8 @@
                TextWrapping="Wrap"
                IsVisible="False" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
-      <Button Content="OK" IsDefault="True" Click="Ok_Click" />
+      <Button Content="{DynamicResource Loc_Common_Cancel}" IsCancel="True" Click="Cancel_Click" />
+      <Button Content="{DynamicResource Loc_Common_OK}" IsDefault="True" Click="Ok_Click" />
     </StackPanel>
   </StackPanel>
 </Window>

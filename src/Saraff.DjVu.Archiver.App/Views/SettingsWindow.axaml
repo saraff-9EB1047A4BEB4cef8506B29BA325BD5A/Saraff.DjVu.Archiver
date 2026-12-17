@@ -1,26 +1,33 @@
 ﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.SettingsWindow"
-        Title="Настройки"
+        Title="{DynamicResource Loc_Settings_Title}"
         Width="620"
-        Height="780"
+        Height="820"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="*,Auto" Margin="16">
     <ScrollViewer Grid.Row="0">
       <StackPanel Spacing="10">
-        <TextBlock Text="Внешний вид" FontWeight="SemiBold" />
+        <TextBlock Text="{DynamicResource Loc_Settings_Appearance}" FontWeight="SemiBold" />
         <StackPanel Orientation="Horizontal" Spacing="12">
-          <TextBlock Text="Тема" VerticalAlignment="Center" />
-          <ComboBox x:Name="ThemeBox" MinWidth="170" AutomationProperties.Name="Тема">
-            <ComboBoxItem Content="Как в системе" Tag="system" />
-            <ComboBoxItem Content="Светлая" Tag="light" />
-            <ComboBoxItem Content="Тёмная" Tag="dark" />
+          <TextBlock Text="{DynamicResource Loc_Settings_Language}" VerticalAlignment="Center" />
+          <ComboBox x:Name="LanguageBox" MinWidth="170" AutomationProperties.Name="{DynamicResource Loc_Settings_Language}">
+            <ComboBoxItem Content="Русский" Tag="ru" />
+            <ComboBoxItem Content="English" Tag="en" />
           </ComboBox>
         </StackPanel>
-        <TextBlock Text="Создание архива" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <TextBlock Text="{DynamicResource Loc_Settings_Theme}" VerticalAlignment="Center" />
+          <ComboBox x:Name="ThemeBox" MinWidth="170" AutomationProperties.Name="{DynamicResource Loc_Settings_Theme}">
+            <ComboBoxItem Content="{DynamicResource Loc_Settings_ThemeSystem}" Tag="system" />
+            <ComboBoxItem Content="{DynamicResource Loc_Settings_ThemeLight}" Tag="light" />
+            <ComboBoxItem Content="{DynamicResource Loc_Settings_ThemeDark}" Tag="dark" />
+          </ComboBox>
+        </StackPanel>
+        <TextBlock Text="{DynamicResource Loc_Settings_Creation}" FontWeight="SemiBold" Margin="0,8,0,0" />
         <Grid ColumnDefinitions="Auto,220,Auto,120,Auto" ColumnSpacing="10">
-          <TextBlock Text="Профиль" VerticalAlignment="Center" />
+          <TextBlock Text="{DynamicResource Loc_Settings_Profile}" VerticalAlignment="Center" />
           <ComboBox x:Name="ProfileBox" Grid.Column="1">
             <ComboBox.ItemTemplate>
               <DataTemplate>
@@ -30,25 +37,25 @@
           </ComboBox>
           <TextBlock Grid.Column="2" Text="DPI" VerticalAlignment="Center" />
           <NumericUpDown x:Name="CreateDpiBox" Grid.Column="3" Minimum="0" Maximum="1200" Increment="50" />
-          <Button Grid.Column="4" Content="Профили..." Click="EditProfiles_Click" />
+          <Button Grid.Column="4" Content="{DynamicResource Loc_Settings_Profiles}" Click="EditProfiles_Click" />
         </Grid>
         <StackPanel Orientation="Horizontal" Spacing="14">
-          <CheckBox x:Name="IncludeRootFolder" Content="Корневая папка" />
-          <CheckBox x:Name="Recursive" Content="Подпапки" />
-          <CheckBox x:Name="PreserveHierarchy" Content="Иерархия" />
+          <CheckBox x:Name="IncludeRootFolder" Content="{DynamicResource Loc_Settings_RootFolder}" />
+          <CheckBox x:Name="Recursive" Content="{DynamicResource Loc_Settings_Subfolders}" />
+          <CheckBox x:Name="PreserveHierarchy" Content="{DynamicResource Loc_Settings_Hierarchy}" />
         </StackPanel>
 
-        <TextBlock Text="Сканирование" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <TextBlock Text="{DynamicResource Loc_Settings_Scanning}" FontWeight="SemiBold" Margin="0,8,0,0" />
         <Grid ColumnDefinitions="Auto,140,Auto,140" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="6">
           <TextBlock Text="DPI" VerticalAlignment="Center" />
           <NumericUpDown x:Name="ScanDpiBox" Grid.Column="1" Minimum="50" Maximum="1200" Increment="50" />
-          <TextBlock Grid.Column="2" Text="Режим" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="2" Text="{DynamicResource Loc_Scan_Mode}" VerticalAlignment="Center" />
           <ComboBox x:Name="ScanPixelTypeBox" Grid.Column="3">
             <ComboBoxItem Content="color" />
             <ComboBoxItem Content="gray" />
             <ComboBoxItem Content="bilevel" />
           </ComboBox>
-          <TextBlock Grid.Row="1" Text="Макс. страниц" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="1" Text="{DynamicResource Loc_Settings_MaxPages}" VerticalAlignment="Center" />
           <NumericUpDown x:Name="ScanMaxPagesBox" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="10000" Increment="1" />
           <StackPanel Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="10">
             <CheckBox x:Name="ScanShowUi" Content="UI" />
@@ -57,36 +64,36 @@
           </StackPanel>
         </Grid>
 
-        <TextBlock Text="PDF и OCR" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <TextBlock Text="{DynamicResource Loc_Settings_PdfOcr}" FontWeight="SemiBold" Margin="0,8,0,0" />
         <Grid ColumnDefinitions="Auto,140,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="6">
           <TextBlock Text="PDF DPI" VerticalAlignment="Center" />
           <NumericUpDown x:Name="PdfDpiBox" Grid.Column="1" Minimum="50" Maximum="1200" Increment="50" />
-          <TextBlock Grid.Column="2" Text="OCR языки" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0" />
+          <TextBlock Grid.Column="2" Text="{DynamicResource Loc_Settings_OcrLanguages}" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0" />
           <TextBlock Grid.Row="1" Text="Tessdata" VerticalAlignment="Center" />
           <TextBox x:Name="OcrLanguageBox" Grid.Row="1" Grid.Column="1" />
-          <TextBox x:Name="OcrTessdataBox" Grid.Row="1" Grid.Column="2" Watermark="пусто — tessdata приложения" />
+          <TextBox x:Name="OcrTessdataBox" Grid.Row="1" Grid.Column="2" Watermark="{DynamicResource Loc_Settings_TessdataWatermark}" />
         </Grid>
-        <CheckBox x:Name="OcrReplaceBox" Content="OCR: заменять существующий текстовый слой" />
+        <CheckBox x:Name="OcrReplaceBox" Content="{DynamicResource Loc_Settings_OcrReplace}" />
 
-        <TextBlock Text="Интеграция с системой" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <TextBlock Text="{DynamicResource Loc_Settings_Integration}" FontWeight="SemiBold" Margin="0,8,0,0" />
         <StackPanel Spacing="6">
-          <CheckBox x:Name="ContextMenuCheck" Content="Контекстное меню Проводника (файлы и папки)" />
-          <CheckBox x:Name="FileAssociationCheck" Content="Связать файлы .djvu/.djv с DjVuFolio" />
+          <CheckBox x:Name="ContextMenuCheck" Content="{DynamicResource Loc_Settings_ContextMenu}" />
+          <CheckBox x:Name="FileAssociationCheck" Content="{DynamicResource Loc_Settings_FileAssociation}" />
           <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button x:Name="DefaultAppButton" Content="Приложение по умолчанию…" Click="DefaultApp_Click" />
+            <Button x:Name="DefaultAppButton" Content="{DynamicResource Loc_Settings_DefaultApp}" Click="DefaultApp_Click" />
             <TextBlock x:Name="IntegrationStatusText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
           </StackPanel>
-          <TextBlock x:Name="IntegrationErrorText" TextWrapping="Wrap" IsVisible="False" />
+          <TextBlock x:Name="IntegrationErrorText" Foreground="{DynamicResource FolioErrorBrush}" TextWrapping="Wrap" IsVisible="False" />
         </StackPanel>
 
-        <TextBlock Text="Файл настроек" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <TextBlock Text="{DynamicResource Loc_Settings_SettingsFile}" FontWeight="SemiBold" Margin="0,8,0,0" />
         <TextBox x:Name="SettingsPathBox" IsReadOnly="True" />
       </StackPanel>
     </ScrollViewer>
 
     <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
-      <Button Content="Отмена" IsCancel="True" Click="Cancel_Click" />
-      <Button Content="Сохранить" IsDefault="True" Click="Save_Click" />
+      <Button Content="{DynamicResource Loc_Common_Cancel}" IsCancel="True" Click="Cancel_Click" />
+      <Button Content="{DynamicResource Loc_Common_Save}" IsDefault="True" Click="Save_Click" />
     </StackPanel>
   </Grid>
 </Window>

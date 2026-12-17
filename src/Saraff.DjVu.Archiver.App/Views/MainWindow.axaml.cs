@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -18,6 +19,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
+using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Extraction;
 using Saraff.DjVu.Archiver.Import;
@@ -41,6 +43,16 @@ public partial class MainWindow : Window {
     private string? _dropDestination;
     private bool _updatingPreviewZoom;
     private ComboBoxItem? _customPreviewZoomItem;
+    private bool _allowClose;
+    private bool _confirmingClose;
+    private bool _handlingStartupRequest;
+    private SelectionScope _selectionScope = SelectionScope.Tree;
+    private JobsWindow? _jobsWindow;
+
+    private enum SelectionScope {
+        Tree,
+        Pages,
+    }
 
     private ArchiveNodeViewModel? _contextNode;
     private Point _dragStart;
@@ -62,12 +74,21 @@ public partial class MainWindow : Window {
     }
 
     public MainWindow(StartupRequest startupRequest) {
+        LocalizationManager.Initialize(this._appSettings.Language);
         App.ApplyTheme(this._appSettings.Theme);
         this.InitializeComponent();
-        this.StartVersionText.Text = "Версия " + ProductVersion.Current;
+        this.StartVersionText.Text = Loc.F("Version", ProductVersion.Current);
         this.DataContext = new MainWindowViewModel();
         this.ViewModel.ApplySettings(this._appSettings);
-        this.Closed += (_, _) => this.ViewModel.Dispose();
+        this.ViewModel.UnsavedChangesPrompt = this.PromptUnsavedChangesAsync;
+        this.ArchiveTree.GotFocus += (_, _) => this._selectionScope = SelectionScope.Tree;
+        this.PageList.GotFocus += (_, _) => this._selectionScope = SelectionScope.Pages;
+        LocalizationManager.LanguageChanged += this.Localization_LanguageChanged;
+        this.Closed += (_, _) => {
+            LocalizationManager.LanguageChanged -= this.Localization_LanguageChanged;
+            this.ViewModel.Dispose();
+        };
+        this.Closing += this.MainWindow_Closing;
         this.ViewModel.Nodes.CollectionChanged += (_, _) => this._contextNode = null;
         this.ViewModel.PropertyChanged += (_, e) => {
             if (e.PropertyName == nameof(MainWindowViewModel.ArchivePath)
@@ -76,6 +97,7 @@ public partial class MainWindow : Window {
             }
             if (e.PropertyName == nameof(MainWindowViewModel.ArchivePath)) {
                 this.RememberArchive(this.ViewModel.ArchivePath);
+                this.UpdateWindowTitle();
             }
             if (e.PropertyName is nameof(MainWindowViewModel.SelectedPage) or nameof(MainWindowViewModel.PageCount)) {
                 this.UpdatePageNumber();
@@ -95,6 +117,7 @@ public partial class MainWindow : Window {
         this.UpdateRecentArchives();
         this.UpdateDestination();
         this.UpdatePageNumber();
+        this.UpdateWindowTitle();
         this.Workspace.SizeChanged += (_, e) => {
             if (e.WidthChanged) {
                 this.UpdateWorkspaceLayout();
@@ -164,20 +187,72 @@ public partial class MainWindow : Window {
             return;
         }
         this.BringToFront();
-        if (this.ViewModel.IsBusy) {
-            this.ViewModel.Status = "Дождитесь завершения текущей операции.";
+        if (this._handlingStartupRequest || this.ViewModel.IsBusy) {
+            this.ViewModel.Status = Loc.T("Status.Busy");
             return;
         }
-        if (request.CreateSources is { Length: > 0 }) {
-            if (request.QuickCreate) {
-                await this.QuickCreateFromShellAsync(request.CreateSources);
-            } else {
-                await this.ShowCreateWizardAsync(request.CreateSources);
+        this._handlingStartupRequest = true;
+        try {
+            if (request.CreateSources is { Length: > 0 }) {
+                if (!await this.PrepareForArchiveChangeAsync()) {
+                    return;
+                }
+                if (request.QuickCreate) {
+                    await this.QuickCreateFromShellAsync(request.CreateSources);
+                } else {
+                    await this.ShowCreateWizardAsync(request.CreateSources);
+                }
+                return;
             }
+            if (!string.IsNullOrWhiteSpace(request.ArchivePath)) {
+                if (!await this.PrepareForArchiveChangeAsync()) {
+                    return;
+                }
+                await this.ViewModel.OpenAsync(request.ArchivePath!);
+            }
+        } finally {
+            this._handlingStartupRequest = false;
+        }
+    }
+
+    private void Localization_LanguageChanged() {
+        this.StartVersionText.Text = Loc.F("Version", ProductVersion.Current);
+        this.UpdateWindowTitle();
+        this.UpdateDestination();
+    }
+
+    private void UpdateWindowTitle() {
+        string title = Loc.T("AppTitle");
+        if (this.ViewModel?.HasArchive == true && !string.IsNullOrWhiteSpace(this.ViewModel.ArchivePath)) {
+            title += " — " + Path.GetFileName(this.ViewModel.ArchivePath);
+        }
+        this.Title = title;
+    }
+
+    private async Task<bool> PrepareForArchiveChangeAsync() {
+        return await this.ViewModel.ResolveUnsavedChangesAsync(inJob: false);
+    }
+
+    private async Task<UnsavedChangesChoice> PromptUnsavedChangesAsync() {
+        return await new UnsavedChangesWindow().ShowDialog<UnsavedChangesChoice>(this);
+    }
+
+    private async void MainWindow_Closing(object? sender, WindowClosingEventArgs e) {
+        if (this._allowClose || !this.ViewModel.IsDirty) {
             return;
         }
-        if (!string.IsNullOrWhiteSpace(request.ArchivePath)) {
-            await this.ViewModel.OpenAsync(request.ArchivePath!);
+        e.Cancel = true;
+        if (this._confirmingClose) {
+            return;
+        }
+        this._confirmingClose = true;
+        try {
+            if (await this.PrepareForArchiveChangeAsync()) {
+                this._allowClose = true;
+                this.Close();
+            }
+        } finally {
+            this._confirmingClose = false;
         }
     }
 
@@ -191,7 +266,7 @@ public partial class MainWindow : Window {
     private async Task QuickCreateFromShellAsync(IReadOnlyList<string> sources) {
         string? source = sources.FirstOrDefault(Directory.Exists) ?? sources.FirstOrDefault(File.Exists);
         if (string.IsNullOrWhiteSpace(source)) {
-            this.ViewModel.Status = "Источник для создания архива не найден.";
+            this.ViewModel.Status = Loc.T("Status.SourceNotFound");
             return;
         }
         source = Path.GetFullPath(source!);
@@ -203,8 +278,8 @@ public partial class MainWindow : Window {
         bool allowOverwrite = false;
         if (File.Exists(outputPath)) {
             bool overwrite = await new ConfirmWindow(
-                "Перезапись",
-                "Файл уже существует. Перезаписать?\n" + outputPath)
+                Loc.T("Dialogs.Overwrite.Title"),
+                Loc.F("Dialogs.Overwrite.Message", outputPath))
                 .ShowDialog<bool>(this);
             if (!overwrite) {
                 return;
@@ -254,6 +329,7 @@ public partial class MainWindow : Window {
         bool hasArchive = this.ViewModel.HasArchive;
         this.OcrMenuItem.IsEnabled = hasArchive;
         this.PdfMenuItem.IsEnabled = hasArchive;
+        this.TiffMenuItem.IsEnabled = hasArchive;
         this.TestMenuItem.IsEnabled = hasArchive;
         this.RefreshMenuItem.IsEnabled = hasArchive;
     }
@@ -411,7 +487,66 @@ public partial class MainWindow : Window {
         await this.OpenFullscreenAsync();
     }
 
-    private void MainWindow_KeyDown(object? sender, KeyEventArgs e) {
+    private async void MainWindow_KeyDown(object? sender, KeyEventArgs e) {
+        if (e.Handled) {
+            return;
+        }
+        bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        bool textEditing = this.IsTextEditingControlFocused();
+        if (control) {
+            switch (e.Key) {
+                case Key.N:
+                    e.Handled = true;
+                    if (await this.PrepareForArchiveChangeAsync()) {
+                        await this.ShowCreateWizardAsync(Array.Empty<string>());
+                    }
+                    return;
+                case Key.O:
+                    e.Handled = true;
+                    await this.OpenArchiveAsync();
+                    return;
+                case Key.S:
+                    e.Handled = true;
+                    if (shift) {
+                        await this.SaveAsAsync();
+                    } else {
+                        await this.ViewModel.SaveAsync();
+                    }
+                    return;
+                case Key.Z:
+                    if (textEditing) {
+                        return;
+                    }
+                    e.Handled = true;
+                    if (shift) {
+                        await this.RedoAsync();
+                    } else {
+                        await this.UndoAsync();
+                    }
+                    return;
+                case Key.Y:
+                    if (textEditing) {
+                        return;
+                    }
+                    e.Handled = true;
+                    await this.RedoAsync();
+                    return;
+                case Key.E:
+                    if (textEditing) {
+                        return;
+                    }
+                    e.Handled = true;
+                    if (this.ViewModel.HasArchive) {
+                        await this.RunExtractAsync(this.ViewModel.SelectedNode);
+                    }
+                    return;
+                case Key.F:
+                    e.Handled = true;
+                    this.FocusSearch();
+                    return;
+            }
+        }
         if (e.Key == Key.F11
             && !e.Handled
             && this.ViewModel.HasArchive
@@ -419,6 +554,197 @@ public partial class MainWindow : Window {
             && !this.ViewModel.IsBusy) {
             e.Handled = true;
             _ = this.OpenFullscreenAsync();
+            return;
+        }
+        if (this.ShouldSuppressSingleKeyShortcuts()) {
+            return;
+        }
+        switch (e.Key) {
+            case Key.Insert:
+                e.Handled = true;
+                if (this.ViewModel.HasArchive) {
+                    await this.AddFilesToAsync(this.SelectedTargetFolder());
+                }
+                return;
+            case Key.Delete:
+                e.Handled = true;
+                if (this.ViewModel.HasArchive) {
+                    await this.DeleteSelectionAsync();
+                }
+                return;
+            case Key.F5:
+                e.Handled = true;
+                if (this.ViewModel.HasArchive) {
+                    await this.ViewModel.TestAsync();
+                }
+                return;
+            case Key.Space:
+                e.Handled = true;
+                if (this.ViewModel.HasArchive
+                    && this.ViewModel.Preview != null
+                    && !this.ViewModel.IsBusy) {
+                    await this.OpenFullscreenAsync();
+                }
+                return;
+            case Key.PageUp:
+                e.Handled = true;
+                this.SelectAdjacentPage(-1);
+                return;
+            case Key.PageDown:
+                e.Handled = true;
+                this.SelectAdjacentPage(1);
+                return;
+            case Key.Add:
+            case Key.OemPlus:
+                e.Handled = true;
+                this.AdjustPreviewZoom(1);
+                return;
+            case Key.Subtract:
+            case Key.OemMinus:
+                e.Handled = true;
+                this.AdjustPreviewZoom(-1);
+                return;
+        }
+    }
+
+    private bool IsTextEditingControlFocused() {
+        IInputElement? focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        return focused is TextBox or ComboBox or NumericUpDown or Slider;
+    }
+
+    private bool ShouldSuppressSingleKeyShortcuts() {
+        IInputElement? focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        return focused is TextBox
+            or ComboBox
+            or ComboBoxItem
+            or NumericUpDown
+            or Slider
+            or Button
+            or CheckBox
+            or RadioButton
+            or ToggleButton
+            or MenuItem;
+    }
+
+    private void FocusSearch() {
+        if (!this.TreePane.IsVisible) {
+            this.TreeTab.IsChecked = true;
+        }
+        this.SearchBox.Focus();
+        this.SearchBox.SelectAll();
+    }
+
+    private void SelectAdjacentPage(int delta) {
+        if (!this.ViewModel.HasArchive || this.ViewModel.PageCount <= 0) {
+            return;
+        }
+        int current = this.ViewModel.SelectedPage?.PageIndex ?? 0;
+        int next = Math.Clamp(current + delta, 0, this.ViewModel.PageCount - 1);
+        if (this.ViewModel.GoToPage(next + 1)) {
+            if (this.PagesPane.IsVisible && this.ViewModel.SelectedPage is { } page) {
+                this.PageList.ScrollIntoView(page);
+            }
+            this.UpdatePageNumber();
+        }
+    }
+
+    private void AdjustPreviewZoom(int direction) {
+        if (this.ViewModel.Preview is not { } bitmap || this.ViewModel.IsBusy) {
+            return;
+        }
+        double current = this.GetCurrentPreviewZoomPercent(bitmap);
+        double factor = direction > 0 ? 1.1 : 1 / 1.1;
+        int next = (int)Math.Clamp(
+            Math.Round(current * factor),
+            MinPreviewZoomPercent,
+            MaxPreviewZoomPercent);
+        if (next == (int)Math.Round(current)) {
+            return;
+        }
+        this.SetCustomPreviewZoom(next);
+        this.UpdatePreviewSize();
+    }
+
+    private async Task UndoAsync() {
+        if (await this.ViewModel.UndoAsync()) {
+            this.RevealTreeNode(this.ViewModel.SelectedNode?.Path);
+        }
+    }
+
+    private async Task RedoAsync() {
+        if (await this.ViewModel.RedoAsync()) {
+            this.RevealTreeNode(this.ViewModel.SelectedNode?.Path);
+        }
+    }
+
+    private async Task SaveAsAsync() {
+        if (!this.ViewModel.HasArchive) {
+            return;
+        }
+        string? path = await this.PickSaveAsArchiveAsync();
+        if (path == null) {
+            return;
+        }
+        string extension = Path.GetExtension(path);
+        if (string.IsNullOrEmpty(extension)) {
+            path += ".djvu";
+        } else if (!extension.Equals(".djvu", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".djv", StringComparison.OrdinalIgnoreCase)) {
+            this.ViewModel.Status = Loc.T("Create.Validation.Extension");
+            return;
+        }
+        await this.ViewModel.SaveAsAsync(path);
+    }
+
+    private async Task DeleteSelectionAsync() {
+        var paths = new List<string>();
+        bool pagesScope = this._selectionScope == SelectionScope.Pages && this.PagesPane.IsVisible;
+        if (pagesScope) {
+            if (this.PageList.SelectedItems is System.Collections.IEnumerable selectedPages) {
+                foreach (object? item in selectedPages) {
+                    if (item is PageItemViewModel page) {
+                        paths.Add(page.Path);
+                    }
+                }
+            }
+            if (paths.Count == 0 && this.ViewModel.SelectedPage is { } selectedPage) {
+                paths.Add(selectedPage.Path);
+            }
+        } else {
+            if (this.ArchiveTree.SelectedItems is System.Collections.IEnumerable selectedNodes) {
+                foreach (object? item in selectedNodes) {
+                    if (item is ArchiveNodeViewModel node) {
+                        paths.Add(node.Path);
+                    }
+                }
+            }
+            if (paths.Count == 0 && this.ViewModel.SelectedNode is { } selected) {
+                paths.Add(selected.Path);
+            }
+        }
+        string[] ordered = paths
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(path => path.Count(character => character == '/'))
+            .ToArray();
+        var targets = new List<string>();
+        foreach (string path in ordered) {
+            if (!targets.Any(parent => path.StartsWith(parent + "/", StringComparison.Ordinal))) {
+                targets.Add(path);
+            }
+        }
+        if (targets.Count == 0) {
+            return;
+        }
+        string description = targets.Count == 1 ? targets[0] : string.Join(", ", targets);
+        bool confirmed = await new ConfirmWindow(
+            Loc.T("Dialogs.Delete.Title"),
+            Loc.F("Dialogs.Delete.Message", description))
+            .ShowDialog<bool>(this);
+        if (!confirmed) {
+            return;
+        }
+        foreach (string path in targets) {
+            await this.ViewModel.RemoveAsync(path, keepPages: false);
         }
     }
 
@@ -487,15 +813,16 @@ public partial class MainWindow : Window {
             return;
         }
         if (!int.TryParse(this.PageNumber.Text, out int pageNumber) || !this.ViewModel.GoToPage(pageNumber)) {
-            this.ViewModel.Status = this.ViewModel.PageCount == 0 ? "В архиве нет страниц."
-                : $"Введите номер страницы от 1 до {this.ViewModel.PageCount}.";
+            this.ViewModel.Status = this.ViewModel.PageCount == 0
+                ? Loc.T("Pages.GoToEmpty")
+                : Loc.F("Pages.GoToRange", this.ViewModel.PageCount);
             return;
         }
         if (this.PagesPane.IsVisible && this.ViewModel.SelectedPage is { } page) {
             this.PageList.ScrollIntoView(page);
         }
         this.UpdatePageNumber();
-        this.ViewModel.Status = $"Страница {pageNumber} из {this.ViewModel.PageCount}.";
+        this.ViewModel.Status = Loc.F("Pages.Status", pageNumber, this.ViewModel.PageCount);
     }
 
     private static StringComparer ArchivePathComparer => OperatingSystem.IsWindows()
@@ -520,13 +847,17 @@ public partial class MainWindow : Window {
     }
 
     private async void RecentArchive_Click(object? sender, RoutedEventArgs e) {
-        if (sender is Button { DataContext: string path } && !this.ViewModel.IsBusy) {
+        if (sender is Button { DataContext: string path }
+            && await this.PrepareForArchiveChangeAsync()) {
             await this.ViewModel.OpenAsync(path);
         }
     }
 
-    private async void CreateArchive_Click(object? sender, RoutedEventArgs e) =>
-        await this.ShowCreateWizardAsync(Array.Empty<string>());
+    private async void CreateArchive_Click(object? sender, RoutedEventArgs e) {
+        if (await this.PrepareForArchiveChangeAsync()) {
+            await this.ShowCreateWizardAsync(Array.Empty<string>());
+        }
+    }
 
     private void StartZone_DragOver(object? sender, DragEventArgs e) {
         var files = e.DataTransfer.TryGetFiles() ?? Array.Empty<IStorageItem>();
@@ -549,7 +880,7 @@ public partial class MainWindow : Window {
         } else if (IsImageImport(files) || IsSinglePdf(files)) {
             await this.ShowCreateWizardAsync(files.Select(GetLocalPath).ToArray());
         } else {
-            this.ViewModel.Status = "Перетащите один DjVu либо источники для нового архива.";
+            this.ViewModel.Status = Loc.T("Status.DragHint");
         }
     }
 
@@ -560,9 +891,13 @@ public partial class MainWindow : Window {
         || Path.GetExtension(path).Equals(".djv", StringComparison.OrdinalIgnoreCase);
 
     private async void OpenArchive_Click(object? sender, RoutedEventArgs e) {
+        await this.OpenArchiveAsync();
+    }
+
+    private async Task OpenArchiveAsync() {
         IReadOnlyList<IStorageFile> files = await this.StorageProvider.OpenFilePickerAsync(
             new FilePickerOpenOptions {
-                Title = "Открыть DjVu",
+                Title = Loc.T("Dialogs.Picker.OpenArchive"),
                 AllowMultiple = false,
                 FileTypeFilter = new[] {
                     new FilePickerFileType("DjVu") { Patterns = new[] { "*.djvu", "*.djv" } },
@@ -572,19 +907,22 @@ public partial class MainWindow : Window {
         if (files.Count == 0) {
             return;
         }
+        if (!await this.PrepareForArchiveChangeAsync()) {
+            return;
+        }
         await this.ViewModel.OpenAsync(GetLocalPath(files[0]));
     }
 
     private async void CreateFromFiles_Click(object? sender, RoutedEventArgs e) {
-        IReadOnlyList<string> sources = await this.PickFilesAsync("Выберите изображения");
-        if (sources.Count != 0) {
+        IReadOnlyList<string> sources = await this.PickFilesAsync(Loc.T("Dialogs.Picker.SelectImages"));
+        if (sources.Count != 0 && await this.PrepareForArchiveChangeAsync()) {
             await this.ShowCreateWizardAsync(sources);
         }
     }
 
     private async void CreateFromFolder_Click(object? sender, RoutedEventArgs e) {
-        string? folder = await this.PickFolderAsync("Выберите папку с изображениями");
-        if (folder != null) {
+        string? folder = await this.PickFolderAsync(Loc.T("Dialogs.Picker.SelectFolder"));
+        if (folder != null && await this.PrepareForArchiveChangeAsync()) {
             await this.ShowCreateWizardAsync(new[] { folder });
         }
     }
@@ -599,7 +937,7 @@ public partial class MainWindow : Window {
         using (result) {
             string? pdf = result.Sources.FirstOrDefault(IsPdf);
             if (pdf != null && result.Sources.Count + result.LogicalSources.Count != 1) {
-                this.ViewModel.Status = "PDF импортируется только как единственный источник.";
+                this.ViewModel.Status = Loc.T("Status.PdfSingle");
                 return;
             }
             bool created;
@@ -645,11 +983,10 @@ public partial class MainWindow : Window {
         return Dispatcher.UIThread.InvokeAsync(async () => {
             cancellationToken.ThrowIfCancellationRequested();
             var dialog = new ConfirmWindow(
-                "Не удалось прочитать изображение",
-                "Изображение повреждено или его формат не поддерживается.\n\n" + path
-                    + "\n\nПропустить файл и продолжить создание архива?",
-                yesText: "Пропустить файл",
-                cancelText: "Отменить создание");
+                Loc.T("Dialogs.SkipImage.Title"),
+                Loc.F("Dialogs.SkipImage.Message", path),
+                yesText: Loc.T("Dialogs.SkipImage.Yes"),
+                cancelText: Loc.T("Dialogs.SkipImage.Cancel"));
             using CancellationTokenRegistration registration = cancellationToken.Register(() =>
                 Dispatcher.UIThread.Post(() => {
                     if (dialog.IsVisible) {
@@ -684,11 +1021,17 @@ public partial class MainWindow : Window {
     }
 
     private async void Settings_Click(object? sender, RoutedEventArgs e) {
+        string previousLanguage = this._appSettings.Language;
         bool saved = await new SettingsWindow(this._appSettings).ShowDialog<bool>(this);
         if (saved) {
             App.ApplyTheme(this._appSettings.Theme);
+            if (!string.Equals(previousLanguage, this._appSettings.Language, StringComparison.OrdinalIgnoreCase)) {
+                LocalizationManager.SetLanguage(this._appSettings.Language);
+            }
             this.ViewModel.ApplySettings(this._appSettings);
             this.SaveSettingsSafe();
+        } else {
+            this._appSettings.Language = previousLanguage;
         }
     }
 
@@ -696,7 +1039,7 @@ public partial class MainWindow : Window {
         try {
             AppSettingsService.Save(this._appSettings);
         } catch (Exception exception) {
-            this.ViewModel.Status = "Не удалось сохранить настройки: " + exception.Message;
+            this.ViewModel.Status = Loc.F("Status.SettingsSaveFailed", exception.Message);
         }
     }
 
@@ -705,7 +1048,9 @@ public partial class MainWindow : Window {
     }
 
     private async void Refresh_Click(object? sender, RoutedEventArgs e) {
-        await this.ViewModel.RefreshAsync();
+        if (await this.PrepareForArchiveChangeAsync()) {
+            await this.ViewModel.RefreshAsync();
+        }
     }
 
     private async void Diagnostics_Click(object? sender, RoutedEventArgs e) {
@@ -719,17 +1064,16 @@ public partial class MainWindow : Window {
                 tessdata = exception.Message;
             }
             string tools = string.Join(Environment.NewLine,
-                report.Tools.Select(tool => $"{tool.Name}: {tool.Path ?? "не найден"}"));
-            text = $"SARAFF DjVuFolio: {ProductVersion.Current}\n"
-                + $"libdjvulibre: {(report.IsDjVuLibreAvailable ? report.DjVuLibreVersion ?? "доступна" : "не найдена")}\n"
-                + $"Native shim: {(report.IsShimAvailable ? $"ABI {report.ShimAbiVersion}" : "не найден")}\n"
-                + $"Модели OCR: {tessdata}\n\n{tools}\n\n"
-                + "Если не найдена библиотека или утилита, проверьте установку приложения и DjVuLibre. "
-                + "Для полной диагностики из терминала: dvfolio doctor.";
+                report.Tools.Select(tool => $"{tool.Name}: {tool.Path ?? Loc.T("Dialogs.Diagnostics.ToolMissing")}"));
+            text = $"{Loc.T("AppTitle")}: {ProductVersion.Current}\n"
+                + Loc.F("Dialogs.Diagnostics.Lib", report.IsDjVuLibreAvailable ? report.DjVuLibreVersion ?? Loc.T("Dialogs.Diagnostics.Available") : Loc.T("Dialogs.Diagnostics.NotFound")) + "\n"
+                + Loc.F("Dialogs.Diagnostics.Shim", report.IsShimAvailable ? Loc.F("Dialogs.Diagnostics.ShimFound", report.ShimAbiVersion) : Loc.T("Dialogs.Diagnostics.ShimMissing")) + "\n"
+                + Loc.F("Dialogs.Diagnostics.OcrModels", tessdata) + "\n\n" + tools + "\n\n"
+                + Loc.T("Dialogs.Diagnostics.Hint");
         } catch (Exception exception) {
-            text = "Не удалось проверить зависимости: " + exception.Message;
+            text = Loc.F("Dialogs.Diagnostics.Failed", exception.Message);
         }
-        var close = new Button { Content = "Закрыть", IsDefault = true, IsCancel = true };
+        var close = new Button { Content = Loc.T("Common.Close"), IsDefault = true, IsCancel = true };
         var panel = new DockPanel { Margin = new Thickness(16), LastChildFill = true };
         DockPanel.SetDock(close, Dock.Bottom);
         close.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
@@ -739,11 +1083,177 @@ public partial class MainWindow : Window {
             Content = new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
         });
         var dialog = new Window {
-            Title = "Диагностика", Width = 620, Height = 410, MinWidth = 360, MinHeight = 250,
+            Title = Loc.T("Dialogs.Diagnostics.Title"), Width = 620, Height = 410, MinWidth = 360, MinHeight = 250,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel,
         };
         close.Click += (_, _) => dialog.Close();
         await dialog.ShowDialog(this);
+    }
+
+    private async void About_Click(object? sender, RoutedEventArgs e) {
+        var close = new Button { Content = Loc.T("Common.Close"), IsDefault = true, IsCancel = true };
+        var panel = new DockPanel { Margin = new Thickness(16), LastChildFill = true };
+        DockPanel.SetDock(close, Dock.Bottom);
+        close.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        close.Margin = new Thickness(0, 12, 0, 0);
+        panel.Children.Add(close);
+        panel.Children.Add(new SelectableTextBlock {
+            Text = Loc.T("AppTitle") + "\n" + Loc.F("Version", ProductVersion.Current),
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+        });
+        var dialog = new Window {
+            Title = Loc.T("Menu.About"), Width = 380, SizeToContent = SizeToContent.Height,
+            MinWidth = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel,
+        };
+        close.Click += (_, _) => dialog.Close();
+        await dialog.ShowDialog(this);
+    }
+
+    private async void Save_Click(object? sender, RoutedEventArgs e) {
+        await this.ViewModel.SaveAsync();
+    }
+
+    private async void SaveAs_Click(object? sender, RoutedEventArgs e) {
+        await this.SaveAsAsync();
+    }
+
+    private async void Undo_Click(object? sender, RoutedEventArgs e) {
+        await this.UndoAsync();
+    }
+
+    private async void Redo_Click(object? sender, RoutedEventArgs e) {
+        await this.RedoAsync();
+    }
+
+    private void Find_Click(object? sender, RoutedEventArgs e) {
+        this.FocusSearch();
+    }
+
+    private void Exit_Click(object? sender, RoutedEventArgs e) {
+        this.Close();
+    }
+
+    private void ClearSearch_Click(object? sender, RoutedEventArgs e) {
+        this.ViewModel.ClearSearch();
+    }
+
+    private void ClearJournal_Click(object? sender, RoutedEventArgs e) {
+        this.ViewModel.ClearJournal();
+    }
+
+    private void ToggleQueuePause_Click(object? sender, RoutedEventArgs e) {
+        this.ViewModel.ToggleQueuePause();
+    }
+
+    private void RetryFailedJobs_Click(object? sender, RoutedEventArgs e) {
+        this.ViewModel.RetryFailedJobs();
+    }
+
+    private void RetrySelectedJob_Click(object? sender, RoutedEventArgs e) {
+        this.ViewModel.RetryJob(this.ViewModel.SelectedJob);
+    }
+
+    private void ToggleSelectedJobPause_Click(object? sender, RoutedEventArgs e) {
+        if (sender is Control { DataContext: JobItem job }) {
+            this.ViewModel.ToggleJobPause(job);
+        } else {
+            this.ViewModel.ToggleJobPause(this.ViewModel.SelectedJob);
+        }
+    }
+
+    private void CancelSelectedJob_Click(object? sender, RoutedEventArgs e) {
+        if (sender is Control { DataContext: JobItem job }) {
+            this.ViewModel.CancelJob(job);
+        } else {
+            this.ViewModel.CancelJob(this.ViewModel.SelectedJob);
+        }
+    }
+
+    private async void OpenJobResult_Click(object? sender, RoutedEventArgs e) {
+        string? path = this.ViewModel.SelectedJob?.OutputPath;
+        if (string.IsNullOrWhiteSpace(path)) {
+            return;
+        }
+        try {
+            if (Directory.Exists(path)) {
+                Process.Start(new ProcessStartInfo {
+                    FileName = path,
+                    UseShellExecute = true,
+                });
+            } else if (File.Exists(path)) {
+                Process.Start(new ProcessStartInfo {
+                    FileName = path,
+                    UseShellExecute = true,
+                });
+            }
+        } catch (Exception exception) {
+            this.ViewModel.Status = Loc.F("Status.Error", exception.Message);
+        }
+        await Task.CompletedTask;
+    }
+
+    private async void ExportJobsReport_Click(object? sender, RoutedEventArgs e) {
+        IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
+            new FilePickerSaveOptions {
+                Title = Loc.T("Jobs.ExportReport"),
+                SuggestedFileName = "jobs-report.txt",
+                DefaultExtension = "txt",
+                FileTypeChoices = new[] {
+                    new FilePickerFileType("Text") { Patterns = new[] { "*.txt" } },
+                },
+            });
+        if (file == null) {
+            return;
+        }
+        try {
+            File.WriteAllText(file.Path.LocalPath, this.ViewModel.BuildJobsReport());
+            this.ViewModel.Status = Loc.F("Status.Saved", file.Path.LocalPath);
+        } catch (Exception exception) {
+            this.ViewModel.Status = Loc.F("Status.Error", exception.Message);
+        }
+    }
+
+    private async void CliCommand_Click(object? sender, RoutedEventArgs e) {
+        await this.ShowCliCommandAsync(this.ViewModel.SelectedNode);
+    }
+
+    private async void CopyCliNode_Click(object? sender, RoutedEventArgs e) {
+        await this.ShowCliCommandAsync(this.CurrentContextNode() ?? this.ViewModel.SelectedNode);
+    }
+
+    private async Task ShowCliCommandAsync(ArchiveNodeViewModel? node) {
+        if (!this.ViewModel.HasArchive) {
+            this.ViewModel.Status = Loc.T("Cli.Kind.None");
+            return;
+        }
+        if (this.ViewModel.IsDirty && !await this.ViewModel.SaveAsync()) {
+            return;
+        }
+        var window = new CliCommandWindow(
+            this.ViewModel.ArchivePath,
+            node?.Path,
+            node?.IsFolder == true,
+            this._appSettings);
+        await window.ShowDialog(this);
+    }
+
+    private void OpenJobs_Click(object? sender, RoutedEventArgs e) {
+        if (this._jobsWindow != null) {
+            this._jobsWindow.Activate();
+            return;
+        }
+        var window = new JobsWindow(this.ViewModel);
+        this._jobsWindow = window;
+        window.Closed += (_, _) => {
+            if (ReferenceEquals(this._jobsWindow, window)) {
+                this._jobsWindow = null;
+            }
+        };
+        window.Show(this);
+    }
+
+    private void DeleteSelectionMenuItem_Click(object? sender, RoutedEventArgs e) {
+        _ = this.DeleteSelectionAsync();
     }
 
     private void ArchiveTree_PointerPressed(object? sender, PointerPressedEventArgs e) {
@@ -1082,6 +1592,7 @@ public partial class MainWindow : Window {
         this.OcrNodeMenuItem.IsEnabled = hasNode;
         this.ExportPdfNodeMenuItem.IsEnabled = hasNode;
         this.ExportTiffNodeMenuItem.IsEnabled = hasNode;
+        this.CopyCliNodeMenuItem.IsEnabled = hasNode;
     }
 
     private async void NewFolder_Click(object? sender, RoutedEventArgs e) {
@@ -1104,9 +1615,9 @@ public partial class MainWindow : Window {
         }
         string archivePath = this.ViewModel.ArchivePath;
         TextPromptResult? result = await new TextPromptWindow(
-            "Новая папка",
-            "Имя папки:",
-            "new-folder").ShowDialog<TextPromptResult?>(this);
+            Loc.T("Dialogs.NewFolder.Title"),
+            Loc.T("Dialogs.NewFolder.Prompt"),
+            Loc.T("Dialogs.NewFolder.Default")).ShowDialog<TextPromptResult?>(this);
         if (result == null) {
             return;
         }
@@ -1232,8 +1743,8 @@ public partial class MainWindow : Window {
             return;
         }
         TextPromptResult? result = await new TextPromptWindow(
-            "Переименование",
-            "Новое имя:",
+            Loc.T("Dialogs.Rename.Title"),
+            Loc.T("Dialogs.Rename.Prompt"),
             node.Name).ShowDialog<TextPromptResult?>(this);
         if (result != null && this.IsCurrentTreeNode(node)) {
             await this.ViewModel.RenameAsync(node.Path, result.Value);
@@ -1261,7 +1772,7 @@ public partial class MainWindow : Window {
             if (options == null) {
                 return;
             }
-            string? folder = await this.PickFolderAsync("Куда извлечь страницы");
+            string? folder = await this.PickFolderAsync(Loc.T("Dialogs.Picker.ExtractFolder"));
             if (folder == null || (node != null && !this.IsCurrentTreeNode(node))) {
                 return;
             }
@@ -1278,7 +1789,7 @@ public partial class MainWindow : Window {
                     archivePath,
                     overwrite));
         } catch (Exception exception) {
-            this.ViewModel.Status = "Ошибка: " + exception.Message;
+            this.ViewModel.Status = Loc.F("Status.Error", exception.Message);
         }
     }
 
@@ -1295,13 +1806,11 @@ public partial class MainWindow : Window {
             string initial = Path.GetFileName(conflict.RelativeOutputPath);
             string originalExtension = Path.GetExtension(initial);
             string fullDirectory = Path.GetDirectoryName(conflict.FullOutputPath) ?? "";
-            string message = (conflict.IsSourceArchive
-                    ? "Имя извлекаемого файла совпадает с исходным архивом:\n"
-                    : "Файл с таким именем уже существует:\n")
-                + conflict.FullOutputPath
-                + "\n\nВведите другое имя или выберите действие:";
+            string message = conflict.IsSourceArchive
+                ? Loc.F("Dialogs.Conflict.SourceMessage", conflict.FullOutputPath)
+                : Loc.F("Dialogs.Conflict.ExistsMessage", conflict.FullOutputPath);
             var dialog = new ExtractionConflictWindow(
-                conflict.IsSourceArchive ? "Конфликт с исходным архивом" : "Файл уже существует",
+                conflict.IsSourceArchive ? Loc.T("Dialogs.Conflict.SourceArchive") : Loc.T("Dialogs.Conflict.Exists"),
                 message,
                 initial,
                 allowOverwrite: !conflict.IsSourceArchive,
@@ -1353,20 +1862,20 @@ public partial class MainWindow : Window {
         bool overwrite) {
 
         if (value.IndexOf('/') >= 0 || value.IndexOf('\\') >= 0) {
-            return "Укажите только имя файла без пути.";
+            return Loc.T("Dialogs.Conflict.OnlyName");
         }
         string candidate = NormalizeExtractionFileName(value, originalExtension);
         string sanitized = ArchivePathSanitizer.SanitizeSegment(candidate);
         if (!string.Equals(sanitized, candidate, StringComparison.Ordinal)) {
-            return "Имя содержит недопустимые символы или зарезервированное имя.";
+            return Loc.T("Dialogs.Conflict.InvalidName");
         }
         string fullPath = Path.GetFullPath(Path.Combine(directory, candidate));
         if (!string.IsNullOrEmpty(archivePath)
             && ArchivePathSanitizer.AreSamePath(fullPath, archivePath)) {
-            return "Это имя совпадает с исходным архивом. Введите другое имя.";
+            return Loc.T("Dialogs.Conflict.MatchesArchive");
         }
         if (!overwrite && File.Exists(fullPath)) {
-            return "Файл с таким именем уже существует. Введите другое имя.";
+            return Loc.T("Dialogs.Conflict.FileExists");
         }
         return null;
     }
@@ -1377,9 +1886,9 @@ public partial class MainWindow : Window {
             return;
         }
         string message = keepPages
-            ? "Удалить папку '" + node.Name + "', сохранив страницы?"
-            : "Удалить '" + node.Name + "' и связанные страницы?";
-        bool confirmed = await new ConfirmWindow("Удаление", message)
+            ? Loc.F("Dialogs.DeleteKeep.Message", node.Name)
+            : Loc.F("Dialogs.Delete.Message", node.Name);
+        bool confirmed = await new ConfirmWindow(Loc.T("Dialogs.Delete.Title"), message)
             .ShowDialog<bool>(this);
         if (confirmed && this.IsCurrentTreeNode(node)) {
             await this.ViewModel.RemoveAsync(node.Path, keepPages);
@@ -1391,7 +1900,7 @@ public partial class MainWindow : Window {
     private static string? TargetFolder(ArchiveNodeViewModel? node) => node?.IsFolder == true ? node.Path : node?.Node.Parent?.Path;
 
     private static string FormatDestination(string? path) => string.IsNullOrEmpty(path)
-        ? "Добавить в: корень архива" : "Добавить в: Архив / " + path.Replace("/", " / ");
+        ? Loc.T("Dialogs.Destination.Root") : Loc.F("Dialogs.Destination.Path", path.Replace("/", " / "));
 
     private void UpdateDestination() {
         string label = this._dropDestination ?? FormatDestination(this.SelectedTargetFolder());
@@ -1401,11 +1910,17 @@ public partial class MainWindow : Window {
 
     private static string? DescribeScope(ArchiveNodeViewModel? node) => node switch {
         null => null,
-        { IsFolder: true } => $"Папка «{node.Path}» · страниц: {CountPages(node)}",
-        _ => $"Страница {node.PageIndex + 1} · {node.Name}",
+        { IsFolder: true } => Loc.F("Dialogs.Scope.Folder", node.Path, CountPages(node)),
+        _ => Loc.F("Dialogs.Scope.Page", node.PageIndex + 1, node.Name),
     };
 
-    private static int CountPages(ArchiveNodeViewModel node) => node.IsFolder ? node.Children.Sum(CountPages) : 1;
+    private static int CountPages(ArchiveNodeViewModel node) => node.Node switch {
+        ArchiveFolder folder => CountFolderPages(folder),
+        _ => 1,
+    };
+
+    private static int CountFolderPages(ArchiveFolder folder) => folder.Children.Sum(
+        child => child is ArchiveFolder nested ? CountFolderPages(nested) : 1);
 
     private ArchiveNodeViewModel? CurrentContextNode() {
         ArchiveNodeViewModel? node = this._contextNode;
@@ -1442,7 +1957,7 @@ public partial class MainWindow : Window {
         if (contextNode != null && !this.IsCurrentTreeNode(contextNode)) {
             return;
         }
-        IReadOnlyList<string> sources = await this.PickFilesAsync("Добавить изображения · " + FormatDestination(folderPath));
+        IReadOnlyList<string> sources = await this.PickFilesAsync(Loc.F("Dialogs.Picker.AddImagesTitle", FormatDestination(folderPath)));
         if (sources.Count != 0
             && (contextNode == null || this.IsCurrentTreeNode(contextNode))) {
             await this.ViewModel.AddToFolderAsync(sources, folderPath);
@@ -1456,7 +1971,7 @@ public partial class MainWindow : Window {
         if (contextNode != null && !this.IsCurrentTreeNode(contextNode)) {
             return;
         }
-        string? folder = await this.PickFolderAsync("Добавить папку · " + FormatDestination(folderPath));
+        string? folder = await this.PickFolderAsync(Loc.F("Dialogs.Picker.AddFolderTitle", FormatDestination(folderPath)));
         if (folder != null
             && (contextNode == null || this.IsCurrentTreeNode(contextNode))) {
             await this.ViewModel.AddToFolderAsync(new[] { folder }, folderPath);
@@ -1470,7 +1985,7 @@ public partial class MainWindow : Window {
         if (contextNode != null && !this.IsCurrentTreeNode(contextNode)) {
             return;
         }
-        string? pdf = await this.PickPdfAsync("Добавить PDF · " + FormatDestination(folderPath));
+        string? pdf = await this.PickPdfAsync(Loc.F("Dialogs.Picker.AddPdfTitle", FormatDestination(folderPath)));
         if (pdf != null
             && (contextNode == null || this.IsCurrentTreeNode(contextNode))) {
             await this.ViewModel.AddPdfAsync(pdf, folderPath);
@@ -1480,7 +1995,7 @@ public partial class MainWindow : Window {
     private async Task RunOcrAsync(ArchiveNodeViewModel? targetNode) {
 
         if (!this.ViewModel.HasArchive) {
-            this.ViewModel.Status = "Сначала откройте архив.";
+            this.ViewModel.Status = Loc.T("Status.OpenFirst");
             return;
         }
         if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
@@ -1511,7 +2026,7 @@ public partial class MainWindow : Window {
     private async Task RunExportPdfAsync(ArchiveNodeViewModel? targetNode) {
 
         if (!this.ViewModel.HasArchive) {
-            this.ViewModel.Status = "Сначала откройте архив.";
+            this.ViewModel.Status = Loc.T("Status.OpenFirst");
             return;
         }
         if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
@@ -1525,7 +2040,7 @@ public partial class MainWindow : Window {
         }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
-                Title = "Экспорт в PDF",
+                Title = Loc.T("Dialogs.Picker.ExportPdf"),
                 SuggestedFileName = "export.pdf",
                 DefaultExtension = "pdf",
                 FileTypeChoices = new[] {
@@ -1547,7 +2062,7 @@ public partial class MainWindow : Window {
     private async Task RunExportTiffAsync(ArchiveNodeViewModel? targetNode) {
 
         if (!this.ViewModel.HasArchive) {
-            this.ViewModel.Status = "Сначала откройте архив.";
+            this.ViewModel.Status = Loc.T("Status.OpenFirst");
             return;
         }
         if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
@@ -1561,7 +2076,7 @@ public partial class MainWindow : Window {
         }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
-                Title = "Экспорт в многостраничный TIFF",
+                Title = Loc.T("Dialogs.Picker.ExportTiff"),
                 SuggestedFileName = "export.tif",
                 DefaultExtension = "tif",
                 FileTypeChoices = new[] {
@@ -1603,7 +2118,7 @@ public partial class MainWindow : Window {
                 Title = title,
                 AllowMultiple = true,
                 FileTypeFilter = new[] {
-                    new FilePickerFileType("Изображения") { Patterns = new[] { "*.tif", "*.tiff", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif" } },
+                    new FilePickerFileType(Loc.T("Dialogs.Picker.ImageFilter")) { Patterns = new[] { "*.tif", "*.tiff", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif" } },
                     FilePickerFileTypes.All,
                 },
             });
@@ -1622,8 +2137,24 @@ public partial class MainWindow : Window {
     private async Task<string?> PickSaveArchiveAsync() {
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
-                Title = "Сохранить DjVu",
+                Title = Loc.T("Dialogs.Picker.SaveDjVu"),
                 SuggestedFileName = "archive.djvu",
+                DefaultExtension = "djvu",
+                FileTypeChoices = new[] {
+                    new FilePickerFileType("DjVu") { Patterns = new[] { "*.djvu" } },
+                },
+            });
+        return file == null ? null : GetLocalPath(file);
+    }
+
+    private async Task<string?> PickSaveAsArchiveAsync() {
+        string suggested = string.IsNullOrWhiteSpace(this.ViewModel.ArchivePath)
+            ? "archive.djvu"
+            : Path.GetFileName(this.ViewModel.ArchivePath);
+        IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
+            new FilePickerSaveOptions {
+                Title = Loc.T("Dialogs.Picker.SaveAsDjVu"),
+                SuggestedFileName = suggested,
                 DefaultExtension = "djvu",
                 FileTypeChoices = new[] {
                     new FilePickerFileType("DjVu") { Patterns = new[] { "*.djvu" } },

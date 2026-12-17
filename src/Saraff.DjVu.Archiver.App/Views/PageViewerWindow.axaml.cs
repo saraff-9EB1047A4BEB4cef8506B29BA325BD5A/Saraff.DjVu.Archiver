@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
 
 namespace Saraff.DjVu.Archiver.App.Views;
@@ -63,7 +64,7 @@ public partial class PageViewerWindow : Window {
         int count = this._viewModel.PageCount;
         int index = this._viewModel.SelectedPage is { } page ? page.PageIndex : -1;
         this.PageCounter.Text = count <= 0
-            ? "Нет страниц"
+            ? Loc.T("Viewer.NoPages")
             : index >= 0
                 ? $"{index + 1} / {count}"
                 : $"— / {count}";
@@ -91,7 +92,7 @@ public partial class PageViewerWindow : Window {
         if (width <= 0 || height <= 0) {
             this.ViewerImage.Width = double.NaN;
             this.ViewerImage.Height = double.NaN;
-            this.ZoomText.Text = "По размеру";
+            this.ZoomText.Text = Loc.T("Viewer.Fit");
             return;
         }
         double ratio = (double)bitmap.PixelSize.Width / bitmap.PixelSize.Height;
@@ -102,7 +103,7 @@ public partial class PageViewerWindow : Window {
         }
         this.ViewerImage.Width = width;
         this.ViewerImage.Height = height;
-        this.ZoomText.Text = "По размеру";
+        this.ZoomText.Text = Loc.T("Viewer.Fit");
     }
 
     private double GetCurrentZoomPercent(Bitmap bitmap) {

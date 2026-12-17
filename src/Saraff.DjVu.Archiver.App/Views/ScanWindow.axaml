@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.ScanWindow"
         x:CompileBindings="False"
-        Title="Сканирование"
+        Title="{DynamicResource Loc_Scan_Title}"
         Width="560"
         Height="520"
         MinWidth="520"
@@ -11,7 +11,7 @@
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="Auto,*,Auto" Margin="16">
     <StackPanel Grid.Row="0" Spacing="10">
-      <TextBlock Text="Сканер" FontWeight="SemiBold" />
+      <TextBlock Text="{DynamicResource Loc_Scan_Scanner}" FontWeight="SemiBold" />
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
         <ComboBox ItemsSource="{Binding Devices}"
                   SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
@@ -22,23 +22,23 @@
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <Button Grid.Column="1" Content="Обновить" Click="Refresh_Click" IsEnabled="{Binding !IsBusy}" />
+        <Button Grid.Column="1" Content="{DynamicResource Loc_Common_Refresh}" Click="Refresh_Click" IsEnabled="{Binding !IsBusy}" />
       </Grid>
 
       <Grid ColumnDefinitions="Auto,140,Auto,*" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="6">
-        <TextBlock Text="DPI" VerticalAlignment="Center" />
+        <TextBlock Text="{DynamicResource Loc_Scan_Dpi}" VerticalAlignment="Center" />
         <ComboBox Grid.Column="1"
                   HorizontalAlignment="Stretch"
                   ItemsSource="{Binding SupportedDpis}"
                   SelectedItem="{Binding Dpi, Mode=TwoWay}"
                   IsEnabled="{Binding IsDpiEnabled}" />
-        <TextBlock Grid.Column="2" Text="Режим" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Text="{DynamicResource Loc_Scan_Mode}" VerticalAlignment="Center" />
         <ComboBox Grid.Column="3"
                   HorizontalAlignment="Stretch"
                   ItemsSource="{Binding SupportedPixelTypes}"
                   SelectedItem="{Binding PixelType, Mode=TwoWay}"
                   IsEnabled="{Binding IsPixelTypeEnabled}" />
-        <TextBlock Grid.Row="1" Text="Макс. страниц" VerticalAlignment="Center" />
+        <TextBlock Grid.Row="1" Text="{DynamicResource Loc_Scan_MaxPages}" VerticalAlignment="Center" />
         <NumericUpDown Grid.Row="1" Grid.Column="1"
                        HorizontalAlignment="Stretch"
                        Minimum="0"
@@ -48,7 +48,7 @@
                        IsEnabled="{Binding IsMaxPagesEnabled}" />
       </Grid>
       <WrapPanel Orientation="Horizontal">
-        <CheckBox Content="Показывать UI"
+        <CheckBox Content="{DynamicResource Loc_Scan_ShowUi}"
                   Margin="0,0,16,0"
                   IsChecked="{Binding ShowUi, Mode=TwoWay}"
                   IsEnabled="{Binding IsShowUiEnabled}" />
@@ -66,7 +66,7 @@
       <StackPanel Spacing="6">
         <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
         <ProgressBar IsIndeterminate="{Binding IsBusy}" Height="4" />
-        <TextBlock Text="На Windows используется TwainAux при наличии host, иначе TwainX. На Linux доступен TwainX. Поддерживаются TIFF, PNG, JPEG, BMP."
+        <TextBlock Text="{DynamicResource Loc_Scan_Note}"
                    Foreground="{DynamicResource FolioSecondaryTextBrush}"
                    FontSize="11"
                    TextWrapping="Wrap" />
@@ -74,10 +74,10 @@
     </Border>
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button x:Name="ScanCaptureButton" Content="Сканировать" Click="ScanCapture_Click" IsVisible="False" />
-      <Button x:Name="ScanNewButton" Content="Сканировать в новый архив..." Click="ScanNew_Click" />
-      <Button x:Name="ScanAddButton" Content="Добавить в текущий" Click="ScanAdd_Click" />
-      <Button Content="Отмена" Click="Cancel_Click" />
+      <Button x:Name="ScanCaptureButton" Content="{DynamicResource Loc_Scan_Scan}" Click="ScanCapture_Click" IsVisible="False" />
+      <Button x:Name="ScanNewButton" Content="{DynamicResource Loc_Scan_ScanNew}" Click="ScanNew_Click" />
+      <Button x:Name="ScanAddButton" Content="{DynamicResource Loc_Scan_ScanAdd}" Click="ScanAdd_Click" />
+      <Button Content="{DynamicResource Loc_Common_Cancel}" Click="Cancel_Click" />
     </StackPanel>
   </Grid>
 </Window>

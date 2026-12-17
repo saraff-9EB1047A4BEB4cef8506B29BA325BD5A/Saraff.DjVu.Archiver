@@ -3,7 +3,7 @@
         xmlns:vm="using:Saraff.DjVu.Archiver.App.ViewModels"
         x:Class="Saraff.DjVu.Archiver.App.Views.MainWindow"
         x:CompileBindings="False"
-        Title="SARAFF DjVuFolio"
+        Title="{DynamicResource Loc_AppTitle}"
         Icon="avares://DjVuFolio/Assets/DjVuFolio.ico"
         Width="1360"
         Height="860"
@@ -87,80 +87,144 @@
       <Setter Property="BorderThickness" Value="1" />
     </Style>
   </Window.Styles>
-  <Grid RowDefinitions="Auto,*,Auto">
-    <Border Grid.Row="0" Padding="12,6" Background="{DynamicResource FolioSurfaceBrush}" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,0,1"
-            IsEnabled="{Binding !IsBusy}">
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <Menu Grid.Row="0">
+      <MenuItem Header="{DynamicResource Loc_Menu_File}">
+        <MenuItem Header="{DynamicResource Loc_Menu_New}" InputGesture="Ctrl+N" Click="CreateArchive_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Open}" InputGesture="Ctrl+O" Click="OpenArchive_Click" />
+        <Separator />
+        <MenuItem Header="{DynamicResource Loc_Menu_Save}" InputGesture="Ctrl+S" Click="Save_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_SaveAs}" InputGesture="Ctrl+Shift+S" Click="SaveAs_Click" />
+        <Separator />
+        <MenuItem Header="{DynamicResource Loc_Toolbar_CliCommand}" Click="CliCommand_Click" />
+        <Separator />
+        <MenuItem Header="{DynamicResource Loc_Menu_Exit}" Click="Exit_Click" />
+      </MenuItem>
+      <MenuItem Header="{DynamicResource Loc_Menu_Edit}">
+        <MenuItem Header="{DynamicResource Loc_Menu_Undo}" InputGesture="Ctrl+Z" Click="Undo_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Redo}" InputGesture="Ctrl+Y" Click="Redo_Click" />
+        <Separator />
+        <MenuItem Header="{DynamicResource Loc_Menu_Find}" InputGesture="Ctrl+F" Click="Find_Click" />
+      </MenuItem>
+      <MenuItem Header="{DynamicResource Loc_Menu_Archive}">
+        <MenuItem Header="{DynamicResource Loc_Menu_AddFiles}" InputGesture="Insert" Click="AddFiles_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_AddFolder}" Click="AddFolder_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_AddPdf}" Click="AddPdf_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Scan}" Click="Scan_Click" />
+        <Separator />
+        <MenuItem Header="{DynamicResource Loc_Menu_Test}" InputGesture="F5" Click="Test_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Refresh}" Click="Refresh_Click" />
+        <Separator />
+        <MenuItem Header="{DynamicResource Loc_Menu_Jobs}" Click="OpenJobs_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Settings}" Click="Settings_Click" />
+      </MenuItem>
+      <MenuItem Header="{DynamicResource Loc_Menu_Pages}">
+        <MenuItem Header="{DynamicResource Loc_Menu_Extract}" InputGesture="Ctrl+E" Click="Extract_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Delete}" InputGesture="Delete" Click="DeleteSelectionMenuItem_Click" />
+        <Separator />
+        <MenuItem Header="{DynamicResource Loc_Menu_Ocr}" Click="Ocr_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_ExportPdf}" Click="ExportPdf_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_ExportTiff}" Click="ExportTiff_Click" />
+      </MenuItem>
+      <MenuItem Header="{DynamicResource Loc_Menu_View}">
+        <MenuItem Header="{DynamicResource Loc_Menu_Fullscreen}" InputGesture="F11" Click="Fullscreen_Click" />
+      </MenuItem>
+      <MenuItem Header="{DynamicResource Loc_Menu_Help}">
+        <MenuItem Header="{DynamicResource Loc_Menu_Diagnostics}" Click="Diagnostics_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_About}" Click="About_Click" />
+      </MenuItem>
+    </Menu>
+
+    <Border Grid.Row="1" Padding="12,6" Background="{DynamicResource FolioSurfaceBrush}" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto">
       <StackPanel Orientation="Horizontal" Spacing="4">
         <Button Theme="{StaticResource ToolbarButtonTheme}" Classes.toolbarPrimary="{Binding !HasArchive}"
-                AutomationProperties.Name="Открыть" Click="OpenArchive_Click">
+                AutomationProperties.Name="{DynamicResource Loc_Toolbar_Open}" ToolTip.Tip="{DynamicResource Loc_Toolbar_Open}" Click="OpenArchive_Click">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <Path Classes="toolbarGlyph" Data="M 2,13.8 V 5.2 Q 2,4.2 3,4.2 H 6.2 L 7.8,5.8 H 14 Q 15,5.8 15,6.8 V 8 M 2.2,14.2 L 4.2,8 H 16 L 14,14.2 Z" />
-            <TextBlock Text="Открыть" VerticalAlignment="Center" />
+            <TextBlock Text="{DynamicResource Loc_Toolbar_Open}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
-        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Создать архив">
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="{DynamicResource Loc_Toolbar_Create}" ToolTip.Tip="{DynamicResource Loc_Toolbar_Create}">
           <Button.Flyout>
             <MenuFlyout>
-              <MenuItem Header="Новый архив…" Click="CreateArchive_Click" />
-              <MenuItem Header="Из файлов…" Click="CreateFromFiles_Click" />
-              <MenuItem Header="Из папки…" Click="CreateFromFolder_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_NewArchive}" Click="CreateArchive_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_FromFiles}" Click="CreateFromFiles_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_FromFolder}" Click="CreateFromFolder_Click" />
             </MenuFlyout>
           </Button.Flyout>
           <StackPanel Orientation="Horizontal" Spacing="7">
             <Path Classes="toolbarGlyph" Data="M 10,2.2 H 4 Q 3.2,2.2 3.2,3 V 15 Q 3.2,15.8 4,15.8 H 14 Q 14.8,15.8 14.8,15 V 7 Z M 10,2.2 V 7 H 14.8 M 6.6,11.3 H 11.4 M 9,8.9 V 13.7" />
-            <TextBlock Text="Создать" VerticalAlignment="Center" />
+            <TextBlock Text="{DynamicResource Loc_Toolbar_Create}" VerticalAlignment="Center" />
             <Path Classes="toolbarGlyph chevron" />
           </StackPanel>
         </Button>
+        <Button x:Name="SaveButton" Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="{DynamicResource Loc_Toolbar_Save}"
+                ToolTip.Tip="{DynamicResource Loc_Toolbar_SaveTip}" Click="Save_Click" IsEnabled="{Binding IsDirty}">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Path Classes="toolbarGlyph" Data="M 3,2.5 H 12.5 L 15.5,5.5 V 15.5 H 3 Z M 5.5,2.5 V 7 H 11.5 V 2.5 M 5.5,15.5 V 10.5 H 12.5 V 15.5" />
+            <TextBlock Text="{DynamicResource Loc_Toolbar_Save}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="UndoButton" Theme="{StaticResource ToolbarButtonTheme}" Classes="toolbarUtility" AutomationProperties.Name="{DynamicResource Loc_Toolbar_Undo}"
+                ToolTip.Tip="{DynamicResource Loc_Toolbar_UndoTip}" Click="Undo_Click" IsEnabled="{Binding CanUndo}">
+          <Path Classes="toolbarGlyph" Data="M 6.5,4.5 L 2.5,8 L 6.5,11.5 M 3,8 H 9.5 A 4.5,4.5 0 0 1 14,12.5 V 13.5" />
+        </Button>
+        <Button x:Name="RedoButton" Theme="{StaticResource ToolbarButtonTheme}" Classes="toolbarUtility" AutomationProperties.Name="{DynamicResource Loc_Toolbar_Redo}"
+                ToolTip.Tip="{DynamicResource Loc_Toolbar_RedoTip}" Click="Redo_Click" IsEnabled="{Binding CanRedo}">
+          <Path Classes="toolbarGlyph" Data="M 11.5,4.5 L 15.5,8 L 11.5,11.5 M 15,8 H 8.5 A 4.5,4.5 0 0 0 4,12.5 V 13.5" />
+        </Button>
         <Border Width="1" Height="22" Margin="6,0" Background="{DynamicResource FolioDividerBrush}" />
-        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Добавить"
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="{DynamicResource Loc_Toolbar_Add}"
+                ToolTip.Tip="{DynamicResource Loc_Toolbar_Add}"
                 IsEnabled="{Binding HasArchive}">
           <Button.Flyout>
             <MenuFlyout>
-              <MenuItem Header="Файлы…" Click="AddFiles_Click" />
-              <MenuItem Header="Папку…" Click="AddFolder_Click" />
-              <MenuItem Header="PDF…" Click="AddPdf_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_AddFiles}" Click="AddFiles_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_AddFolder}" Click="AddFolder_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_AddPdf}" Click="AddPdf_Click" />
             </MenuFlyout>
           </Button.Flyout>
           <StackPanel Orientation="Horizontal" Spacing="7">
             <Path Classes="toolbarGlyph" Data="M 2.3,9 A 6.7,6.7 0 1 1 15.7,9 A 6.7,6.7 0 1 1 2.3,9 Z M 6,9 H 12 M 9,6 V 12" />
-            <TextBlock Text="Добавить" VerticalAlignment="Center" />
+            <TextBlock Text="{DynamicResource Loc_Toolbar_Add}" VerticalAlignment="Center" />
             <Path Classes="toolbarGlyph chevron" />
           </StackPanel>
         </Button>
-        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Сканировать" Click="Scan_Click">
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="{DynamicResource Loc_Toolbar_Scan}" ToolTip.Tip="{DynamicResource Loc_Toolbar_Scan}" Click="Scan_Click">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <Path Classes="toolbarGlyph" Data="M 2.2,6 V 2.5 H 5.8 M 12.2,2.5 H 15.8 V 6 M 15.8,12 V 15.5 H 12.2 M 5.8,15.5 H 2.2 V 12 M 2.2,9 H 15.8" />
-            <TextBlock Text="Сканировать" VerticalAlignment="Center" />
+            <TextBlock Text="{DynamicResource Loc_Toolbar_Scan}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
-        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="Извлечь"
-                Click="Extract_Click" IsEnabled="{Binding HasArchive}">
+        <Button Theme="{StaticResource ToolbarButtonTheme}" AutomationProperties.Name="{DynamicResource Loc_Toolbar_Extract}"
+                ToolTip.Tip="{DynamicResource Loc_Toolbar_Extract}" Click="Extract_Click" IsEnabled="{Binding HasArchive}">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <Path Classes="toolbarGlyph" Data="M 9,2.2 V 11 M 5.5,7.5 L 9,11 L 12.5,7.5 M 2.2,11.6 V 15.8 H 15.8 V 11.6" />
-            <TextBlock Text="Извлечь" VerticalAlignment="Center" />
+            <TextBlock Text="{DynamicResource Loc_Toolbar_Extract}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
         <Button Theme="{StaticResource ToolbarButtonTheme}" Classes="toolbarUtility"
-                AutomationProperties.Name="Дополнительные команды" ToolTip.Tip="Дополнительные команды">
+                AutomationProperties.Name="{DynamicResource Loc_Toolbar_More}" ToolTip.Tip="{DynamicResource Loc_Toolbar_More}">
           <Button.Flyout>
             <MenuFlyout>
-              <MenuItem x:Name="OcrMenuItem" Header="Распознать текст (OCR)…" Click="Ocr_Click" />
-              <MenuItem x:Name="PdfMenuItem" Header="Экспорт в PDF…" Click="ExportPdf_Click" />
-              <MenuItem x:Name="TiffMenuItem" Header="Экспорт в многостраничный TIFF…" Click="ExportTiff_Click" />
+              <MenuItem x:Name="OcrMenuItem" Header="{DynamicResource Loc_Toolbar_Ocr}" Click="Ocr_Click" />
+              <MenuItem x:Name="PdfMenuItem" Header="{DynamicResource Loc_Toolbar_ExportPdf}" Click="ExportPdf_Click" />
+              <MenuItem x:Name="TiffMenuItem" Header="{DynamicResource Loc_Toolbar_ExportTiff}" Click="ExportTiff_Click" />
               <Separator />
-              <MenuItem x:Name="TestMenuItem" Header="Проверить архив" Click="Test_Click" />
-              <MenuItem x:Name="RefreshMenuItem" Header="Обновить архив" Click="Refresh_Click" />
-              <MenuItem Header="Диагностика…" Click="Diagnostics_Click" />
+              <MenuItem x:Name="TestMenuItem" Header="{DynamicResource Loc_Toolbar_Test}" Click="Test_Click" />
+              <MenuItem x:Name="RefreshMenuItem" Header="{DynamicResource Loc_Toolbar_Refresh}" Click="Refresh_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_Queue}" Click="OpenJobs_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_CliCommand}" Click="CliCommand_Click" />
+              <MenuItem Header="{DynamicResource Loc_Toolbar_Diagnostics}" Click="Diagnostics_Click" />
             </MenuFlyout>
           </Button.Flyout>
           <Path Classes="toolbarGlyph" Data="M 3.4,9 H 3.9 M 8.75,9 H 9.25 M 14.1,9 H 14.6" StrokeThickness="2.25" />
         </Button>
         <Button Theme="{StaticResource ToolbarButtonTheme}" Classes="toolbarUtility"
-                AutomationProperties.Name="Настройки" ToolTip.Tip="Настройки" Click="Settings_Click">
+                AutomationProperties.Name="{DynamicResource Loc_Toolbar_Settings}" ToolTip.Tip="{DynamicResource Loc_Toolbar_Settings}" Click="Settings_Click">
           <Path Classes="toolbarGlyph"
                 Data="M 7.9,2 H 10.1 L 10.5,4 L 12,4.9 L 13.9,4.2 L 15,6.1 L 13.5,7.5 V 9.3 L 15,10.7 L 13.9,12.6 L 12,12 L 10.5,12.9 L 10.1,15 H 7.9 L 7.5,12.9 L 6,12 L 4.1,12.6 L 3,10.7 L 4.5,9.3 V 7.5 L 3,6.1 L 4.1,4.2 L 6,4.9 L 7.5,4 Z M 6.9,8.5 A 2.1,2.1 0 1 1 11.1,8.5 A 2.1,2.1 0 1 1 6.9,8.5 Z" />
         </Button>
@@ -168,21 +232,22 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="1" IsVisible="{Binding !HasArchive}">
-      <ScrollViewer IsEnabled="{Binding !IsBusy}">
+    <Grid Grid.Row="2" IsVisible="{Binding !HasArchive}">
+      <ScrollViewer>
         <StackPanel Width="510" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" Spacing="16">
-          <TextBlock Text="SARAFF DjVuFolio" FontSize="30" FontWeight="SemiBold" />
+          <TextBlock Text="{DynamicResource Loc_AppTitle}" FontSize="30" FontWeight="SemiBold" />
           <TextBlock x:Name="StartVersionText" FontSize="13" Foreground="{DynamicResource FolioSecondaryTextBrush}" />
-          <TextBlock Text="Откройте архив или соберите новый из изображений, папки или PDF." TextWrapping="Wrap" />
+          <TextBlock Text="{DynamicResource Loc_Start_OpenArchive}" TextWrapping="Wrap" />
           <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button Content="Открыть DjVu" Click="OpenArchive_Click" Classes="accent" />
-            <Button Content="Создать архив" Click="CreateArchive_Click" />
+            <Button Content="{DynamicResource Loc_Start_OpenDjVu}" Click="OpenArchive_Click" Classes="accent" />
+            <Button Content="{DynamicResource Loc_Start_Create}" Click="CreateArchive_Click" />
+            <Button Content="{DynamicResource Loc_Jobs_Title}" Click="OpenJobs_Click" />
           </StackPanel>
           <Border x:Name="StartDropZone" Classes="startDropZone" Padding="22" CornerRadius="6">
-            <TextBlock Text="Перетащите сюда DjVu, изображения, папку или один PDF" TextWrapping="Wrap" />
+            <TextBlock Text="{DynamicResource Loc_Start_Drop}" TextWrapping="Wrap" />
           </Border>
           <StackPanel x:Name="RecentPanel" Spacing="4" IsVisible="False">
-            <TextBlock Text="Недавние документы" FontWeight="SemiBold" />
+            <TextBlock Text="{DynamicResource Loc_Start_Recent}" FontWeight="SemiBold" />
             <ItemsControl x:Name="RecentArchives">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
@@ -197,21 +262,33 @@
       </ScrollViewer>
     </Grid>
 
-    <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding HasArchive}">
+    <Grid Grid.Row="2" RowDefinitions="Auto,*" IsVisible="{Binding HasArchive}">
       <Border Padding="10,6" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,0,1">
-        <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+        <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="14">
           <TextBlock Text="{Binding ArchivePath}" ToolTip.Tip="{Binding ArchivePath}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-          <TextBlock x:Name="DestinationText" Grid.Column="1" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="DirtyIndicator" Grid.Column="1" Text="{Binding DirtyText}" Foreground="{DynamicResource FolioErrorBrush}"
+                     FontWeight="SemiBold" IsVisible="{Binding IsDirty}" VerticalAlignment="Center" />
+          <TextBlock x:Name="DestinationText" Grid.Column="2" TextTrimming="CharacterEllipsis" />
         </Grid>
       </Border>
-      <Grid Grid.Row="1" x:Name="Workspace" RowDefinitions="Auto,*" ColumnDefinitions="260,6,240,6,*" IsEnabled="{Binding !IsBusy}">
+      <Grid Grid.Row="1" x:Name="Workspace" RowDefinitions="Auto,*" ColumnDefinitions="260,6,320,6,*">
       <StackPanel x:Name="CompactTabs" Grid.Column="0" Orientation="Horizontal" Margin="8,6" Spacing="8" IsVisible="False">
-        <RadioButton x:Name="TreeTab" Content="Дерево" GroupName="ArchiveNavigation" IsChecked="True" IsCheckedChanged="NavigationTab_Changed" />
-        <RadioButton x:Name="PagesTab" Content="Миниатюры" GroupName="ArchiveNavigation" IsCheckedChanged="NavigationTab_Changed" />
+        <RadioButton x:Name="TreeTab" Content="{DynamicResource Loc_Tabs_Tree}" GroupName="ArchiveNavigation" IsChecked="True" IsCheckedChanged="NavigationTab_Changed" />
+        <RadioButton x:Name="PagesTab" Content="{DynamicResource Loc_Tabs_Pages}" GroupName="ArchiveNavigation" IsCheckedChanged="NavigationTab_Changed" />
       </StackPanel>
       <Border x:Name="TreePane" Grid.Row="1" Grid.Column="0" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,1,0">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="Дерево архива" />
+          <StackPanel DockPanel.Dock="Top" Margin="10,10,10,4" Spacing="6">
+            <TextBlock FontWeight="SemiBold" Text="{DynamicResource Loc_Tree_Title}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <TextBox x:Name="SearchBox" Text="{Binding SearchQuery, Mode=TwoWay}" Watermark="{DynamicResource Loc_Search_Watermark}"
+                       AutomationProperties.Name="{DynamicResource Loc_Search_Watermark}" />
+              <Button x:Name="ClearSearchButton" Grid.Column="1" Content="✕" ToolTip.Tip="{DynamicResource Loc_Search_Clear}"
+                      IsVisible="{Binding HasSearchQuery}" Click="ClearSearch_Click" Padding="8,4" />
+            </Grid>
+            <TextBlock Text="{Binding SearchSummary}" FontSize="11" Foreground="{DynamicResource FolioSecondaryTextBrush}"
+                       IsVisible="{Binding HasSearchQuery}" />
+          </StackPanel>
           <TreeView x:Name="ArchiveTree"
                     Margin="6"
                     ItemsSource="{Binding Nodes}"
@@ -226,21 +303,22 @@
             </TreeView.Styles>
             <TreeView.ContextMenu>
               <ContextMenu Opening="ArchiveTreeContextMenu_Opening">
-                <MenuItem x:Name="NewFolderMenuItem" Header="Новая папка" Click="NewFolder_Click" />
-                <MenuItem x:Name="NewRootFolderMenuItem" Header="Новая папка в корне" Click="NewRootFolder_Click" />
-                <MenuItem x:Name="AddFilesHereMenuItem" Header="Добавить файлы сюда" Click="AddFilesHere_Click" />
-                <MenuItem x:Name="AddFolderHereMenuItem" Header="Добавить папку сюда" Click="AddFolderHere_Click" />
-                <MenuItem x:Name="AddPdfHereMenuItem" Header="Добавить PDF сюда" Click="AddPdfHere_Click" />
+                <MenuItem x:Name="NewFolderMenuItem" Header="{DynamicResource Loc_Tree_NewFolder}" Click="NewFolder_Click" />
+                <MenuItem x:Name="NewRootFolderMenuItem" Header="{DynamicResource Loc_Tree_NewRootFolder}" Click="NewRootFolder_Click" />
+                <MenuItem x:Name="AddFilesHereMenuItem" Header="{DynamicResource Loc_Tree_AddFilesHere}" Click="AddFilesHere_Click" />
+                <MenuItem x:Name="AddFolderHereMenuItem" Header="{DynamicResource Loc_Tree_AddFolderHere}" Click="AddFolderHere_Click" />
+                <MenuItem x:Name="AddPdfHereMenuItem" Header="{DynamicResource Loc_Tree_AddPdfHere}" Click="AddPdfHere_Click" />
                 <Separator />
-                <MenuItem x:Name="RenameMenuItem" Header="Переименовать" Click="Rename_Click" />
-                <MenuItem x:Name="DeleteMenuItem" Header="Удалить" Click="Delete_Click" />
-                <MenuItem x:Name="DeleteKeepPagesMenuItem" Header="Удалить, сохранив страницы" Click="DeleteKeepPages_Click" />
+                <MenuItem x:Name="RenameMenuItem" Header="{DynamicResource Loc_Tree_Rename}" Click="Rename_Click" />
+                <MenuItem x:Name="DeleteMenuItem" Header="{DynamicResource Loc_Tree_Delete}" Click="Delete_Click" />
+                <MenuItem x:Name="DeleteKeepPagesMenuItem" Header="{DynamicResource Loc_Tree_DeleteKeepPages}" Click="DeleteKeepPages_Click" />
                 <Separator />
-                <MenuItem x:Name="ExtractNodeMenuItem" Header="Извлечь" Click="ExtractNode_Click" />
+                <MenuItem x:Name="ExtractNodeMenuItem" Header="{DynamicResource Loc_Tree_Extract}" Click="ExtractNode_Click" />
+                <MenuItem x:Name="CopyCliNodeMenuItem" Header="{DynamicResource Loc_Tree_CopyCli}" Click="CopyCliNode_Click" />
                 <Separator />
-                <MenuItem x:Name="OcrNodeMenuItem" Header="Распознать текст (OCR)" Click="OcrNode_Click" />
-                <MenuItem x:Name="ExportPdfNodeMenuItem" Header="Экспорт в PDF..." Click="ExportPdfNode_Click" />
-                <MenuItem x:Name="ExportTiffNodeMenuItem" Header="Экспорт в многостраничный TIFF..." Click="ExportTiffNode_Click" />
+                <MenuItem x:Name="OcrNodeMenuItem" Header="{DynamicResource Loc_Tree_Ocr}" Click="OcrNode_Click" />
+                <MenuItem x:Name="ExportPdfNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportPdf}" Click="ExportPdfNode_Click" />
+                <MenuItem x:Name="ExportTiffNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportTiff}" Click="ExportTiffNode_Click" />
               </ContextMenu>
             </TreeView.ContextMenu>
             <TreeView.ItemTemplate>
@@ -262,32 +340,149 @@
                     ResizeBehavior="PreviousAndNext" DragCompleted="PaneSplitter_DragCompleted" />
       <Border x:Name="PagesPane" Grid.Row="1" Grid.Column="2" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,1,0">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Margin="10" FontWeight="SemiBold" Text="{Binding PageCount, StringFormat='Страниц: {0}'}" />
-          <ListBox x:Name="PageList" Margin="6"
-                   SelectionMode="Multiple"
-                   ItemsSource="{Binding Pages}"
-                   SelectedItem="{Binding SelectedPage, Mode=TwoWay}">
-            <ListBox.ItemTemplate>
-              <DataTemplate>
-                <Grid ColumnDefinitions="76,*" Margin="2" ColumnSpacing="6">
-                  <Border Width="64" Height="82" Background="{DynamicResource FolioThumbnailBrush}" CornerRadius="2">
-                    <Panel>
-                      <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
-                  <ProgressBar Height="3"
-                                   VerticalAlignment="Bottom"
-                                   IsVisible="{Binding IsThumbnailLoading}"
-                                   IsIndeterminate="{Binding IsThumbnailLoading}" />
-                    </Panel>
-                  </Border>
-                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                    <TextBlock Text="{Binding PageLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
-                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Path}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
-                </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
+          <TabControl x:Name="ContentTabs" Margin="0">
+            <TabItem Header="{DynamicResource Loc_Tabs_Pages}">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Margin="10,6" FontWeight="SemiBold" Text="{Binding PagesHeader}" />
+                <ListBox x:Name="PageList" Margin="6"
+                         SelectionMode="Multiple"
+                         ItemsSource="{Binding Pages}"
+                         SelectedItem="{Binding SelectedPage, Mode=TwoWay}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <Grid ColumnDefinitions="76,*" Margin="2" ColumnSpacing="6">
+                        <Border Width="64" Height="82" Background="{DynamicResource FolioThumbnailBrush}" CornerRadius="2">
+                          <Panel>
+                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                            <ProgressBar Height="3"
+                                         VerticalAlignment="Bottom"
+                                         IsVisible="{Binding IsThumbnailLoading}"
+                                         IsIndeterminate="{Binding IsThumbnailLoading}" />
+                          </Panel>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                          <TextBlock Text="{Binding PageLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Path}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </DockPanel>
+            </TabItem>
+            <TabItem Header="{DynamicResource Loc_Tabs_Properties}">
+              <ScrollViewer>
+                <ItemsControl x:Name="PropertiesList" ItemsSource="{Binding Properties}" Margin="8">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Grid ColumnDefinitions="130,*" ColumnSpacing="8" Margin="0,2">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="{DynamicResource Loc_Tabs_Outline}">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Margin="10,8" Foreground="{DynamicResource FolioSecondaryTextBrush}"
+                           Text="{DynamicResource Loc_Outline_Empty}" IsVisible="{Binding IsOutlineEmpty}" />
+                <TreeView x:Name="OutlineTree" ItemsSource="{Binding Outline}" Margin="4">
+                  <TreeView.Styles>
+                    <Style Selector="TreeViewItem">
+                      <Setter Property="IsExpanded" Value="True" />
+                    </Style>
+                  </TreeView.Styles>
+                  <TreeView.ItemTemplate>
+                    <TreeDataTemplate ItemsSource="{Binding Children}">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding TargetLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                      </Grid>
+                    </TreeDataTemplate>
+                  </TreeView.ItemTemplate>
+                </TreeView>
+              </DockPanel>
+            </TabItem>
+            <TabItem Header="{DynamicResource Loc_Tabs_Journal}">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="8,6">
+                  <Button DockPanel.Dock="Right" Content="{DynamicResource Loc_Journal_Clear}" Click="ClearJournal_Click" Padding="8,3" />
+                  <TextBlock Text="{DynamicResource Loc_Journal_Empty}" Foreground="{DynamicResource FolioSecondaryTextBrush}"
+                             IsVisible="{Binding IsJournalEmpty}" VerticalAlignment="Center" />
+                </DockPanel>
+                <ListBox x:Name="JournalList" ItemsSource="{Binding Journal}" Margin="4">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <Grid ColumnDefinitions="58,Auto,*" ColumnSpacing="6">
+                        <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                        <TextBlock Grid.Column="1" Text="{Binding LevelText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
+                        <TextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="Wrap" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </DockPanel>
+            </TabItem>
+            <TabItem Header="{DynamicResource Loc_Tabs_Jobs}">
+              <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,140" Margin="6">
+                <WrapPanel Grid.Row="0" Margin="2,0,0,6">
+                  <Button x:Name="JobsPauseAllButton" Content="{Binding QueuePauseLabel}" Click="ToggleQueuePause_Click" Margin="0,0,6,4" />
+                  <Button Content="{DynamicResource Loc_Jobs_RetryFailed}" Click="RetryFailedJobs_Click" Margin="0,0,6,4"
+                          IsEnabled="{Binding CanRetryFailed}" />
+                  <Button Content="{DynamicResource Loc_Jobs_ExportReport}" Click="ExportJobsReport_Click" Margin="0,0,6,4" />
+                </WrapPanel>
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="2,0,0,6">
+                  <Button Content="{DynamicResource Loc_Jobs_Retry}" Click="RetrySelectedJob_Click"
+                          IsEnabled="{Binding CanRetrySelectedJob}" />
+                  <Button Content="{DynamicResource Loc_Jobs_OpenResult}" Click="OpenJobResult_Click"
+                          IsEnabled="{Binding SelectedJobHasOutput}" />
+                </StackPanel>
+                <TextBlock Grid.Row="2" Margin="4,0,0,6" Text="{DynamicResource Loc_Jobs_Empty}"
+                           Foreground="{DynamicResource FolioSecondaryTextBrush}" IsVisible="{Binding IsJobsEmpty}" />
+                <ListBox x:Name="JobsList" Grid.Row="3" ItemsSource="{Binding Jobs}"
+                         SelectedItem="{Binding SelectedJob, Mode=TwoWay}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel Spacing="3" Margin="2">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="1" Text="{Binding StatusLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                        </Grid>
+                        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                          <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
+                          <TextBlock Grid.Column="1" Text="{Binding DurationText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
+                          <TextBlock Grid.Column="2" Text="{Binding ProgressText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <ProgressBar Height="3" IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                     Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}" />
+                        <TextBlock Text="{Binding Result}" FontSize="11" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                          <Button Content="{Binding PauseLabel}" Click="ToggleSelectedJobPause_Click"
+                                  IsVisible="{Binding CanPause}" Padding="6,2" FontSize="11" />
+                          <Button Content="{DynamicResource Loc_Jobs_Cancel}" Click="CancelSelectedJob_Click"
+                                  IsVisible="{Binding CanCancel}" Padding="6,2" FontSize="11" />
+                        </StackPanel>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Grid.Row="4" Margin="4,8,0,4" FontWeight="SemiBold" Text="{DynamicResource Loc_Jobs_Logs}" />
+                <ListBox x:Name="JobsLogList" Grid.Row="5" ItemsSource="{Binding SelectedJob.Logs}" Margin="0">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <Grid ColumnDefinitions="58,*" ColumnSpacing="6">
+                        <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                        <TextBlock Grid.Column="1" Text="{Binding Message}" TextWrapping="Wrap" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Grid>
+            </TabItem>
+          </TabControl>
         </DockPanel>
       </Border>
 
@@ -297,10 +492,10 @@
         <DockPanel>
           <WrapPanel DockPanel.Dock="Top" Margin="8" Orientation="Horizontal">
             <ComboBox x:Name="PreviewZoom" SelectedIndex="0" Width="170" Margin="0,0,12,0"
-                      AutomationProperties.Name="Масштаб страницы" ToolTip.Tip="Масштаб страницы"
+                      AutomationProperties.Name="{DynamicResource Loc_Preview_Zoom}" ToolTip.Tip="{DynamicResource Loc_Preview_Zoom}"
                       SelectionChanged="PreviewZoom_Changed">
-              <ComboBoxItem Content="Целая страница" Tag="page" />
-              <ComboBoxItem Content="По ширине" Tag="width" />
+              <ComboBoxItem Content="{DynamicResource Loc_Preview_FitPage}" Tag="page" />
+              <ComboBoxItem Content="{DynamicResource Loc_Preview_FitWidth}" Tag="width" />
               <ComboBoxItem Content="25%" Tag="25" />
               <ComboBoxItem Content="50%" Tag="50" />
               <ComboBoxItem Content="75%" Tag="75" />
@@ -311,10 +506,12 @@
               <ComboBoxItem Content="300%" Tag="300" />
               <ComboBoxItem Content="400%" Tag="400" />
             </ComboBox>
-            <TextBox x:Name="PageNumber" Width="64" Watermark="№" AutomationProperties.Name="Номер страницы" KeyDown="PageNumber_KeyDown" />
-            <TextBlock Text="{Binding PageCount, StringFormat='из {0}'}" Margin="6,0" VerticalAlignment="Center" />
-            <Button Content="Перейти" Click="GoToPage_Click" />
-            <Button Content="Во весь экран" Margin="8,0,0,0" ToolTip.Tip="Полноэкранный просмотр (F11)" Click="Fullscreen_Click" />
+            <TextBox x:Name="PageNumber" Width="64" Watermark="{DynamicResource Loc_Pages_NumberWatermark}"
+                     AutomationProperties.Name="{DynamicResource Loc_Pages_NumberName}" KeyDown="PageNumber_KeyDown" />
+            <TextBlock Text="{Binding PagesOfLabel}" Margin="6,0" VerticalAlignment="Center" />
+            <Button Content="{DynamicResource Loc_Pages_GoTo}" Click="GoToPage_Click" />
+            <Button Content="{DynamicResource Loc_Preview_Fullscreen}" Margin="8,0,0,0"
+                    ToolTip.Tip="{DynamicResource Loc_Preview_FullscreenTip}" Click="Fullscreen_Click" />
           </WrapPanel>
           <TextBlock DockPanel.Dock="Bottom" Margin="10" Foreground="{DynamicResource FolioSecondaryTextBrush}" Text="{Binding PageInfo}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PageInfo}" />
           <ScrollViewer x:Name="PreviewScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" SizeChanged="PreviewScroll_SizeChanged"
@@ -327,8 +524,8 @@
       </Grid>
     </Grid>
 
-    <Border Grid.Row="2" Padding="8,5" Background="{DynamicResource FolioSurfaceBrush}" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,1,0,0">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+    <Border Grid.Row="3" Padding="8,5" Background="{DynamicResource FolioSurfaceBrush}" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
         <TextBlock Text="{Binding Status}" IsVisible="{Binding !IsBusy}" ToolTip.Tip="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         <TextBlock Text="{Binding ProgressText}" IsVisible="{Binding IsBusy}" ToolTip.Tip="{Binding ProgressText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         <ProgressBar Grid.Column="1"
@@ -340,10 +537,14 @@
                      Maximum="{Binding ProgressMaximum}"
                      Value="{Binding ProgressValue}" />
         <Button Grid.Column="2"
-                Content="Отмена"
+                Content="{Binding QueuePauseLabel}"
+                IsVisible="{Binding CanPauseQueue}"
+                Click="ToggleQueuePause_Click" />
+        <Button Grid.Column="3"
+                Content="{DynamicResource Loc_Common_Cancel}"
                 IsVisible="{Binding CanCancel}"
                 Click="CancelOperation_Click" />
-        <Button Grid.Column="3" Content="Открыть диагностику" IsVisible="{Binding HasDependencyError}" Click="Diagnostics_Click" />
+        <Button Grid.Column="4" Content="{DynamicResource Loc_Toolbar_Diagnostics}" IsVisible="{Binding HasDependencyError}" Click="Diagnostics_Click" />
       </Grid>
     </Border>
   </Grid>

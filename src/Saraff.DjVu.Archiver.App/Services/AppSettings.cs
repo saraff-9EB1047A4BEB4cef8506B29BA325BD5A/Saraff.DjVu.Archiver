@@ -11,6 +11,8 @@ public sealed class AppSettings {
 
     public string Theme { get; set; } = "system";
 
+    public string Language { get; set; } = "ru";
+
     public string DefaultProfile { get; set; } = "auto";
 
     public bool IncludeRootFolder { get; set; } = true;

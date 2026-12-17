@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.PageViewerWindow"
-        Title="Просмотр страницы"
+        Title="{DynamicResource Loc_Viewer_Title}"
         Background="Black"
         WindowStartupLocation="CenterOwner"
         x:CompileBindings="False">
@@ -51,13 +51,13 @@
             CornerRadius="8"
             Padding="8,6">
       <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button x:Name="PreviousButton" Classes="viewerButton" Content="◀ Предыдущая" Click="Previous_Click" />
+        <Button x:Name="PreviousButton" Classes="viewerButton" Content="{DynamicResource Loc_Viewer_Previous}" Click="Previous_Click" />
         <TextBlock x:Name="PageCounter" Foreground="White" VerticalAlignment="Center" MinWidth="90" TextAlignment="Center" />
-        <Button x:Name="NextButton" Classes="viewerButton" Content="Следующая ▶" Click="Next_Click" />
+        <Button x:Name="NextButton" Classes="viewerButton" Content="{DynamicResource Loc_Viewer_Next}" Click="Next_Click" />
         <Border Width="1" Background="#44FFFFFF" Margin="4,2" />
         <TextBlock x:Name="ZoomText" Foreground="#DDDDDD" VerticalAlignment="Center" MinWidth="64" TextAlignment="Center" />
-        <Button x:Name="FitButton" Classes="viewerButton" Content="По размеру" Click="Fit_Click" />
-        <Button Classes="viewerButton" Content="Закрыть (Esc)" Click="Close_Click" />
+        <Button x:Name="FitButton" Classes="viewerButton" Content="{DynamicResource Loc_Viewer_Fit}" Click="Fit_Click" />
+        <Button Classes="viewerButton" Content="{DynamicResource Loc_Viewer_Close}" Click="Close_Click" />
       </StackPanel>
     </Border>
   </Grid>

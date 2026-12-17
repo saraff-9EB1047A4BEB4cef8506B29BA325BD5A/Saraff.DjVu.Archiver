@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.ProfilesWindow"
-        Title="Пользовательские профили"
+        Title="{DynamicResource Loc_Profiles_Title}"
         Width="640"
         Height="540"
         CanResize="False"
@@ -9,10 +9,10 @@
   <Grid RowDefinitions="*,Auto" Margin="16">
     <Grid Grid.Row="0" ColumnDefinitions="220,*" ColumnSpacing="12">
       <DockPanel Grid.Column="0">
-        <TextBlock DockPanel.Dock="Top" Text="Профили" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <TextBlock DockPanel.Dock="Top" Text="{DynamicResource Loc_Profiles_Profiles}" FontWeight="SemiBold" Margin="0,0,0,6" />
         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
-          <Button Content="Новый" Click="New_Click" />
-          <Button Content="Удалить" Click="Delete_Click" />
+          <Button Content="{DynamicResource Loc_Profiles_New}" Click="New_Click" />
+          <Button Content="{DynamicResource Loc_Profiles_Delete}" Click="Delete_Click" />
         </StackPanel>
         <ListBox x:Name="ProfilesList" SelectionChanged="Profile_Selected">
           <ListBox.ItemTemplate>
@@ -24,13 +24,13 @@
       </DockPanel>
 
       <StackPanel Grid.Column="1" Spacing="8">
-        <TextBlock Text="Параметры профиля" FontWeight="SemiBold" />
+        <TextBlock Text="{DynamicResource Loc_Profiles_Parameters}" FontWeight="SemiBold" />
         <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="8">
-          <TextBlock Text="Код" VerticalAlignment="Center" />
+          <TextBlock Text="{DynamicResource Loc_Profiles_Code}" VerticalAlignment="Center" />
           <TextBox x:Name="NameBox" Grid.Column="1" />
-          <TextBlock Grid.Row="1" Text="Название" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="1" Text="{DynamicResource Loc_Profiles_Name}" VerticalAlignment="Center" />
           <TextBox x:Name="DisplayNameBox" Grid.Row="1" Grid.Column="1" />
-          <TextBlock Grid.Row="2" Text="Описание" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="2" Text="{DynamicResource Loc_Profiles_Description}" VerticalAlignment="Center" />
           <TextBox x:Name="DescriptionBox" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" AcceptsReturn="True" Height="60" />
           <TextBlock Grid.Row="3" Text="Quality" VerticalAlignment="Center" />
           <NumericUpDown x:Name="QualityBox" Grid.Row="3" Grid.Column="1" Minimum="1" Maximum="100" Increment="1" />
@@ -41,13 +41,13 @@
           <CheckBox x:Name="LosslessBox" Grid.Row="6" Grid.Column="1" Content="Lossless" />
           <CheckBox x:Name="CleanBox" Grid.Row="7" Grid.Column="1" Content="Clean" />
         </Grid>
-        <Button Content="Сохранить профиль" HorizontalAlignment="Left" Click="Save_Click" />
+        <Button Content="{DynamicResource Loc_Profiles_Save}" HorizontalAlignment="Left" Click="Save_Click" />
         <TextBlock x:Name="ErrorText" Foreground="{DynamicResource FolioErrorBrush}" TextWrapping="Wrap" />
       </StackPanel>
     </Grid>
 
     <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-      <Button Content="Закрыть" Click="Close_Click" />
+      <Button Content="{DynamicResource Loc_Profiles_Close}" Click="Close_Click" />
     </StackPanel>
   </Grid>
 </Window>

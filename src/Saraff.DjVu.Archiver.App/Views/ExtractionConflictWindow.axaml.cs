@@ -1,6 +1,7 @@
 using System;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.Extraction;
 
 namespace Saraff.DjVu.Archiver.App.Views;
@@ -44,7 +45,7 @@ public partial class ExtractionConflictWindow : Window {
     private void Rename_Click(object? sender, RoutedEventArgs e) {
         string value = this.NameBox.Text?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(value)) {
-            this.ShowError("Введите имя файла.");
+            this.ShowError(Loc.T("Dialogs.Prompt.EnterFileName"));
             return;
         }
         string? error = this._validate?.Invoke(value);
