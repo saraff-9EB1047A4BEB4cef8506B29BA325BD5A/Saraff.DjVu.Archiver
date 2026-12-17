@@ -65,6 +65,11 @@
             <TextBox x:Name="DpiBox" Grid.Column="2" Width="105" Watermark="{DynamicResource Loc_Create_DpiWatermark}"
                      AutomationProperties.Name="{DynamicResource Loc_Create_DpiAutomation}" IsVisible="{Binding !#AutoDpi.IsChecked}" />
           </Grid>
+          <StackPanel x:Name="PdfOptionsPanel" Spacing="4">
+            <TextBlock Text="{DynamicResource Loc_Create_PdfOptionsHeader}" FontWeight="SemiBold" />
+            <CheckBox x:Name="ImportPdfMetadataBox" Content="{DynamicResource Loc_Create_PdfMetadata}" />
+            <CheckBox x:Name="OcrOnImportBox" Content="{DynamicResource Loc_Create_PdfOcr}" />
+          </StackPanel>
           <StackPanel x:Name="FolderOptions" IsVisible="False" Spacing="4">
             <TextBlock Text="{DynamicResource Loc_Create_FolderImport}" FontWeight="SemiBold" />
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">

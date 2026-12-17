@@ -54,6 +54,20 @@ public sealed class AppSettings {
     public bool OcrReplaceExisting { get; set; } = true;
 
     public double OcrMinConfidence { get; set; }
+
+    public bool PdfImportMetadata { get; set; } = true;
+
+    public bool PdfOcrOnImport { get; set; }
+
+    public string PdfExportCompression { get; set; } = "lossless";
+
+    public int PdfExportJpegQuality { get; set; } = 90;
+
+    public int PdfExportRotation { get; set; }
+
+    public bool PdfExportApplyPageRotation { get; set; }
+
+    public bool PdfExportOcr { get; set; }
 }
 
 public static class AppSettingsService {

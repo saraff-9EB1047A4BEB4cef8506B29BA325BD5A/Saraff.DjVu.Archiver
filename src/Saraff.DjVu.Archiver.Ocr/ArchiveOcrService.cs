@@ -125,7 +125,7 @@ public static class ArchiveOcrService {
         }
     }
 
-    internal static DjVuPageText MapPage(
+    public static DjVuPageText MapPage(
         OcrPage page,
         int pageWidth,
         int pageHeight,

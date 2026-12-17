@@ -25,7 +25,9 @@ public sealed class CreateArchiveResult : IDisposable {
         ScanSourceStager? scanStager = null,
         IReadOnlyList<ImportSource>? logicalSources = null,
         bool allowOverwrite = false,
-        IReadOnlyCollection<string>? approvedOverwritePaths = null) {
+        IReadOnlyCollection<string>? approvedOverwritePaths = null,
+        bool importPdfMetadata = true,
+        bool ocrOnImport = false) {
 
         this.Sources = sources;
         this.OutputPath = outputPath;
@@ -34,11 +36,17 @@ public sealed class CreateArchiveResult : IDisposable {
         this.LogicalSources = logicalSources ?? Array.Empty<ImportSource>();
         this.AllowOverwrite = allowOverwrite;
         this.ApprovedOverwritePaths = approvedOverwritePaths ?? Array.Empty<string>();
+        this.ImportPdfMetadata = importPdfMetadata;
+        this.OcrOnImport = ocrOnImport;
     }
 
     public bool AllowOverwrite { get; }
 
     public IReadOnlyCollection<string> ApprovedOverwritePaths { get; }
+
+    public bool ImportPdfMetadata { get; }
+
+    public bool OcrOnImport { get; }
 
     public IReadOnlyList<string> Sources { get; }
 
@@ -79,6 +87,8 @@ public partial class CreateArchiveWindow : Window {
         this.IncludeRootFolder.IsChecked = appSettings.IncludeRootFolder;
         this.Recursive.IsChecked = appSettings.Recursive;
         this.PreserveHierarchy.IsChecked = appSettings.PreserveHierarchy;
+        this.ImportPdfMetadataBox.IsChecked = appSettings.PdfImportMetadata;
+        this.OcrOnImportBox.IsChecked = appSettings.PdfOcrOnImport;
         this.SelectImportMode(appSettings.FolderImportMode);
         if (initialSources != null) {
             foreach (string source in initialSources) {
@@ -440,7 +450,9 @@ public partial class CreateArchiveWindow : Window {
             this._scanStager,
             logicalSources,
             allowOverwrite,
-            approvedOverwritePaths);
+            approvedOverwritePaths,
+            this.ImportPdfMetadataBox.IsChecked == true,
+            this.OcrOnImportBox.IsChecked == true);
         this._stagerTransferred = true;
         this.Close(result);
     }
@@ -451,9 +463,13 @@ public partial class CreateArchiveWindow : Window {
 
     private void UpdateSourceState() {
         bool hasPdfConflict = this.HasPdfConflict();
+        bool hasPdf = this._sources.Any(source =>
+            source.Kind == CreateArchiveSourceKind.Pdf
+            || (!string.IsNullOrWhiteSpace(source.Path) && IsPdf(source.Path!)));
         bool hasFolder = this._sources.Any(source =>
             source.Kind == CreateArchiveSourceKind.Folder
             || (!string.IsNullOrWhiteSpace(source.Path) && Directory.Exists(source.Path)));
+        this.PdfOptionsPanel.IsVisible = hasPdf;
         this.FolderOptions.IsVisible = hasFolder;
         if (!hasFolder && this.SelectedImportMode != ImportMode.OneDocument) {
             this.SelectImportMode(ImportMode.OneDocument);

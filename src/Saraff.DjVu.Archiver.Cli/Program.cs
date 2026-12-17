@@ -623,7 +623,7 @@ internal static class Program {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         string? pdf = parsed.GetValue("--pdf");
         if (parsed.Positionals.Count < (pdf == null ? 2 : 1)) {
-            Console.Error.WriteLine("Использование: dvfolio add <archive.djvu> <sources...> | --pdf <file.pdf> [--at <folder>] [--pages 1-5] [--merge-policy merge|replace|suffix] [--sort name|date|size] [--no-reencode] [--profile auto] [--dpi N] [--json]");
+            Console.Error.WriteLine("Использование: dvfolio add <archive.djvu> <sources...> | --pdf <file.pdf> [--at <folder>] [--pages 1-5] [--no-pdf-text] [--no-pdf-metadata] [--ocr] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--ocr-replace] [--merge-policy merge|replace|suffix] [--sort name|date|size] [--no-reencode] [--profile auto] [--dpi N] [--json]");
             return 2;
         }
 
@@ -687,6 +687,105 @@ internal static class Program {
                 ? null
                 : pages.Select(index => index + 1).OrderBy(page => page).ToArray(),
             TextMode = parsed.Has("--no-pdf-text") ? PdfTextMode.None : PdfTextMode.PdfText,
+            ImportMetadata = !parsed.Has("--no-pdf-metadata") && !parsed.Has("--no-metadata"),
+            Ocr = parsed.Has("--ocr"),
+            OcrLanguage = parsed.GetValue("--lang") ?? "rus+eng",
+            OcrTessdataPath = parsed.GetValue("--tessdata"),
+            OcrMinConfidence = ParseMinConfidence(parsed),
+            OcrReplaceExisting = parsed.Has("--ocr-replace"),
+        };
+    }
+
+    private static PdfExportOptions BuildPdfExportOptions(ParsedArguments parsed) {
+        var options = new PdfExportOptions {
+            NodePath = parsed.GetValue("--node"),
+            PageIndices = ParsePageSelection(parsed.GetValue("--pages")),
+            IncludeTextLayer = !parsed.Has("--no-text"),
+            IncludeOutline = !parsed.Has("--no-outline"),
+            ImageCompression = ParsePdfCompression(parsed.GetValue("--compression")),
+            JpegQuality = ParseJpegQuality(parsed),
+            Ocr = parsed.Has("--ocr"),
+            OcrLanguage = parsed.GetValue("--lang") ?? "rus+eng",
+            OcrTessdataPath = parsed.GetValue("--tessdata"),
+            OcrMinConfidence = ParseMinConfidence(parsed),
+            OcrReplaceExisting = parsed.Has("--ocr-replace"),
+        };
+        string? rotation = parsed.GetValue("--rotate") ?? parsed.GetValue("--rotation");
+        if (string.Equals(rotation, "document", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(rotation, "auto", StringComparison.OrdinalIgnoreCase)) {
+            options.ApplyPageRotation = true;
+        } else {
+            options.Rotation = ParsePdfRotation(rotation);
+        }
+        if (parsed.Has("--use-page-rotation")) {
+            options.ApplyPageRotation = true;
+        }
+        string? title = GetMetadataOverride(parsed, "--title");
+        string? author = GetMetadataOverride(parsed, "--author");
+        string? subject = GetMetadataOverride(parsed, "--subject");
+        string? keywords = GetMetadataOverride(parsed, "--keywords");
+        string? creator = GetMetadataOverride(parsed, "--creator");
+        string? producer = GetMetadataOverride(parsed, "--producer");
+        if (title != null
+            || author != null
+            || subject != null
+            || keywords != null
+            || creator != null
+            || producer != null) {
+            options.Metadata = new PdfMetadata {
+                Title = title,
+                Author = author,
+                Subject = subject,
+                Keywords = keywords,
+                Creator = creator,
+                Producer = producer,
+            };
+        }
+        return options;
+    }
+
+    private static string? GetMetadataOverride(ParsedArguments parsed, string option) {
+        return parsed.Has(option)
+            ? parsed.GetValue(option) ?? ""
+            : null;
+    }
+
+    private static PdfImageCompression ParsePdfCompression(string? value) {
+        if (string.IsNullOrWhiteSpace(value)) {
+            return PdfImageCompression.Lossless;
+        }
+        return value.Trim().ToLowerInvariant() switch {
+            "lossless" or "flate" or "none" => PdfImageCompression.Lossless,
+            "jpeg" or "jpg" => PdfImageCompression.Jpeg,
+            _ => throw new ArgumentException(
+                "Некорректное значение --compression. Допустимо: lossless, jpeg."),
+        };
+    }
+
+    private static int ParseJpegQuality(ParsedArguments parsed) {
+        string? value = parsed.GetValue("--quality") ?? parsed.GetValue("--jpeg-quality");
+        if (string.IsNullOrWhiteSpace(value)) {
+            return 90;
+        }
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int quality)
+            || quality < 1
+            || quality > 100) {
+            throw new ArgumentException("Некорректное значение --quality (1-100): " + value);
+        }
+        return quality;
+    }
+
+    private static PdfRotation ParsePdfRotation(string? value) {
+        if (string.IsNullOrWhiteSpace(value)) {
+            return PdfRotation.None;
+        }
+        return value.Trim().ToLowerInvariant() switch {
+            "0" or "none" => PdfRotation.None,
+            "90" => PdfRotation.Rotate90,
+            "180" => PdfRotation.Rotate180,
+            "270" => PdfRotation.Rotate270,
+            _ => throw new ArgumentException(
+                "Некорректное значение --rotate. Допустимо: 0, 90, 180, 270, document."),
         };
     }
 
@@ -951,7 +1050,7 @@ internal static class Program {
     private static int ExportPdfCommand(string[] args) {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         if (parsed.Positionals.Count != 2) {
-            Console.Error.WriteLine("Использование: dvfolio export-pdf <archive.djvu> <out.pdf> [--node <path>] [--pages 1-5] [--no-text] [--no-outline] [--overwrite]");
+            Console.Error.WriteLine("Использование: dvfolio export-pdf <archive.djvu> <out.pdf> [--node <path>] [--pages 1-5] [--no-text] [--no-outline] [--compression lossless|jpeg] [--quality 1-100] [--rotate 0|90|180|270|document] [--use-page-rotation] [--ocr] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--ocr-replace] [--title ...] [--author ...] [--subject ...] [--keywords ...] [--creator ...] [--producer ...] [--overwrite]");
             return 2;
         }
         string archive = parsed.Positionals[0];
@@ -973,10 +1072,9 @@ internal static class Program {
                 count = SkiaPdfExporter.Export(
                     archive,
                     stream,
-                    parsed.GetValue("--node"),
-                    ParsePageSelection(parsed.GetValue("--pages")),
-                    includeTextLayer: !parsed.Has("--no-text"),
-                    includeOutline: !parsed.Has("--no-outline"));
+                    BuildPdfExportOptions(parsed),
+                    cancellationToken: default,
+                    progress: CreateProgress());
             }
             if (File.Exists(fullOutput)) {
                 File.Replace(temporary, fullOutput, null);
@@ -2277,16 +2375,19 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio plan create <sources...> [--mode one|per-file|mirror|per-folder] [--sort name|date|size] [--no-root] [--no-recursive] [--flat] [--no-reencode] [--json]");
         Console.Out.WriteLine("  dvfolio plan extract <archive.djvu> [--out <dir>] [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--keep-extension] [--multipage] [--sidecar] [--json]");
         Console.Out.WriteLine("  dvfolio create <out.djvu|out-dir> <sources...> [--mode one|per-file|mirror|per-folder] [--profile auto] [--dpi N] [--no-root] [--no-recursive] [--flat] [--sort name|date|size] [--no-reencode] [--overwrite] [--json]");
+        Console.Out.WriteLine("  dvfolio create <out.djvu> --pdf <input.pdf> [--pages 1-5,8] [--dpi N] [--password ...] [--no-pdf-text] [--no-pdf-metadata] [--ocr] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--ocr-replace] [--profile auto] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio info <archive.djvu> [--json]");
         Console.Out.WriteLine("  dvfolio test <archive.djvu> [--json]");
         Console.Out.WriteLine("  dvfolio tree <archive.djvu> [--json]");
         Console.Out.WriteLine("  dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--keep-extension] [--multipage] [--sidecar] [--overwrite] [--dry-run] [--json]");
+        Console.Out.WriteLine("  dvfolio export-pdf <archive.djvu> <out.pdf> [--node <path>] [--pages 1-5] [--no-text] [--no-outline] [--compression lossless|jpeg] [--quality 1-100] [--rotate 0|90|180|270|document] [--use-page-rotation] [--ocr] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--ocr-replace] [--title ...] [--author ...] [--subject ...] [--keywords ...] [--creator ...] [--producer ...] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio export-tiff <archive.djvu> <out.tif> [--node <path>] [--pages 1-5] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio ocr <archive.djvu> [--node <path>] [--pages 1-5] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--no-replace] [--json]");
         Console.Out.WriteLine("  dvfolio languages [list|add <file.traineddata>|remove <code>] [--tessdata <dir>] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio search <archive.djvu> <query> [--node <path>] [--pages 1-5] [--case-sensitive] [--whole-word] [--max N] [--json]");
         Console.Out.WriteLine("  dvfolio export-text <archive.djvu> <out.txt> [--node <path>] [--pages 1-5] [--page-markers] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio add <archive.djvu> <sources...> [--at <folder>] [--before <page>] [--after <page>] [--merge-policy merge|replace|suffix] [--sort name|date|size] [--no-reencode] [--profile auto] [--dpi N]");
+        Console.Out.WriteLine("  dvfolio add <archive.djvu> --pdf <input.pdf> [--at <folder>] [--pages 1-5] [--dpi N] [--password ...] [--no-pdf-text] [--no-pdf-metadata] [--ocr] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--ocr-replace]");
         Console.Out.WriteLine("  dvfolio mkdir <archive.djvu> <folder-path>");
         Console.Out.WriteLine("  dvfolio rename <archive.djvu> <path> <new-name>");
         Console.Out.WriteLine("  dvfolio move <archive.djvu> <path> <destination-folder> [--before <path>|--after <path>]");
@@ -2329,6 +2430,8 @@ internal static class Program {
             "--pdf", "--password", "--lang", "--tessdata", "--app",
             "--min-confidence", "--confidence", "--max",
             "--sort", "--merge-policy", "--jobs", "--temp", "--log",
+            "--compression", "--quality", "--jpeg-quality", "--rotate", "--rotation",
+            "--title", "--author", "--subject", "--keywords", "--creator", "--producer",
         };
 
         private readonly Dictionary<string, string?> _options;

@@ -55,6 +55,512 @@ public sealed class M5PdfOcrTests {
     }
 
     [SkippableFact]
+    public void Pdf_Import_TransfersDocumentMetadata() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "metadata.pdf");
+        CreatePdf(pdf, "META", pages: 1, new PdfMetadata {
+            Title = "Sample Title",
+            Author = "Jane Doe",
+            Subject = "Sample Subject",
+            Keywords = "alpha, beta",
+        });
+
+        PdfMetadata sourceMetadata = PdfiumRasterizer.GetMetadata(pdf);
+        Assert.Equal("Sample Title", sourceMetadata.Title);
+        Assert.Equal("Jane Doe", sourceMetadata.Author);
+        Assert.Equal("Sample Subject", sourceMetadata.Subject);
+        Assert.Equal("alpha, beta", sourceMetadata.Keywords);
+
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        PdfArchiveService.CreateArchive(
+            pdf,
+            archive,
+            new PdfRenderOptions { Dpi = 120, TextMode = PdfTextMode.None },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+
+        ArchiveInfo info = ArchiveInspector.Read(archive);
+        Assert.Equal("Sample Title", info.Metadata["Title"]);
+        Assert.Equal("Jane Doe", info.Metadata["Author"]);
+        Assert.Equal("Sample Subject", info.Metadata["Subject"]);
+        Assert.Equal("alpha, beta", info.Metadata["Keywords"]);
+
+        string withoutMetadata = Path.Combine(temp.Root, "without-metadata.djvu");
+        PdfArchiveService.CreateArchive(
+            pdf,
+            withoutMetadata,
+            new PdfRenderOptions {
+                Dpi = 120,
+                TextMode = PdfTextMode.None,
+                ImportMetadata = false,
+            },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+        ArchiveInfo plain = ArchiveInspector.Read(withoutMetadata);
+        Assert.False(plain.Metadata.ContainsKey("Title"));
+        Assert.False(plain.Metadata.ContainsKey("Author"));
+    }
+
+    [Fact]
+    public void Pdf_Metadata_ParsesPdfTimezoneMinutes() {
+        DateTime? parsed = PdfMetadata.TryParseDate("D:20240102030405+03'30'");
+        DateTime expected = new DateTimeOffset(
+            2024,
+            1,
+            2,
+            3,
+            4,
+            5,
+            TimeSpan.FromHours(3.5)).LocalDateTime;
+
+        Assert.NotNull(parsed);
+        Assert.Equal(expected, parsed!.Value);
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_WritesExtendedMetadataAndHonorsOverrides() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "META");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+                DocumentMetadata = new Dictionary<string, string> {
+                    ["Title"] = "Archive Title",
+                    ["Author"] = "Archive Author",
+                    ["Subject"] = "Archive Subject",
+                    ["Keywords"] = "archive, keywords",
+                    ["CreationDate"] = "D:20240102030405Z",
+                },
+            });
+
+        string exported = Path.Combine(temp.Root, "export.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = false,
+                IncludeOutline = false,
+            });
+        }
+        PdfMetadata metadata = PdfiumRasterizer.GetMetadata(exported);
+        Assert.Equal("Archive Title", metadata.Title);
+        Assert.Equal("Archive Author", metadata.Author);
+        Assert.Equal("Archive Subject", metadata.Subject);
+        Assert.Equal("archive, keywords", metadata.Keywords);
+        Assert.Equal("SARAFF DjVuFolio", metadata.Creator);
+        Assert.NotNull(metadata.CreationDate);
+
+        string overridden = Path.Combine(temp.Root, "override.pdf");
+        using (FileStream stream = File.Create(overridden)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = false,
+                IncludeOutline = false,
+                Metadata = new PdfMetadata {
+                    Title = "Override Title",
+                    Author = "Override Author",
+                    Subject = "Override Subject",
+                    Keywords = "override",
+                },
+            });
+        }
+        PdfMetadata overriddenMetadata = PdfiumRasterizer.GetMetadata(overridden);
+        Assert.Equal("Override Title", overriddenMetadata.Title);
+        Assert.Equal("Override Author", overriddenMetadata.Author);
+        Assert.Equal("Override Subject", overriddenMetadata.Subject);
+        Assert.Equal("override", overriddenMetadata.Keywords);
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_CompressionOptionsSelectLosslessOrJpeg() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        using (var bitmap = new SKBitmap(640, 480))
+        using (var canvas = new SKCanvas(bitmap)) {
+            canvas.Clear(SKColors.White);
+            var random = new Random(42);
+            for (int y = 0; y < bitmap.Height; y += 8) {
+                for (int x = 0; x < bitmap.Width; x += 8) {
+                    byte value = (byte)random.Next(0, 256);
+                    using var paint = new SKPaint {
+                        Color = new SKColor(value, (byte)(value * 3 % 256), (byte)(value * 7 % 256)),
+                    };
+                    canvas.DrawRect(x, y, 8, 8, paint);
+                }
+            }
+            using SKImage image = SKImage.FromBitmap(bitmap);
+            using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using FileStream stream = File.Create(png);
+            data.SaveTo(stream);
+        }
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Dpi = 300, Lossless = false, Quality = 90 },
+            });
+
+        string lossless = Path.Combine(temp.Root, "lossless.pdf");
+        using (FileStream stream = File.Create(lossless)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = false,
+                IncludeOutline = false,
+                ImageCompression = PdfImageCompression.Lossless,
+            });
+        }
+        string jpeg = Path.Combine(temp.Root, "jpeg.pdf");
+        using (FileStream stream = File.Create(jpeg)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = false,
+                IncludeOutline = false,
+                ImageCompression = PdfImageCompression.Jpeg,
+                JpegQuality = 40,
+            });
+        }
+
+        byte[] losslessBytes = File.ReadAllBytes(lossless);
+        byte[] jpegBytes = File.ReadAllBytes(jpeg);
+        string losslessText = Encoding.Latin1.GetString(losslessBytes);
+        string jpegText = Encoding.Latin1.GetString(jpegBytes);
+        Assert.DoesNotContain("/DCTDecode", losslessText, StringComparison.Ordinal);
+        Assert.Contains("/DCTDecode", jpegText, StringComparison.Ordinal);
+        Assert.True(jpegBytes.Length < losslessBytes.Length);
+        Assert.Equal(1, PdfiumRasterizer.GetPageCount(jpeg));
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_RotationSwapsDimensionsAndRotatesPixels() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        using (var bitmap = new SKBitmap(200, 100))
+        using (var canvas = new SKCanvas(bitmap)) {
+            canvas.Clear(SKColors.White);
+            using var red = new SKPaint { Color = SKColors.Red };
+            canvas.DrawRect(0, 0, 40, 30, red);
+            using SKImage image = SKImage.FromBitmap(bitmap);
+            using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using FileStream stream = File.Create(png);
+            data.SaveTo(stream);
+        }
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Dpi = 300, Lossless = true },
+            });
+
+        string rotated = Path.Combine(temp.Root, "rotated.pdf");
+        using (FileStream stream = File.Create(rotated)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = false,
+                IncludeOutline = false,
+                Rotation = PdfRotation.Rotate90,
+            });
+        }
+        using SKBitmap actual = PdfiumRasterizer.RenderPage(rotated, 0, 300);
+        Assert.Equal(100, actual.Width);
+        Assert.Equal(200, actual.Height);
+        SKColor corner = actual.GetPixel(actual.Width - 3, 3);
+        Assert.True(corner.Red > 180 && corner.Green < 80 && corner.Blue < 80, "Rotated corner is not red: " + corner);
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_ApplyPageRotationMatchesStoredDjVuDirection() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        using (var bitmap = new SKBitmap(200, 100))
+        using (var canvas = new SKCanvas(bitmap)) {
+            canvas.Clear(SKColors.White);
+            using var red = new SKPaint { Color = SKColors.Red };
+            canvas.DrawRect(0, 0, 40, 30, red);
+            using SKImage image = SKImage.FromBitmap(bitmap);
+            using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using FileStream stream = File.Create(png);
+            data.SaveTo(stream);
+        }
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions {
+                    Dpi = 300,
+                    Lossless = true,
+                    Rotation = DjVuRotation.Rotate90,
+                },
+            });
+        using (DjVuDocument document = DjVuDocument.Open(archive)) {
+            Assert.Equal(DjVuRotation.Rotate90, document.ReadPageInfo(0).Rotation);
+        }
+
+        string exported = Path.Combine(temp.Root, "rotated.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = false,
+                IncludeOutline = false,
+                ApplyPageRotation = true,
+            });
+        }
+        using SKBitmap actual = PdfiumRasterizer.RenderPage(exported, 0, 300);
+        Assert.Equal(100, actual.Width);
+        Assert.Equal(200, actual.Height);
+        SKColor corner = actual.GetPixel(3, actual.Height - 3);
+        Assert.True(
+            corner.Red > 180 && corner.Green < 80 && corner.Blue < 80,
+            "Stored 90-degree counter-clockwise rotation was not applied: " + corner);
+    }
+
+    [SkippableFact]
+    public void Pdf_Import_RunsAutomaticOcrWhenRequested() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        string? tessdata;
+        try {
+            tessdata = TesseractOcrEngine.ResolveTessdata();
+        } catch (DirectoryNotFoundException) {
+            Skip.If(true, "tessdata is not available.");
+            return;
+        }
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "ocr.pdf");
+        CreatePdf(pdf, "HELLO 123", pages: 1, new PdfMetadata { Title = "OCR Title" });
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+
+        PdfArchiveService.CreateArchive(
+            pdf,
+            archive,
+            new PdfRenderOptions {
+                Dpi = 200,
+                TextMode = PdfTextMode.None,
+                Ocr = true,
+                OcrLanguage = "eng",
+                OcrTessdataPath = tessdata,
+            },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+
+        using DjVuDocument document = DjVuDocument.Open(archive);
+        string? text = document.GetPageTextInfo(0)?.Text;
+        Assert.False(string.IsNullOrWhiteSpace(text));
+        Assert.Contains("HELLO", text!, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("OCR Title", ArchiveInspector.Read(archive).Metadata["Title"]);
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_RunsOcrBeforeExportWithoutModifyingArchive() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        string? tessdata;
+        try {
+            tessdata = TesseractOcrEngine.ResolveTessdata();
+        } catch (DirectoryNotFoundException) {
+            Skip.If(true, "tessdata is not available.");
+            return;
+        }
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "HELLO 123");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+
+        string exported = Path.Combine(temp.Root, "export.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = true,
+                IncludeOutline = false,
+                Ocr = true,
+                OcrLanguage = "eng",
+                OcrTessdataPath = tessdata,
+            });
+        }
+
+        string exportedText = PdfiumRasterizer.ExtractText(exported, 0);
+        Assert.Contains("HELLO", exportedText, StringComparison.OrdinalIgnoreCase);
+        using DjVuDocument document = DjVuDocument.Open(archive);
+        Assert.True(string.IsNullOrWhiteSpace(document.GetPageTextInfo(0)?.Text));
+    }
+
+    [SkippableFact]
+    public void Pdf_AddToArchive_ImportsMissingMetadata() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "BASE");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        string pdf = Path.Combine(temp.Root, "add.pdf");
+        CreatePdf(pdf, "ADDED", pages: 1, new PdfMetadata {
+            Title = "Added PDF Title",
+            Author = "Added Author",
+        });
+
+        PdfArchiveService.AddToArchive(
+            archive,
+            pdf,
+            null,
+            new PdfRenderOptions { Dpi = 120, TextMode = PdfTextMode.None },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+            });
+
+        ArchiveInfo info = ArchiveInspector.Read(archive);
+        Assert.Equal(2, info.PageCount);
+        Assert.Equal("Added PDF Title", info.Metadata["Title"]);
+        Assert.Equal("Added Author", info.Metadata["Author"]);
+    }
+
+    [SkippableFact]
+    public void Pdf_AddToArchive_ReplacedPageReceivesPdfTextLayer() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page-0001.png");
+        WritePng(png, "BASE");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        string pdf = Path.Combine(temp.Root, "replace.pdf");
+        CreatePdf(pdf, "REPLACED", pages: 1);
+
+        PdfArchiveService.AddToArchive(
+            archive,
+            pdf,
+            null,
+            new PdfRenderOptions { Dpi = 120, TextMode = PdfTextMode.PdfText },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = false, Quality = 75 },
+                MergePolicy = ArchiveMergePolicy.Replace,
+            });
+
+        ArchiveInfo info = ArchiveInspector.Read(archive);
+        Assert.Equal(1, info.PageCount);
+        using DjVuDocument document = DjVuDocument.Open(archive);
+        Assert.Contains(
+            "REPLACED",
+            document.GetPageTextInfo(0)?.Text ?? "",
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [SkippableFact]
+    public void Pdf_Export_RotatedTextLayerKeepsRotatedGeometry() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Dpi = 300, Lossless = true },
+            });
+        int width;
+        int height;
+        int dpi;
+        using (DjVuDocument document = DjVuDocument.Open(archive)) {
+            DjVuPageInfo info = document.ReadPageInfo(0);
+            width = info.Width;
+            height = info.Height;
+            dpi = info.Dpi;
+        }
+        var pageText = new DjVuPageText(
+            0,
+            0,
+            width,
+            height,
+            new[] {
+                new DjVuTextLine(
+                    10,
+                    10,
+                    100,
+                    40,
+                    new[] { new DjVuTextWord("HELLO", 10, 10, 100, 40) }),
+            });
+        var encoder = new DjVuEncoder(DjVuEnvironment.CreateEncoderOptions());
+        File.WriteAllBytes(
+            archive,
+            encoder.SetPageText(File.ReadAllBytes(archive), 0, pageText));
+
+        string exported = Path.Combine(temp.Root, "rotated.pdf");
+        using (FileStream stream = File.Create(exported)) {
+            SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = true,
+                IncludeOutline = false,
+                Rotation = PdfRotation.Rotate90,
+            });
+        }
+
+        DjVuPageText? extracted = PdfiumRasterizer.ExtractTextLayer(exported, 0, dpi);
+        Assert.NotNull(extracted);
+        DjVuTextWord? word = extracted!.Lines
+            .SelectMany(line => line.Words)
+            .FirstOrDefault(item => item.Text.Contains("HELLO", StringComparison.OrdinalIgnoreCase));
+        Assert.NotNull(word);
+        Assert.True(
+            word!.Width < word.Height,
+            "Rotated word box was not rotated with the page: " + word.Width + "x" + word.Height);
+    }
+
+    [SkippableFact]
     public void Pdf_Export_PreservesDecodedPagePixels() {
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
         using var temp = new TempDirectory();
@@ -796,9 +1302,17 @@ public sealed class M5PdfOcrTests {
         File.WriteAllText(path, builder.ToString(), Encoding.ASCII);
     }
 
-    private static void CreatePdf(string path, string text, int pages) {
+    private static void CreatePdf(string path, string text, int pages, PdfMetadata? metadata = null) {
         using FileStream stream = File.Create(path);
-        using SKDocument pdf = SKDocument.CreatePdf(stream);
+        using SKDocument pdf = metadata == null
+            ? SKDocument.CreatePdf(stream)
+            : SKDocument.CreatePdf(stream, new SKDocumentPdfMetadata {
+                Title = metadata.Title ?? "",
+                Author = metadata.Author ?? "",
+                Subject = metadata.Subject ?? "",
+                Keywords = metadata.Keywords ?? "",
+                Creator = metadata.Creator ?? "",
+            });
         for (int i = 0; i < pages; i++) {
             SKCanvas canvas = pdf.BeginPage(400, 220);
             canvas.Clear(SKColors.White);

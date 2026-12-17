@@ -6,6 +6,7 @@ using System.Threading;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Import;
+using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Runtime;
 using SkiaSharp;
 
@@ -39,6 +40,20 @@ public sealed class PdfRenderOptions {
 
     /// <summary>Controls extraction of the existing PDF text layer.</summary>
     public PdfTextMode TextMode { get; set; } = PdfTextMode.PdfText;
+
+    /// <summary>Controls whether document metadata is copied from the PDF.</summary>
+    public bool ImportMetadata { get; set; } = true;
+
+    /// <summary>Controls whether pages without a text layer are recognized with OCR.</summary>
+    public bool Ocr { get; set; }
+
+    public string OcrLanguage { get; set; } = "rus+eng";
+
+    public string? OcrTessdataPath { get; set; }
+
+    public double OcrMinConfidence { get; set; }
+
+    public bool OcrReplaceExisting { get; set; }
 }
 
 /// <summary>
@@ -97,10 +112,15 @@ public static class PdfArchiveService {
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
         };
         creationOptions = WithRenderDpi(creationOptions, renderOptions.Dpi);
+        if (renderOptions.ImportMetadata) {
+            PdfMetadata metadata = PdfiumRasterizer.GetMetadata(pdfPath, renderOptions.Password);
+            creationOptions = WithDocumentMetadata(creationOptions, metadata.ToArchiveMetadata());
+        }
 
         string tempDirectory = CreateTempDirectory();
         string targetPath = Path.GetFullPath(outputPath);
-        string? stagingPath = renderOptions.TextMode == PdfTextMode.PdfText
+        bool needsPostProcessing = renderOptions.TextMode == PdfTextMode.PdfText || renderOptions.Ocr;
+        string? stagingPath = needsPostProcessing
             ? CreateSiblingTempPath(targetPath)
             : null;
         try {
@@ -129,20 +149,34 @@ public static class PdfArchiveService {
                 IReadOnlyList<int> pageNumbers = ResolvePageNumbers(
                     PdfiumRasterizer.GetPageCount(pdfPath, renderOptions.Password),
                     renderOptions);
-                var texts = new Dictionary<int, DjVuPageText>();
-                for (int i = 0; i < pageNumbers.Count; i++) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    DjVuPageText? text = PdfTextLayerExtractor.ExtractTextLayer(
-                        pdfPath,
-                        pageNumbers[i] - 1,
-                        renderOptions.Dpi,
-                        renderOptions.Password);
-                    if (text != null) {
-                        texts[i] = text;
+                if (renderOptions.TextMode == PdfTextMode.PdfText) {
+                    var texts = new Dictionary<int, DjVuPageText>();
+                    for (int i = 0; i < pageNumbers.Count; i++) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        DjVuPageText? text = PdfTextLayerExtractor.ExtractTextLayer(
+                            pdfPath,
+                            pageNumbers[i] - 1,
+                            renderOptions.Dpi,
+                            renderOptions.Password);
+                        if (text != null) {
+                            texts[i] = text;
+                        }
+                    }
+                    if (texts.Count != 0) {
+                        ArchiveTextLayerWriter.Apply(stagingPath, texts, cancellationToken, progress);
                     }
                 }
-                if (texts.Count != 0) {
-                    ArchiveTextLayerWriter.Apply(stagingPath, texts, cancellationToken, progress);
+                if (renderOptions.Ocr) {
+                    ArchiveOcrService.Recognize(
+                        stagingPath,
+                        new OcrOptions {
+                            Language = renderOptions.OcrLanguage,
+                            TessdataPath = renderOptions.OcrTessdataPath,
+                            ReplaceExisting = renderOptions.OcrReplaceExisting,
+                            MinConfidence = renderOptions.OcrMinConfidence,
+                        },
+                        cancellationToken,
+                        progress);
                 }
                 PublishArchive(stagingPath, targetPath, creationOptions.AllowOverwrite);
                 stagingPath = null;
@@ -171,13 +205,19 @@ public static class PdfArchiveService {
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
         };
         creationOptions = WithRenderDpi(creationOptions, renderOptions.Dpi);
+        PdfMetadata? importedMetadata = renderOptions.ImportMetadata
+            ? PdfiumRasterizer.GetMetadata(pdfPath, renderOptions.Password)
+            : null;
+        bool needsMetadata = importedMetadata != null && !importedMetadata.IsEmpty;
         string tempDirectory = CreateTempDirectory();
         string targetPath = Path.GetFullPath(archivePath);
-        string? backupPath = renderOptions.TextMode == PdfTextMode.PdfText
+        bool needsBackup = renderOptions.TextMode == PdfTextMode.PdfText
+            || renderOptions.Ocr
+            || needsMetadata;
+        string? backupPath = needsBackup
             ? CreateSiblingTempPath(targetPath)
             : null;
         try {
-            int pageCountBefore = ArchiveInspector.Read(archivePath).PageCount;
             HashSet<string> existingPaths = ArchiveInspector.Read(archivePath).Tree
                 .EnumeratePages()
                 .Select(page => page.Path)
@@ -198,31 +238,59 @@ public static class PdfArchiveService {
                 options: creationOptions,
                 cancellationToken: cancellationToken,
                 progress: progress);
-            if (renderOptions.TextMode == PdfTextMode.PdfText) {
+            if (needsMetadata) {
+                ArchiveEditor.SetDocumentMetadata(
+                    archivePath,
+                    importedMetadata!.ToArchiveMetadata(),
+                    overwriteExisting: false,
+                    options: creationOptions,
+                    cancellationToken: cancellationToken,
+                    progress: progress);
+            }
+            if (renderOptions.TextMode == PdfTextMode.PdfText || renderOptions.Ocr) {
                 IReadOnlyList<int> pageNumbers = ResolvePageNumbers(
                     PdfiumRasterizer.GetPageCount(pdfPath, renderOptions.Password),
                     renderOptions);
                 ArchiveInfo after = ArchiveInspector.Read(archivePath);
-                int[] newPages = after.Tree.EnumeratePages()
-                    .Where(page => !existingPaths.Contains(page.Path))
-                    .OrderBy(page => page.PageIndex)
-                    .Select(page => page.PageIndex)
-                    .ToArray();
-                int count = Math.Min(newPages.Length, pageNumbers.Count);
-                var texts = new Dictionary<int, DjVuPageText>();
-                for (int i = 0; i < count; i++) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    DjVuPageText? text = PdfTextLayerExtractor.ExtractTextLayer(
-                        pdfPath,
-                        pageNumbers[i] - 1,
-                        renderOptions.Dpi,
-                        renderOptions.Password);
-                    if (text != null) {
-                        texts[newPages[i]] = text;
+                int[] targetPages = ResolveAddedPageIndices(
+                    after.Tree,
+                    folderPath,
+                    pages,
+                    creationOptions.MergePolicy,
+                    existingPaths);
+                int count = Math.Min(targetPages.Length, pageNumbers.Count);
+                if (renderOptions.TextMode == PdfTextMode.PdfText) {
+                    var texts = new Dictionary<int, DjVuPageText>();
+                    for (int i = 0; i < count; i++) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        DjVuPageText? text = PdfTextLayerExtractor.ExtractTextLayer(
+                            pdfPath,
+                            pageNumbers[i] - 1,
+                            renderOptions.Dpi,
+                            renderOptions.Password);
+                        if (text != null) {
+                            texts[targetPages[i]] = text;
+                        }
+                    }
+                    if (texts.Count != 0) {
+                        ArchiveTextLayerWriter.Apply(archivePath, texts, cancellationToken, progress);
                     }
                 }
-                if (texts.Count != 0) {
-                    ArchiveTextLayerWriter.Apply(archivePath, texts, cancellationToken, progress);
+                if (renderOptions.Ocr) {
+                    int[] ocrPages = targetPages.Take(count).ToArray();
+                    if (ocrPages.Length != 0) {
+                        ArchiveOcrService.Recognize(
+                            archivePath,
+                            new OcrOptions {
+                                Language = renderOptions.OcrLanguage,
+                                TessdataPath = renderOptions.OcrTessdataPath,
+                                ReplaceExisting = renderOptions.OcrReplaceExisting,
+                                MinConfidence = renderOptions.OcrMinConfidence,
+                                PageIndices = ocrPages,
+                            },
+                            cancellationToken,
+                            progress);
+                    }
                 }
             }
             return editResult;
@@ -273,6 +341,35 @@ public static class PdfArchiveService {
         return files;
     }
 
+    private static int[] ResolveAddedPageIndices(
+        ArchiveTree tree,
+        string? folderPath,
+        IReadOnlyList<string> sourceFiles,
+        ArchiveMergePolicy mergePolicy,
+        IReadOnlySet<string> existingPaths) {
+
+        ArchiveFolder folder = string.IsNullOrWhiteSpace(folderPath)
+            ? tree.Root
+            : tree.FindFolder(folderPath!)
+                ?? throw new InvalidOperationException("The target folder was not found: " + folderPath);
+        if (mergePolicy == ArchiveMergePolicy.Replace) {
+            var result = new int[sourceFiles.Count];
+            for (int i = 0; i < sourceFiles.Count; i++) {
+                string fileName = Path.GetFileName(sourceFiles[i]);
+                string pagePath = folder.IsRoot ? fileName : folder.Path + "/" + fileName;
+                ArchivePage page = tree.FindPage(pagePath)
+                    ?? throw new InvalidOperationException("The added page was not found: " + pagePath);
+                result[i] = page.PageIndex;
+            }
+            return result;
+        }
+        return folder.Children
+            .OfType<ArchivePage>()
+            .Where(page => !existingPaths.Contains(page.Path))
+            .Select(page => page.PageIndex)
+            .ToArray();
+    }
+
     private static IReadOnlyList<int> ResolvePageNumbers(int pageCount, PdfRenderOptions options) {
         IReadOnlyList<int> pages;
         if (options.Pages != null) {
@@ -308,12 +405,45 @@ public static class PdfArchiveService {
             PaletteColors = options.EncodeOptions.PaletteColors,
             CancellationToken = options.EncodeOptions.CancellationToken,
         };
+        return CopyOptions(options, encode, options.DocumentMetadata);
+    }
+
+    private static ArchiveCreationOptions WithDocumentMetadata(
+        ArchiveCreationOptions options,
+        IReadOnlyDictionary<string, string> metadata) {
+
+        if (metadata == null || metadata.Count == 0) {
+            return options;
+        }
+        var merged = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, string> item in metadata) {
+            merged[item.Key] = item.Value;
+        }
+        if (options.DocumentMetadata != null) {
+            foreach (KeyValuePair<string, string> item in options.DocumentMetadata) {
+                merged[item.Key] = item.Value;
+            }
+        }
+        return CopyOptions(options, options.EncodeOptions, merged);
+    }
+
+    private static ArchiveCreationOptions CopyOptions(
+        ArchiveCreationOptions options,
+        DjVuEncodeOptions encodeOptions,
+        IReadOnlyDictionary<string, string>? documentMetadata) {
+
         return new ArchiveCreationOptions {
             AllowOverwrite = options.AllowOverwrite,
             EncoderOptions = options.EncoderOptions,
-            EncodeOptions = encode,
+            EncodeOptions = encodeOptions,
             RequireOutline = options.RequireOutline,
+            TempDirectory = options.TempDirectory,
+            MergePolicy = options.MergePolicy,
+            MaxDegreeOfParallelism = options.MaxDegreeOfParallelism,
+            NoReencode = options.NoReencode,
+            SortOrder = options.SortOrder,
             ConfirmSkipImage = options.ConfirmSkipImage,
+            DocumentMetadata = documentMetadata,
         };
     }
 

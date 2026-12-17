@@ -67,6 +67,11 @@ public sealed class ArchiveCreationOptions {
     /// If unset, decoding failures are reported as errors.
     /// </summary>
     public Func<string, CancellationToken, bool>? ConfirmSkipImage { get; set; }
+
+    /// <summary>
+    /// Gets or sets optional document metadata written to the created archive.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? DocumentMetadata { get; set; }
 }
 
 /// <summary>
@@ -345,7 +350,7 @@ public static class ArchiveCreator {
                 plan.Tree,
                 encoder,
                 options.EncodeOptions,
-                documentMetadata: null,
+                documentMetadata: options.DocumentMetadata,
                 requireOutline: options.RequireOutline,
                 cancellationToken);
             document = writeResult.Document;

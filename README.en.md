@@ -138,11 +138,16 @@ dvfolio export-pdf archive.djvu out.pdf
 dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5,8
 ```
 
-- `export-pdf` includes the invisible text layer and transfers the archive
-  outline to PDF bookmarks by default; `--no-text` exports images only, and
-  `--no-outline` disables bookmarks;
-- OCR does not run automatically on PDF import or before PDF export — run
-  `dvfolio ocr` separately;
+- `export-pdf` includes the invisible text layer, archive metadata and
+  transfers the archive outline to PDF bookmarks by default; `--no-text`
+  exports images only, `--no-outline` disables bookmarks, `--compression`,
+  `--quality`, `--rotate` and `--use-page-rotation` control compression and
+  page rotation, and `--title`/`--author`/`--subject`/`--keywords`/`--creator`/
+  `--producer` override metadata;
+- PDF import transfers document metadata (disable with `--no-pdf-metadata`);
+  OCR on PDF import and before PDF export runs only with an explicit `--ocr`
+  (or the matching UI checkbox), while the separate `dvfolio ocr` command
+  remains available;
 - OCR supports page/node selection (`--pages`, `--node`), languages
   (`--lang`), a `tessdata` directory (`--tessdata`), a word confidence
   threshold (`--min-confidence`, 0–100), `--no-replace` to skip pages that
@@ -202,8 +207,8 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
 
 ## Limitations
 
-- PDF import does not transfer PDF metadata and does not run OCR
-  automatically;
+- PDF import transfers PDF metadata (disable with `--no-pdf-metadata`) and
+  does not run OCR without an explicit `--ocr`;
 - indirect DjVu supports reading, editing, OCR, and text layer writing; the
   indirect structure is preserved on edit (documents with shared `FORM:DJVI`
   or a nonstandard structure are rebuilt as bundled);

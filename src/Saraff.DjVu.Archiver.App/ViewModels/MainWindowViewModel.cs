@@ -172,6 +172,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         }
     }
 
+    public IReadOnlyDictionary<string, string> ArchiveMetadata =>
+        this._session.Info?.Metadata
+        ?? new Dictionary<string, string>(StringComparer.Ordinal);
+
     public void ApplySettings(AppSettings settings) {
         this._session.CreationSettings = new ArchiveCreationSettings(
             settings.DefaultProfile,
@@ -340,13 +344,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         string pdfPath,
         string outputPath,
         ArchiveCreationSettings settings,
-        bool allowOverwrite = false) {
+        bool allowOverwrite = false,
+        PdfRenderOptions? renderOptions = null) {
 
         return await this.RunAsync(Loc.T("Status.ImportPdf"), "Import", async (cancellationToken, progress) => {
             await this.SavePendingIfDirtyAsync(cancellationToken, progress);
-            var render = new PdfRenderOptions {
-                Dpi = settings.Dpi > 0 ? settings.Dpi : 300,
-            };
+            var render = renderOptions ?? new PdfRenderOptions();
+            if (render.Dpi <= 0) {
+                render.Dpi = settings.Dpi > 0 ? settings.Dpi : 300;
+            }
             await this._session.CreateFromPdfAsync(
                 pdfPath,
                 outputPath,
@@ -363,7 +369,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         }, bindToCurrentDocument: false);
     }
 
-    public async Task<bool> AddPdfAsync(string pdfPath, string? folderPath) {
+    public async Task<bool> AddPdfAsync(
+        string pdfPath,
+        string? folderPath,
+        PdfRenderOptions? renderOptions = null) {
+
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
             return false;
@@ -372,11 +382,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         return await this.RunAsync(Loc.T("Status.AddingPdf"), "Import", async (cancellationToken, progress) => {
             await this.SavePendingIfDirtyAsync(cancellationToken, progress);
             string archive = this._session.ArchivePath!;
+            var render = renderOptions ?? new PdfRenderOptions();
+            if (render.Dpi <= 0) {
+                render.Dpi = settings.Dpi > 0 ? settings.Dpi : 300;
+            }
             await this._session.AddPdfAsync(
                 archive,
                 pdfPath,
                 folderPath,
-                new PdfRenderOptions { Dpi = settings.Dpi > 0 ? settings.Dpi : 300 },
+                render,
                 settings,
                 cancellationToken,
                 progress);
@@ -456,7 +470,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         string? nodePath,
         bool allPages,
         bool includeTextLayer,
-        bool includeOutline = true) {
+        bool includeOutline = true,
+        PdfExportOptions? exportOptions = null) {
 
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
@@ -474,7 +489,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 includeTextLayer,
                 includeOutline,
                 cancellationToken,
-                progress);
+                progress,
+                exportOptions);
             this.Status = Loc.F("Status.ExportPdfDone", count);
         });
     }

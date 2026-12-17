@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Saraff.DjVu.Archiver.App.Views.ExportPdfWindow"
         Title="{DynamicResource Loc_ExportPdf_Title}"
-        Width="440"
+        Width="540"
         SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
@@ -15,9 +15,42 @@
     </StackPanel>
     <CheckBox x:Name="TextLayerBox" Content="{DynamicResource Loc_ExportPdf_TextLayer}" IsChecked="True" />
     <CheckBox x:Name="OutlineBox" Content="{DynamicResource Loc_ExportPdf_Outline}" IsChecked="True" />
+    <CheckBox x:Name="OcrBox" Content="{DynamicResource Loc_ExportPdf_Ocr}" />
+
+    <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="6">
+      <TextBlock Text="{DynamicResource Loc_ExportPdf_Compression}" VerticalAlignment="Center" />
+      <ComboBox x:Name="CompressionBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="Compression_Changed">
+        <ComboBoxItem Content="{DynamicResource Loc_ExportPdf_CompressionLossless}" Tag="lossless" />
+        <ComboBoxItem Content="{DynamicResource Loc_ExportPdf_CompressionJpeg}" Tag="jpeg" />
+      </ComboBox>
+      <TextBlock Grid.Row="1" Text="{DynamicResource Loc_ExportPdf_Quality}" VerticalAlignment="Center" />
+      <NumericUpDown x:Name="QualityBox" Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="100" Increment="5" />
+      <TextBlock Grid.Row="2" Text="{DynamicResource Loc_ExportPdf_Rotation}" VerticalAlignment="Center" />
+      <ComboBox x:Name="RotationBox" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch">
+        <ComboBoxItem Content="{DynamicResource Loc_ExportPdf_Rotation0}" Tag="0" />
+        <ComboBoxItem Content="{DynamicResource Loc_ExportPdf_Rotation90}" Tag="90" />
+        <ComboBoxItem Content="{DynamicResource Loc_ExportPdf_Rotation180}" Tag="180" />
+        <ComboBoxItem Content="{DynamicResource Loc_ExportPdf_Rotation270}" Tag="270" />
+      </ComboBox>
+      <CheckBox x:Name="ApplyPageRotationBox" Grid.Row="3" Grid.ColumnSpan="2"
+                Content="{DynamicResource Loc_ExportPdf_UsePageRotation}" />
+    </Grid>
+
+    <TextBlock Text="{DynamicResource Loc_ExportPdf_Metadata}" FontWeight="SemiBold" Margin="0,4,0,0" />
+    <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="6">
+      <TextBlock Text="{DynamicResource Loc_ExportPdf_TitleLabel}" VerticalAlignment="Center" />
+      <TextBox x:Name="TitleBox" Grid.Column="1" />
+      <TextBlock Grid.Row="1" Text="{DynamicResource Loc_ExportPdf_AuthorLabel}" VerticalAlignment="Center" />
+      <TextBox x:Name="AuthorBox" Grid.Row="1" Grid.Column="1" />
+      <TextBlock Grid.Row="2" Text="{DynamicResource Loc_ExportPdf_SubjectLabel}" VerticalAlignment="Center" />
+      <TextBox x:Name="SubjectBox" Grid.Row="2" Grid.Column="1" />
+      <TextBlock Grid.Row="3" Text="{DynamicResource Loc_ExportPdf_KeywordsLabel}" VerticalAlignment="Center" />
+      <TextBox x:Name="KeywordsBox" Grid.Row="3" Grid.Column="1" />
+    </Grid>
+
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
       <Button Content="{DynamicResource Loc_Common_Cancel}" IsCancel="True" Click="Cancel_Click" />
-      <Button Content="{DynamicResource Loc_Common_Export}" Click="Export_Click" />
+      <Button Content="{DynamicResource Loc_Common_Export}" IsDefault="True" Click="Export_Click" />
     </StackPanel>
   </StackPanel>
 </Window>

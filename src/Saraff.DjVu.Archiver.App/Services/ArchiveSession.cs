@@ -424,7 +424,8 @@ internal sealed class ArchiveSession {
         bool includeTextLayer,
         bool includeOutline = true,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        PdfExportOptions? exportOptions = null) {
 
         return await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -437,15 +438,40 @@ internal sealed class ArchiveSession {
             try {
                 int count;
                 using (FileStream stream = File.Create(temporary)) {
-                    count = SkiaPdfExporter.Export(
-                        archivePath,
-                        stream,
-                        nodePath,
-                        pageIndices,
-                        includeTextLayer,
-                        cancellationToken,
-                        progress,
-                        includeOutline);
+                    if (exportOptions == null) {
+                        count = SkiaPdfExporter.Export(
+                            archivePath,
+                            stream,
+                            nodePath,
+                            pageIndices,
+                            includeTextLayer,
+                            cancellationToken,
+                            progress,
+                            includeOutline);
+                    } else {
+                        var options = new PdfExportOptions {
+                            NodePath = exportOptions.NodePath ?? nodePath,
+                            PageIndices = exportOptions.PageIndices ?? pageIndices,
+                            IncludeTextLayer = exportOptions.IncludeTextLayer,
+                            IncludeOutline = exportOptions.IncludeOutline,
+                            ImageCompression = exportOptions.ImageCompression,
+                            JpegQuality = exportOptions.JpegQuality,
+                            Rotation = exportOptions.Rotation,
+                            ApplyPageRotation = exportOptions.ApplyPageRotation,
+                            Metadata = exportOptions.Metadata,
+                            Ocr = exportOptions.Ocr,
+                            OcrLanguage = exportOptions.OcrLanguage,
+                            OcrTessdataPath = exportOptions.OcrTessdataPath,
+                            OcrMinConfidence = exportOptions.OcrMinConfidence,
+                            OcrReplaceExisting = exportOptions.OcrReplaceExisting,
+                        };
+                        count = SkiaPdfExporter.Export(
+                            archivePath,
+                            stream,
+                            options,
+                            cancellationToken,
+                            progress);
+                    }
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (File.Exists(fullOutput)) {

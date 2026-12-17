@@ -53,6 +53,66 @@ public static class PdfiumRasterizer {
     }
 
     /// <summary>
+    /// Reads the standard document information metadata of a PDF document.
+    /// </summary>
+    public static PdfMetadata GetMetadata(string path, string? password = null) {
+        if (path == null) {
+            throw new ArgumentNullException(nameof(path));
+        }
+        lock (Gate) {
+            EnsureInitialized();
+            FpdfDocumentT? document = fpdfview.FPDF_LoadDocument(path, password);
+            if (document == null) {
+                throw new InvalidOperationException(
+                    "Не удалось открыть PDF (код PDFium " + fpdfview.FPDF_GetLastError() + "): " + path);
+            }
+            try {
+                return new PdfMetadata {
+                    Title = ReadMetaText(document, "Title"),
+                    Author = ReadMetaText(document, "Author"),
+                    Subject = ReadMetaText(document, "Subject"),
+                    Keywords = ReadMetaText(document, "Keywords"),
+                    Creator = ReadMetaText(document, "Creator"),
+                    Producer = ReadMetaText(document, "Producer"),
+                    CreationDate = ReadMetaText(document, "CreationDate"),
+                    ModDate = ReadMetaText(document, "ModDate"),
+                };
+            } finally {
+                fpdfview.FPDF_CloseDocument(document);
+            }
+        }
+    }
+
+    private static string? ReadMetaText(FpdfDocumentT document, string tag) {
+        ulong length = fpdf_doc.FPDF_GetMetaText(document, tag, IntPtr.Zero, 0);
+        if (length <= 2 || length > int.MaxValue) {
+            return null;
+        }
+        var buffer = new byte[checked((int)length)];
+        GCHandle handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try {
+            ulong written = fpdf_doc.FPDF_GetMetaText(
+                document,
+                tag,
+                handle.AddrOfPinnedObject(),
+                length);
+            if (written <= 2) {
+                return null;
+            }
+        } finally {
+            handle.Free();
+        }
+        int charCount = buffer.Length / 2;
+        while (charCount > 0 && buffer[(charCount - 1) * 2] == 0 && buffer[(charCount - 1) * 2 + 1] == 0) {
+            charCount--;
+        }
+        if (charCount == 0) {
+            return null;
+        }
+        return Encoding.Unicode.GetString(buffer, 0, charCount * 2).TrimEnd('\0');
+    }
+
+    /// <summary>
     /// Extracts text from one PDF page.
     /// </summary>
     public static string ExtractText(string path, int pageIndex, string? password = null) {

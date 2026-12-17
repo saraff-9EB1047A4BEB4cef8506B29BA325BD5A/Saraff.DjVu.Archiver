@@ -24,6 +24,7 @@ using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Extraction;
 using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Paths;
+using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Runtime;
 
 namespace Saraff.DjVu.Archiver.App.Views;
@@ -303,7 +304,8 @@ public partial class MainWindow : Window {
                 source,
                 outputPath,
                 pdfSettings,
-                allowOverwrite);
+                allowOverwrite,
+                this.CreatePdfRenderOptions(pdfSettings.Dpi, this._appSettings.PdfImportMetadata, this._appSettings.PdfOcrOnImport));
         } else {
             created = await this.ViewModel.CreateAsync(
                 new[] { source },
@@ -948,15 +950,23 @@ public partial class MainWindow : Window {
             bool created;
             if (pdf != null) {
                 ArchiveCreationSettings pdfSettings = result.Settings with {
-                    Dpi = result.Settings.Dpi > 0 ? result.Settings.Dpi : 300,
+                    Dpi = result.Settings.Dpi > 0
+                        ? result.Settings.Dpi
+                        : (this._appSettings.PdfDpi > 0 ? this._appSettings.PdfDpi : 300),
                 };
                 created = await this.ViewModel.CreateFromPdfAsync(
                     pdf,
                     result.OutputPath,
                     pdfSettings,
-                    allowOverwrite: result.AllowOverwrite || result.ApprovedOverwritePaths.Count != 0);
+                    allowOverwrite: result.AllowOverwrite || result.ApprovedOverwritePaths.Count != 0,
+                    renderOptions: this.CreatePdfRenderOptions(
+                        pdfSettings.Dpi,
+                        result.ImportPdfMetadata,
+                        result.OcrOnImport));
                 if (created) {
                     this._appSettings.PdfDpi = pdfSettings.Dpi;
+                    this._appSettings.PdfImportMetadata = result.ImportPdfMetadata;
+                    this._appSettings.PdfOcrOnImport = result.OcrOnImport;
                 }
             } else {
                 created = await this.ViewModel.CreateAsync(
@@ -1531,7 +1541,13 @@ public partial class MainWindow : Window {
         }
         string? folder = TargetFolder(target);
         if (IsSinglePdf(files)) {
-            await this.ViewModel.AddPdfAsync(GetLocalPath(files[0]), folder);
+            await this.ViewModel.AddPdfAsync(
+                GetLocalPath(files[0]),
+                folder,
+                this.CreatePdfRenderOptions(
+                    this._appSettings.PdfDpi,
+                    this._appSettings.PdfImportMetadata,
+                    this._appSettings.PdfOcrOnImport));
         } else if (IsImageImport(files)) {
             await this.ViewModel.AddToFolderAsync(files.Select(GetLocalPath).ToArray(), folder);
         }
@@ -2010,8 +2026,34 @@ public partial class MainWindow : Window {
         string? pdf = await this.PickPdfAsync(Loc.F("Dialogs.Picker.AddPdfTitle", FormatDestination(folderPath)));
         if (pdf != null
             && (contextNode == null || this.IsCurrentTreeNode(contextNode))) {
-            await this.ViewModel.AddPdfAsync(pdf, folderPath);
+            await this.ViewModel.AddPdfAsync(
+                pdf,
+                folderPath,
+                this.CreatePdfRenderOptions(
+                    this._appSettings.PdfDpi,
+                    this._appSettings.PdfImportMetadata,
+                    this._appSettings.PdfOcrOnImport));
         }
+    }
+
+    private static string? MetadataOverride(string value, string? current) {
+        return string.Equals(value, current?.Trim() ?? "", StringComparison.Ordinal)
+            ? null
+            : value;
+    }
+
+    private PdfRenderOptions CreatePdfRenderOptions(int dpi, bool importMetadata, bool runOcr) {
+        return new PdfRenderOptions {
+            Dpi = dpi > 0 ? dpi : (this._appSettings.PdfDpi > 0 ? this._appSettings.PdfDpi : 300),
+            ImportMetadata = importMetadata,
+            Ocr = runOcr,
+            OcrLanguage = string.IsNullOrWhiteSpace(this._appSettings.OcrLanguage)
+                ? "rus+eng"
+                : this._appSettings.OcrLanguage,
+            OcrTessdataPath = this._appSettings.OcrTessdataPath,
+            OcrMinConfidence = this._appSettings.OcrMinConfidence,
+            OcrReplaceExisting = false,
+        };
     }
 
     private async Task RunOcrAsync(ArchiveNodeViewModel? targetNode) {
@@ -2116,12 +2158,22 @@ public partial class MainWindow : Window {
         if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
             return;
         }
-        ExportPdfDialogResult? result = await new ExportPdfWindow(DescribeScope(targetNode))
+        ExportPdfDialogResult? result = await new ExportPdfWindow(
+            DescribeScope(targetNode),
+            this._appSettings,
+            this.ViewModel.ArchiveMetadata)
             .ShowDialog<ExportPdfDialogResult?>(this);
         if (result == null
             || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
             return;
         }
+        this._appSettings.PdfExportCompression = result.Compression == PdfImageCompression.Jpeg
+            ? "jpeg"
+            : "lossless";
+        this._appSettings.PdfExportJpegQuality = result.JpegQuality;
+        this._appSettings.PdfExportRotation = (int)result.Rotation;
+        this._appSettings.PdfExportApplyPageRotation = result.ApplyPageRotation;
+        this._appSettings.PdfExportOcr = result.Ocr;
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
                 Title = Loc.T("Dialogs.Picker.ExportPdf"),
@@ -2135,12 +2187,48 @@ public partial class MainWindow : Window {
             || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
             return;
         }
-        await this.ViewModel.ExportPdfAsync(
+        PdfMetadata currentMetadata = PdfMetadata.FromArchiveMetadata(this.ViewModel.ArchiveMetadata);
+        string? titleOverride = MetadataOverride(result.Title, currentMetadata.Title);
+        string? authorOverride = MetadataOverride(result.Author, currentMetadata.Author);
+        string? subjectOverride = MetadataOverride(result.Subject, currentMetadata.Subject);
+        string? keywordsOverride = MetadataOverride(result.Keywords, currentMetadata.Keywords);
+        bool hasMetadataOverride = titleOverride != null
+            || authorOverride != null
+            || subjectOverride != null
+            || keywordsOverride != null;
+        var exportOptions = new PdfExportOptions {
+            NodePath = result.AllPages ? null : targetNode?.Path,
+            IncludeTextLayer = result.IncludeTextLayer,
+            IncludeOutline = result.IncludeOutline,
+            ImageCompression = result.Compression,
+            JpegQuality = result.JpegQuality,
+            Rotation = result.Rotation,
+            ApplyPageRotation = result.ApplyPageRotation,
+            Metadata = hasMetadataOverride
+                ? new PdfMetadata {
+                    Title = titleOverride,
+                    Author = authorOverride,
+                    Subject = subjectOverride,
+                    Keywords = keywordsOverride,
+                }
+                : null,
+            Ocr = result.Ocr && result.IncludeTextLayer,
+            OcrLanguage = string.IsNullOrWhiteSpace(this._appSettings.OcrLanguage)
+                ? "rus+eng"
+                : this._appSettings.OcrLanguage,
+            OcrTessdataPath = this._appSettings.OcrTessdataPath,
+            OcrMinConfidence = this._appSettings.OcrMinConfidence,
+            OcrReplaceExisting = false,
+        };
+        if (await this.ViewModel.ExportPdfAsync(
             file.Path.LocalPath,
             result.AllPages ? null : targetNode?.Path,
             result.AllPages,
             result.IncludeTextLayer,
-            result.IncludeOutline);
+            result.IncludeOutline,
+            exportOptions)) {
+            this.SaveSettingsSafe();
+        }
     }
 
     private async Task RunExportTiffAsync(ArchiveNodeViewModel? targetNode) {

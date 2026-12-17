@@ -758,6 +758,48 @@ public static class ArchiveEditor {
         return new EditContext(info, encoder, pages, null, null);
     }
 
+    /// <summary>
+    /// Merges document metadata into an existing archive while preserving its tree and pages.
+    /// </summary>
+    public static ArchiveEditResult SetDocumentMetadata(
+        string archivePath,
+        IReadOnlyDictionary<string, string> metadata,
+        bool overwriteExisting = true,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (archivePath == null) {
+            throw new ArgumentNullException(nameof(archivePath));
+        }
+        if (metadata == null) {
+            throw new ArgumentNullException(nameof(metadata));
+        }
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        var merged = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, string> item in context.Info.Metadata) {
+            if (string.Equals(item.Key, ArchiveManifestSerializer.TreeMetadataKey, StringComparison.Ordinal)
+                || string.Equals(item.Key, ArchiveManifestSerializer.PagePathMetadataKey, StringComparison.Ordinal)) {
+                continue;
+            }
+            merged[item.Key] = item.Value;
+        }
+        foreach (KeyValuePair<string, string> item in metadata) {
+            if (string.IsNullOrWhiteSpace(item.Key) || item.Value == null) {
+                continue;
+            }
+            if (!overwriteExisting
+                && merged.TryGetValue(item.Key, out string? existing)
+                && !string.IsNullOrWhiteSpace(existing)) {
+                continue;
+            }
+            merged[item.Key] = item.Value;
+        }
+        context.Info = context.Info with { Metadata = merged };
+        return SaveContext(context, archivePath, options, cancellationToken, progress);
+    }
+
     internal static ArchiveEditResult SaveContext(
         EditContext context,
         string archivePath,

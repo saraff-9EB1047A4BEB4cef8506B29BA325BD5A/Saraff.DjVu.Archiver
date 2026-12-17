@@ -1,11 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Ocr;
 using SkiaSharp;
 
 namespace Saraff.DjVu.Archiver.Pdf;
@@ -28,67 +30,125 @@ public static class SkiaPdfExporter {
         IProgress<ArchiveProgress>? progress = null,
         bool includeOutline = true) {
 
+        return Export(
+            archivePath,
+            output,
+            new PdfExportOptions {
+                NodePath = nodePath,
+                PageIndices = pageIndices,
+                IncludeTextLayer = includeTextLayer,
+                IncludeOutline = includeOutline,
+            },
+            cancellationToken,
+            progress);
+    }
+
+    /// <summary>
+    /// Exports selected pages to PDF using extended export options.
+    /// </summary>
+    public static int Export(
+        string archivePath,
+        Stream output,
+        PdfExportOptions options,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
         if (archivePath == null) {
             throw new ArgumentNullException(nameof(archivePath));
         }
         if (output == null) {
             throw new ArgumentNullException(nameof(output));
         }
+        if (options == null) {
+            throw new ArgumentNullException(nameof(options));
+        }
+        if (options.JpegQuality < 1 || options.JpegQuality > 100) {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                "Качество JPEG должно быть в диапазоне от 1 до 100.");
+        }
 
         ArchiveInfo archive = ArchiveInspector.Read(archivePath);
-        IReadOnlyList<int> pageIndexes = ResolvePages(archive.Tree, nodePath, pageIndices);
+        IReadOnlyList<int> pageIndexes = ResolvePages(
+            archive.Tree,
+            options.NodePath,
+            options.PageIndices);
         if (pageIndexes.Count == 0) {
             throw new InvalidOperationException("Не выбрано ни одной страницы для экспорта в PDF.");
         }
+        PdfMetadata metadata = ResolveMetadata(archive, options.Metadata);
 
-        using DjVuDocument document = DocumentAccess.Open(archivePath);
-        if (includeOutline) {
-            IReadOnlyList<PdfOutlineEntry> outline = BuildOutline(archive, pageIndexes);
-            if (outline.Count != 0) {
-                string temporaryDirectory = ResolveStagingDirectory(output);
-                Directory.CreateDirectory(temporaryDirectory);
-                string temporary = Path.Combine(
-                    temporaryDirectory,
-                    "dvfolio-pdf-" + Guid.NewGuid().ToString("N") + ".tmp");
-                try {
-                    int count;
-                    using (FileStream stream = File.Create(temporary)) {
-                        count = RenderPages(
-                            archivePath,
-                            document,
-                            stream,
-                            pageIndexes,
-                            includeTextLayer,
-                            cancellationToken,
-                            progress);
-                    }
-                    cancellationToken.ThrowIfCancellationRequested();
-                    PdfOutlineInjector.Apply(
-                        temporary,
-                        output,
-                        outline,
-                        pageIndexes.Count,
-                        cancellationToken);
-                    return count;
-                } finally {
+        OcrRenderContext? ocr = null;
+        if (options.Ocr && options.IncludeTextLayer) {
+            string tessdataPath = TesseractOcrEngine.ResolveTessdata(options.OcrTessdataPath);
+            string language = string.IsNullOrWhiteSpace(options.OcrLanguage)
+                ? "rus+eng"
+                : options.OcrLanguage;
+            TesseractOcrEngine.EnsureLanguages(tessdataPath, language);
+            ocr = new OcrRenderContext(
+                new TesseractOcrEngine(),
+                tessdataPath,
+                language,
+                CreateTempDirectory());
+        }
+        try {
+            using DjVuDocument document = DocumentAccess.Open(archivePath);
+            if (options.IncludeOutline) {
+                IReadOnlyList<PdfOutlineEntry> outline = BuildOutline(archive, pageIndexes);
+                if (outline.Count != 0) {
+                    string temporaryDirectory = ResolveStagingDirectory(output);
+                    Directory.CreateDirectory(temporaryDirectory);
+                    string temporary = Path.Combine(
+                        temporaryDirectory,
+                        "dvfolio-pdf-" + Guid.NewGuid().ToString("N") + ".tmp");
                     try {
-                        if (File.Exists(temporary)) {
-                            File.Delete(temporary);
+                        int count;
+                        using (FileStream stream = File.Create(temporary)) {
+                            count = RenderPages(
+                                archivePath,
+                                document,
+                                stream,
+                                pageIndexes,
+                                options,
+                                metadata,
+                                ocr,
+                                cancellationToken,
+                                progress);
                         }
-                    } catch (IOException) {
-                    } catch (UnauthorizedAccessException) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        PdfOutlineInjector.Apply(
+                            temporary,
+                            output,
+                            outline,
+                            pageIndexes.Count,
+                            cancellationToken);
+                        return count;
+                    } finally {
+                        try {
+                            if (File.Exists(temporary)) {
+                                File.Delete(temporary);
+                            }
+                        } catch (IOException) {
+                        } catch (UnauthorizedAccessException) {
+                        }
                     }
                 }
             }
+            return RenderPages(
+                archivePath,
+                document,
+                output,
+                pageIndexes,
+                options,
+                metadata,
+                ocr,
+                cancellationToken,
+                progress);
+        } finally {
+            if (ocr != null) {
+                DeleteDirectory(ocr.TempDirectory);
+            }
         }
-        return RenderPages(
-            archivePath,
-            document,
-            output,
-            pageIndexes,
-            includeTextLayer,
-            cancellationToken,
-            progress);
     }
 
     private static int RenderPages(
@@ -96,16 +156,29 @@ public static class SkiaPdfExporter {
         DjVuDocument document,
         Stream output,
         IReadOnlyList<int> pageIndexes,
-        bool includeTextLayer,
+        PdfExportOptions options,
+        PdfMetadata metadata,
+        OcrRenderContext? ocr,
         CancellationToken cancellationToken,
         IProgress<ArchiveProgress>? progress) {
 
         // Use the DPI constructor: the zero-initialized struct sets JPEG quality to 0.
-        SKDocumentPdfMetadata metadata = new(SKDocumentPdfMetadata.DefaultRasterDpi) {
-            Title = Path.GetFileNameWithoutExtension(archivePath),
-            Creator = "SARAFF DjVuFolio",
+        int encodingQuality = options.ImageCompression == PdfImageCompression.Jpeg
+            ? options.JpegQuality
+            : SKDocumentPdfMetadata.DefaultEncodingQuality;
+        SKDocumentPdfMetadata pdfMetadata = new(
+            SKDocumentPdfMetadata.DefaultRasterDpi,
+            encodingQuality) {
+            Title = metadata.Title ?? "",
+            Author = metadata.Author ?? "",
+            Subject = metadata.Subject ?? "",
+            Keywords = metadata.Keywords ?? "",
+            Creator = metadata.Creator ?? "",
+            Producer = metadata.Producer ?? "",
+            Creation = PdfMetadata.TryParseDate(metadata.CreationDate),
+            Modified = PdfMetadata.TryParseDate(metadata.ModDate),
         };
-        using SKDocument pdf = SKDocument.CreatePdf(output, metadata)
+        using SKDocument pdf = SKDocument.CreatePdf(output, pdfMetadata)
             ?? throw new InvalidOperationException("Не удалось создать PDF-документ.");
         using SKTypeface typeface = SKTypeface.FromFamilyName("Arial") ?? SKTypeface.Default;
         int count = 0;
@@ -114,30 +187,228 @@ public static class SkiaPdfExporter {
             DjVuPageInfo pageInfo = document.ReadPageInfo(pageIndex);
             int dpi = pageInfo.Dpi > 0 ? pageInfo.Dpi : 300;
             float scale = 72f / dpi;
-            float pageWidth = pageInfo.Width * scale;
-            float pageHeight = pageInfo.Height * scale;
+            int sourceWidth = pageInfo.Width;
+            int sourceHeight = pageInfo.Height;
+            PdfRotation rotation = options.Rotation;
+            if (options.ApplyPageRotation) {
+                rotation = CombineRotations(rotation, FromDjVuRotation(pageInfo.Rotation));
+            }
 
             DjVuBitmap rendered = document.RenderPage(pageIndex, new DjVuRenderOptions {
                 PixelFormat = DjVuPixelFormat.Rgb24,
                 ApplyInitialRotation = false,
+                Rotation = DjVuRotation.None,
                 CancellationToken = cancellationToken,
             });
-            using SKBitmap bitmap = SkiaPageImageEncoder.ToSkiaBitmap(rendered);
-            SKCanvas canvas = pdf.BeginPage(pageWidth, pageHeight);
-            canvas.DrawBitmap(bitmap, new SKRect(0, 0, pageWidth, pageHeight));
-
-            if (includeTextLayer) {
-                DjVuPageText? text = document.GetPageTextInfo(pageIndex);
-                if (text != null) {
-                    DrawTextLayer(canvas, text, scale, pageHeight, typeface);
+            using SKBitmap raw = SkiaPageImageEncoder.ToSkiaBitmap(rendered);
+            SKBitmap? rotated = null;
+            SKBitmap bitmap = raw;
+            try {
+                if (sourceWidth <= 0) {
+                    sourceWidth = raw.Width;
                 }
+                if (sourceHeight <= 0) {
+                    sourceHeight = raw.Height;
+                }
+                if (rotation != PdfRotation.None) {
+                    rotated = RotateBitmap(raw, rotation);
+                    bitmap = rotated;
+                }
+                bool swap = rotation is PdfRotation.Rotate90 or PdfRotation.Rotate270;
+                int outputWidth = swap ? sourceHeight : sourceWidth;
+                int outputHeight = swap ? sourceWidth : sourceHeight;
+                float pageWidth = outputWidth * scale;
+                float pageHeight = outputHeight * scale;
+
+                SKCanvas canvas = pdf.BeginPage(pageWidth, pageHeight);
+                canvas.DrawBitmap(bitmap, new SKRect(0, 0, pageWidth, pageHeight));
+
+                if (options.IncludeTextLayer) {
+                    DjVuPageText? existing = document.GetPageTextInfo(pageIndex);
+                    if (ocr != null
+                        && (options.OcrReplaceExisting
+                            || existing == null
+                            || string.IsNullOrWhiteSpace(existing.Text))) {
+                        DjVuPageText? recognized = RecognizePage(
+                            ocr,
+                            bitmap,
+                            pageIndex,
+                            outputWidth,
+                            outputHeight,
+                            options,
+                            cancellationToken);
+                        if (recognized != null) {
+                            DrawTextLayer(canvas, recognized, scale, pageHeight, typeface);
+                        }
+                    } else if (existing != null) {
+                        DrawRotatedTextLayer(
+                            canvas,
+                            existing,
+                            scale,
+                            sourceWidth,
+                            sourceHeight,
+                            rotation,
+                            typeface);
+                    }
+                }
+                pdf.EndPage();
+            } finally {
+                rotated?.Dispose();
             }
-            pdf.EndPage();
             count++;
             progress?.Report(new ArchiveProgress("pdf", count, pageIndexes.Count, "Страница " + (pageIndex + 1)));
         }
         pdf.Close();
         return count;
+    }
+
+    private static DjVuPageText RecognizePage(
+        OcrRenderContext ocr,
+        SKBitmap bitmap,
+        int pageIndex,
+        int targetWidth,
+        int targetHeight,
+        PdfExportOptions options,
+        CancellationToken cancellationToken) {
+
+        cancellationToken.ThrowIfCancellationRequested();
+        string png = Path.Combine(
+            ocr.TempDirectory,
+            "page-" + pageIndex.ToString("D4", CultureInfo.InvariantCulture) + ".png");
+        using (SKImage image = SKImage.FromBitmap(bitmap))
+        using (SKData data = image.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("Не удалось подготовить страницу для OCR."))
+        using (FileStream stream = File.Create(png)) {
+            data.SaveTo(stream);
+        }
+        try {
+            OcrPage recognized = ocr.Engine.RecognizePng(png, ocr.Language, ocr.TessdataPath);
+            return ArchiveOcrService.MapPage(
+                recognized,
+                targetWidth,
+                targetHeight,
+                bitmap.Width,
+                bitmap.Height,
+                options.OcrMinConfidence);
+        } finally {
+            try {
+                if (File.Exists(png)) {
+                    File.Delete(png);
+                }
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
+        }
+    }
+
+    private static SKBitmap RotateBitmap(SKBitmap source, PdfRotation rotation) {
+        bool swap = rotation is PdfRotation.Rotate90 or PdfRotation.Rotate270;
+        int width = swap ? source.Height : source.Width;
+        int height = swap ? source.Width : source.Height;
+        var result = new SKBitmap(new SKImageInfo(
+            width,
+            height,
+            source.ColorType,
+            source.AlphaType));
+        try {
+            using var canvas = new SKCanvas(result);
+            switch (rotation) {
+                case PdfRotation.Rotate90:
+                    canvas.Translate(width, 0);
+                    canvas.RotateDegrees(90);
+                    break;
+                case PdfRotation.Rotate180:
+                    canvas.Translate(width, height);
+                    canvas.RotateDegrees(180);
+                    break;
+                case PdfRotation.Rotate270:
+                    canvas.Translate(0, height);
+                    canvas.RotateDegrees(270);
+                    break;
+            }
+            canvas.DrawBitmap(source, 0, 0);
+            return result;
+        } catch {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    private static void DrawRotatedTextLayer(
+        SKCanvas canvas,
+        DjVuPageText text,
+        float scale,
+        int sourceWidth,
+        int sourceHeight,
+        PdfRotation rotation,
+        SKTypeface typeface) {
+
+        float sourcePageWidth = sourceWidth * scale;
+        float sourcePageHeight = sourceHeight * scale;
+        if (rotation == PdfRotation.None) {
+            DrawTextLayer(canvas, text, scale, sourcePageHeight, typeface);
+            return;
+        }
+        canvas.Save();
+        try {
+            switch (rotation) {
+                case PdfRotation.Rotate90:
+                    canvas.Translate(sourcePageHeight, 0);
+                    canvas.RotateDegrees(90);
+                    break;
+                case PdfRotation.Rotate180:
+                    canvas.Translate(sourcePageWidth, sourcePageHeight);
+                    canvas.RotateDegrees(180);
+                    break;
+                case PdfRotation.Rotate270:
+                    canvas.Translate(0, sourcePageWidth);
+                    canvas.RotateDegrees(270);
+                    break;
+            }
+            DrawTextLayer(canvas, text, scale, sourcePageHeight, typeface);
+        } finally {
+            canvas.Restore();
+        }
+    }
+
+    private static PdfRotation FromDjVuRotation(DjVuRotation rotation) {
+        return rotation switch {
+            DjVuRotation.Rotate90 => PdfRotation.Rotate270,
+            DjVuRotation.Rotate180 => PdfRotation.Rotate180,
+            DjVuRotation.Rotate270 => PdfRotation.Rotate90,
+            _ => PdfRotation.None,
+        };
+    }
+
+    private static PdfRotation CombineRotations(PdfRotation left, PdfRotation right) {
+        int degrees = ((int)left + (int)right) % 360;
+        return degrees switch {
+            90 => PdfRotation.Rotate90,
+            180 => PdfRotation.Rotate180,
+            270 => PdfRotation.Rotate270,
+            _ => PdfRotation.None,
+        };
+    }
+
+    private static PdfMetadata ResolveMetadata(ArchiveInfo archive, PdfMetadata? overrides) {
+        PdfMetadata archiveMetadata = PdfMetadata.FromArchiveMetadata(archive.Metadata);
+        var result = new PdfMetadata {
+            Title = overrides?.Title ?? archiveMetadata.Title,
+            Author = overrides?.Author ?? archiveMetadata.Author,
+            Subject = overrides?.Subject ?? archiveMetadata.Subject,
+            Keywords = overrides?.Keywords ?? archiveMetadata.Keywords,
+            Creator = overrides?.Creator ?? archiveMetadata.Creator,
+            Producer = overrides?.Producer ?? archiveMetadata.Producer,
+            CreationDate = overrides?.CreationDate ?? archiveMetadata.CreationDate,
+            ModDate = overrides?.ModDate ?? archiveMetadata.ModDate,
+        };
+        if (result.Title == null) {
+            result.Title = Path.GetFileNameWithoutExtension(archive.Path);
+        }
+        if (result.Creator == null) {
+            result.Creator = "SARAFF DjVuFolio";
+        }
+        return result;
     }
 
     private static string ResolveStagingDirectory(Stream output) {
@@ -148,6 +419,24 @@ public static class SkiaPdfExporter {
             }
         }
         return Path.GetTempPath();
+    }
+
+    private static string CreateTempDirectory() {
+        string directory = Path.Combine(
+            Path.GetTempPath(),
+            "dvfolio-pdf-ocr-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
+    private static void DeleteDirectory(string directory) {
+        try {
+            if (Directory.Exists(directory)) {
+                Directory.Delete(directory, recursive: true);
+            }
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
+        }
     }
 
     private static IReadOnlyList<PdfOutlineEntry> BuildOutline(
@@ -283,4 +572,10 @@ public static class SkiaPdfExporter {
         }
         return tree.EnumeratePages().Select(page => page.PageIndex).ToArray();
     }
+
+    private sealed record OcrRenderContext(
+        TesseractOcrEngine Engine,
+        string TessdataPath,
+        string Language,
+        string TempDirectory);
 }
