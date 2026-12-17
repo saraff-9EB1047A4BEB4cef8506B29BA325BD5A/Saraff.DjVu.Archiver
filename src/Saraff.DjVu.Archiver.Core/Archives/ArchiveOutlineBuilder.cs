@@ -45,7 +45,9 @@ public static class ArchiveOutlineBuilder {
 
     private static DjVuBookmark? BuildNode(ArchiveNode node) {
         if (node is ArchivePage page) {
-            return new DjVuBookmark(page.Name, "#" + (page.PageIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return new DjVuBookmark(
+                page.EffectiveTitle,
+                "#" + (page.PageIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         var folder = (ArchiveFolder)node;
@@ -54,7 +56,7 @@ public static class ArchiveOutlineBuilder {
             return null;
         }
         return new DjVuBookmark(
-            folder.Name,
+            folder.EffectiveTitle,
             "#" + (first.PageIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
             folder.Children.Select(BuildNode).Where(bookmark => bookmark != null).Select(bookmark => bookmark!));
     }

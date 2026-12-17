@@ -40,6 +40,16 @@ public sealed class ArchiveManifestNode {
     public string Name { get; set; } = "";
 
     /// <summary>
+    /// Gets or sets the optional display title of the node.
+    /// </summary>
+    public string? Title { get; set; }
+
+    /// <summary>
+    /// Gets or sets the optional stable identifier of the node.
+    /// </summary>
+    public string? Id { get; set; }
+
+    /// <summary>
     /// Gets or sets the original relative path of a page source.
     /// </summary>
     public string? OriginalPath { get; set; }

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Compression;
 using Saraff.DjVu.Archiver.Extraction;
@@ -247,6 +248,8 @@ internal static class Program {
             "add" => AddPagesCommand(args.Skip(1).ToArray()),
             "mkdir" => CreateFolderCommand(args.Skip(1).ToArray()),
             "rename" => RenameCommand(args.Skip(1).ToArray()),
+            "rotate" => RotateCommand(args.Skip(1).ToArray()),
+            "title" or "set-title" => TitleCommand(args.Skip(1).ToArray()),
             "move" => MoveCommand(args.Skip(1).ToArray()),
             "rm" => RemoveCommand(args.Skip(1).ToArray()),
             "scan" => ScanCommand(args.Skip(1).ToArray()),
@@ -1167,6 +1170,79 @@ internal static class Program {
         ArchiveCreationOptions options = BuildCreationOptions(parsed);
         BackupExistingFile(parsed.Positionals[0]);
         ArchiveEditResult result = ArchiveEditor.Rename(
+            parsed.Positionals[0],
+            parsed.Positionals[1],
+            parsed.Positionals[2],
+            options);
+        PrintEditResult(result, parsed.Has("--json"));
+        return 0;
+    }
+
+    private static int RotateCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count != 2) {
+            Console.Error.WriteLine("Использование: dvfolio rotate <archive.djvu> <path> [--angle 0|90|180|270] [--clockwise|--counter-clockwise] [--json]");
+            return 2;
+        }
+        ArchiveCreationOptions options = BuildCreationOptions(parsed);
+        BackupExistingFile(parsed.Positionals[0]);
+        string? angleText = parsed.GetValue("--angle") ?? parsed.GetValue("--rotate");
+        string? normalized = angleText?.Trim().ToLowerInvariant();
+        bool counterClockwise = parsed.Has("--counter-clockwise");
+        ArchiveEditResult result;
+        if (normalized == null) {
+            result = ArchiveEditor.RotatePage(
+                parsed.Positionals[0],
+                parsed.Positionals[1],
+                clockwise: !counterClockwise,
+                options: options);
+        } else if (normalized is "cw" or "clockwise" or "по-часовой") {
+            result = ArchiveEditor.RotatePage(
+                parsed.Positionals[0],
+                parsed.Positionals[1],
+                clockwise: true,
+                options: options);
+        } else if (normalized is "ccw" or "counter-clockwise" or "counterclockwise" or "против-часовой") {
+            result = ArchiveEditor.RotatePage(
+                parsed.Positionals[0],
+                parsed.Positionals[1],
+                clockwise: false,
+                options: options);
+        } else {
+            if (!int.TryParse(normalized, NumberStyles.Integer, CultureInfo.InvariantCulture, out int degrees)
+                || degrees % 90 != 0) {
+                throw new ArgumentException(
+                    "Некорректное значение --angle. Допустимо: 0, 90, 180, 270 (или кратные 90 со знаком).");
+            }
+            if (counterClockwise) {
+                degrees = -degrees;
+            }
+            int clockwiseDegrees = ((degrees % 360) + 360) % 360;
+            DjVuRotation rotation = clockwiseDegrees switch {
+                90 => DjVuRotation.Rotate270,
+                180 => DjVuRotation.Rotate180,
+                270 => DjVuRotation.Rotate90,
+                _ => DjVuRotation.None,
+            };
+            result = ArchiveEditor.SetPageRotation(
+                parsed.Positionals[0],
+                parsed.Positionals[1],
+                rotation,
+                options);
+        }
+        PrintEditResult(result, parsed.Has("--json"));
+        return 0;
+    }
+
+    private static int TitleCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count != 3) {
+            Console.Error.WriteLine("Использование: dvfolio title <archive.djvu> <path> <title> [--json]");
+            return 2;
+        }
+        ArchiveCreationOptions options = BuildCreationOptions(parsed);
+        BackupExistingFile(parsed.Positionals[0]);
+        ArchiveEditResult result = ArchiveOutlineService.SetNodeTitle(
             parsed.Positionals[0],
             parsed.Positionals[1],
             parsed.Positionals[2],
@@ -2390,6 +2466,8 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio add <archive.djvu> --pdf <input.pdf> [--at <folder>] [--pages 1-5] [--dpi N] [--password ...] [--no-pdf-text] [--no-pdf-metadata] [--ocr] [--lang rus+eng] [--tessdata <dir>] [--min-confidence 0-100] [--ocr-replace]");
         Console.Out.WriteLine("  dvfolio mkdir <archive.djvu> <folder-path>");
         Console.Out.WriteLine("  dvfolio rename <archive.djvu> <path> <new-name>");
+        Console.Out.WriteLine("  dvfolio rotate <archive.djvu> <path> [--angle 0|90|180|270] [--clockwise|--counter-clockwise] [--json]");
+        Console.Out.WriteLine("  dvfolio title <archive.djvu> <path> <title> [--json]");
         Console.Out.WriteLine("  dvfolio move <archive.djvu> <path> <destination-folder> [--before <path>|--after <path>]");
         Console.Out.WriteLine("  dvfolio rm <archive.djvu> <path> [--keep-pages]");
         Console.Out.WriteLine("  dvfolio scan --list [--backend twain-aux|twainx] [--host <path>] [--json]");
@@ -2430,7 +2508,7 @@ internal static class Program {
             "--pdf", "--password", "--lang", "--tessdata", "--app",
             "--min-confidence", "--confidence", "--max",
             "--sort", "--merge-policy", "--jobs", "--temp", "--log",
-            "--compression", "--quality", "--jpeg-quality", "--rotate", "--rotation",
+            "--compression", "--quality", "--jpeg-quality", "--rotate", "--rotation", "--angle",
             "--title", "--author", "--subject", "--keywords", "--creator", "--producer",
         };
 

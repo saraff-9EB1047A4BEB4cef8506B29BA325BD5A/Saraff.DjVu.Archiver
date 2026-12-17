@@ -26,8 +26,15 @@ internal static class DjVuPageSource {
         CancellationToken cancellationToken = default) {
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (noReencode && DjVuPageContainer.TryReadPages(path, out byte[][] pages)) {
-            return pages;
+        if (noReencode) {
+            if (DjVuPageContainer.TryReadPages(path, out byte[][] pages)) {
+                return pages;
+            }
+            if (TryReadIndirectPages(path, cancellationToken, out byte[][] indirectPages)) {
+                return indirectPages;
+            }
+            throw new NotSupportedException(
+                "The DjVu source cannot be copied without re-encoding: " + path);
         }
         int pageCount;
         using (DjVuDocument document = DocumentAccess.Open(path)) {
@@ -44,5 +51,44 @@ internal static class DjVuPageSource {
             }
         });
         return result;
+    }
+
+    private static bool TryReadIndirectPages(
+        string path,
+        CancellationToken cancellationToken,
+        out byte[][] pages) {
+
+        pages = Array.Empty<byte[]>();
+        try {
+            int pageCount;
+            using (DjVuDocument document = DocumentAccess.Open(path)) {
+                pageCount = document.PageCount;
+            }
+            if (pageCount <= 0
+                || !DjVuIndirectLayout.TryRead(path, pageCount, out DjVuIndirectLayout? layout)
+                || layout == null) {
+                return false;
+            }
+            var result = new byte[pageCount][];
+            for (int i = 0; i < pageCount; i++) {
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] raw = layout.ReadStandalonePage(i);
+                if (!DjVuIff.ContainsInclude(raw)) {
+                    result[i] = raw;
+                    continue;
+                }
+                if (!DjVuIff.TryMaterializePage(raw, layout.ResolveComponent, out byte[] materialized)) {
+                    return false;
+                }
+                result[i] = materialized;
+            }
+            pages = result;
+            return true;
+        } catch (Exception exception) when (
+            exception is IOException
+            || exception is UnauthorizedAccessException
+            || exception is DjVuException) {
+            return false;
+        }
     }
 }

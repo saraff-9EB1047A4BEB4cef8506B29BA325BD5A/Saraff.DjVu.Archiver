@@ -29,6 +29,22 @@ public abstract class ArchiveNode {
     public string Name { get; internal set; }
 
     /// <summary>
+    /// Gets the optional display title of the node in the document outline.
+    /// When unset, <see cref="Name"/> is used.
+    /// </summary>
+    public string? Title { get; internal set; }
+
+    /// <summary>
+    /// Gets the optional stable identifier of the node.
+    /// </summary>
+    public string? Id { get; internal set; }
+
+    /// <summary>
+    /// Gets the effective title used in the document outline.
+    /// </summary>
+    public string EffectiveTitle => string.IsNullOrWhiteSpace(this.Title) ? this.Name : this.Title!;
+
+    /// <summary>
     /// Gets the parent folder, or <see langword="null"/> for the root.
     /// </summary>
     public ArchiveFolder? Parent { get; internal set; }

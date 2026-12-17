@@ -115,6 +115,8 @@ public static class ArchiveManifestSerializer {
             return new ArchiveManifestNode {
                 Kind = "page",
                 Name = page.Name,
+                Title = page.Title,
+                Id = page.Id,
                 OriginalPath = page.OriginalPath,
                 OriginalExtension = page.OriginalExtension,
                 SourceSize = page.SourceSize,
@@ -130,12 +132,17 @@ public static class ArchiveManifestSerializer {
         return new ArchiveManifestNode {
             Kind = "folder",
             Name = folder.Name,
+            Title = folder.Title,
+            Id = folder.Id,
             Children = children.Count == 0 ? null : children,
         };
     }
 
     private static ArchiveTree BuildTree(ArchiveManifestNode rootDto) {
-        var root = new ArchiveFolder(rootDto.Name ?? "");
+        var root = new ArchiveFolder(rootDto.Name ?? "") {
+            Title = string.IsNullOrWhiteSpace(rootDto.Title) ? null : rootDto.Title,
+            Id = string.IsNullOrWhiteSpace(rootDto.Id) ? null : rootDto.Id,
+        };
         var tree = new ArchiveTree(root);
         foreach (ArchiveManifestNode child in rootDto.Children ?? new List<ArchiveManifestNode>()) {
             AddNode(root, child);
@@ -149,6 +156,8 @@ public static class ArchiveManifestSerializer {
         }
         if (string.Equals(dto.Kind, "folder", StringComparison.OrdinalIgnoreCase)) {
             ArchiveFolder folder = parent.AddFolder(dto.Name ?? "");
+            folder.Title = string.IsNullOrWhiteSpace(dto.Title) ? null : dto.Title;
+            folder.Id = string.IsNullOrWhiteSpace(dto.Id) ? null : dto.Id;
             foreach (ArchiveManifestNode child in dto.Children ?? new List<ArchiveManifestNode>()) {
                 AddNode(folder, child);
             }
@@ -157,6 +166,8 @@ public static class ArchiveManifestSerializer {
 
         if (string.Equals(dto.Kind, "page", StringComparison.OrdinalIgnoreCase)) {
             var page = new ArchivePage(dto.Name ?? "", dto.OriginalPath);
+            page.Title = string.IsNullOrWhiteSpace(dto.Title) ? null : dto.Title;
+            page.Id = string.IsNullOrWhiteSpace(dto.Id) ? null : dto.Id;
             page.OriginalExtension = dto.OriginalExtension ?? page.OriginalExtension;
             page.SourceSize = dto.SourceSize;
             page.SourceModifiedUtc = dto.SourceModifiedUtc;

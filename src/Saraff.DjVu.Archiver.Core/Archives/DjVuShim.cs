@@ -92,6 +92,93 @@ internal static class DjVuShim {
         }
     }
 
+    public static bool TryEncodeIndirectDirmShared(
+        IReadOnlyList<int> pageSizes,
+        int sharedSize,
+        string sharedName,
+        out byte[] dirmData,
+        out string? error) {
+
+        dirmData = Array.Empty<byte>();
+        error = null;
+        if (pageSizes == null || pageSizes.Count == 0) {
+            error = "The document has no pages.";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(sharedName)) {
+            error = "A shared component name is required.";
+            return false;
+        }
+        if (sharedSize < 0 || sharedSize > 0xFFFFFF) {
+            error = "The shared component size cannot be stored in a DjVu directory: " + sharedSize;
+            return false;
+        }
+        var sizes = new int[pageSizes.Count];
+        for (int i = 0; i < sizes.Length; i++) {
+            int size = pageSizes[i];
+            if (size < 0 || size > 0xFFFFFF) {
+                error = "The page size cannot be stored in a DjVu directory: " + size;
+                return false;
+            }
+            sizes[i] = size;
+        }
+        IntPtr namePointer = IntPtr.Zero;
+        NativeBuffer buffer = default;
+        try {
+            namePointer = Marshal.StringToCoTaskMemUTF8(sharedName);
+            int result = EncodeDirmShared(
+                sizes,
+                sizes.Length,
+                sharedSize,
+                namePointer,
+                out buffer);
+            if (result != 0) {
+                error = GetLastError();
+                return false;
+            }
+            byte[] raw = CopyBuffer(ref buffer);
+            if (raw.Length < 3) {
+                error = "The native directory encoder returned an empty directory.";
+                return false;
+            }
+            int count = (raw[1] << 8) | raw[2];
+            int offsetTableLength = 4 * count;
+            if ((raw[0] & 0x80) != 0) {
+                if (raw.Length < 3 + offsetTableLength) {
+                    error = "The native directory encoder returned a truncated bundled directory.";
+                    return false;
+                }
+                var indirect = new byte[3 + raw.Length - 3 - offsetTableLength];
+                indirect[0] = (byte)(raw[0] & 0x7F);
+                indirect[1] = raw[1];
+                indirect[2] = raw[2];
+                Buffer.BlockCopy(raw, 3 + offsetTableLength, indirect, 3, raw.Length - 3 - offsetTableLength);
+                dirmData = indirect;
+            } else {
+                dirmData = raw;
+            }
+            if (!TryReadDirmHeader(dirmData, out bool bundled, out int decodedCount)
+                || bundled
+                || decodedCount != count) {
+                error = "The native directory encoder returned an invalid indirect directory.";
+                dirmData = Array.Empty<byte>();
+                return false;
+            }
+            return true;
+        } catch (Exception exception) when (
+            exception is DllNotFoundException
+            || exception is EntryPointNotFoundException
+            || exception is BadImageFormatException) {
+            error = exception.Message;
+            return false;
+        } finally {
+            if (namePointer != IntPtr.Zero) {
+                Marshal.FreeCoTaskMem(namePointer);
+            }
+            FreeBuffer(ref buffer);
+        }
+    }
+
     public static bool TryDecodeDirm(
         byte[] dirmData,
         out IReadOnlyList<DjVuDirmEntry> entries,
@@ -368,6 +455,14 @@ internal static class DjVuShim {
         int count,
         int bundled,
         IntPtr prefix,
+        out NativeBuffer buffer);
+
+    [DllImport(LibraryName, EntryPoint = "saraff_djvu_encode_dirm_shared", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int EncodeDirmShared(
+        int[] pageSizes,
+        int pageCount,
+        int sharedSize,
+        IntPtr sharedName,
         out NativeBuffer buffer);
 
     [DllImport(LibraryName, EntryPoint = "saraff_djvu_encode_outline", CallingConvention = CallingConvention.Cdecl)]

@@ -800,6 +800,283 @@ public static class ArchiveEditor {
         return SaveContext(context, archivePath, options, cancellationToken, progress);
     }
 
+    /// <summary>
+    /// Sets the rotation stored in the INFO chunk of an existing page without re-encoding it.
+    /// </summary>
+    public static ArchiveEditResult SetPageRotation(
+        string archivePath,
+        string pagePath,
+        DjVuRotation rotation,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (string.IsNullOrWhiteSpace(pagePath)) {
+            throw new ArgumentException("A page path is required.", nameof(pagePath));
+        }
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        SetPageRotationCore(context, pagePath!, rotation, cancellationToken);
+        return SaveContext(context, archivePath, options, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Sets the rotation stored in the INFO chunk of an existing page without re-encoding it.
+    /// </summary>
+    public static ArchiveEditResult SetPageRotation(
+        string archivePath,
+        int pageIndex,
+        DjVuRotation rotation,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        ArchivePage page = context.Tree.EnumeratePages().ElementAtOrDefault(pageIndex)
+            ?? throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        SetPageRotationCore(context, page, rotation, existingBytes: null, cancellationToken);
+        return SaveContext(context, archivePath, options, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Sets the rotation of several existing pages without re-encoding them.
+    /// </summary>
+    public static ArchiveEditResult SetPageRotations(
+        string archivePath,
+        IEnumerable<string> pagePaths,
+        DjVuRotation rotation,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (pagePaths == null) {
+            throw new ArgumentNullException(nameof(pagePaths));
+        }
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        foreach (string pagePath in pagePaths) {
+            cancellationToken.ThrowIfCancellationRequested();
+            SetPageRotationCore(context, pagePath, rotation, cancellationToken);
+        }
+        return SaveContext(context, archivePath, options, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Rotates an existing page clockwise or counter-clockwise by 90 degrees without re-encoding it.
+    /// </summary>
+    public static ArchiveEditResult RotatePage(
+        string archivePath,
+        string pagePath,
+        bool clockwise = true,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (string.IsNullOrWhiteSpace(pagePath)) {
+            throw new ArgumentException("A page path is required.", nameof(pagePath));
+        }
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        ArchivePage page = context.Tree.FindPage(pagePath)
+            ?? throw new InvalidOperationException("The page was not found: " + pagePath);
+        byte[] bytes = GetEditablePageBytes(context, page, cancellationToken);
+        if (!DjVuIff.TryGetRotation(bytes, out DjVuRotation current)) {
+            throw new InvalidOperationException("The page does not contain a valid INFO chunk: " + pagePath);
+        }
+        DjVuRotation next = CombineRotation(
+            current,
+            clockwise ? DjVuRotation.Rotate270 : DjVuRotation.Rotate90);
+        SetPageRotationCore(context, page, next, bytes);
+        return SaveContext(context, archivePath, options, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Reads the rotation stored in the INFO chunk of an existing page.
+    /// </summary>
+    public static DjVuRotation GetPageRotation(
+        string archivePath,
+        string pagePath,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default) {
+
+        if (string.IsNullOrWhiteSpace(pagePath)) {
+            throw new ArgumentException("A page path is required.", nameof(pagePath));
+        }
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken);
+        ArchivePage page = context.Tree.FindPage(pagePath)
+            ?? throw new InvalidOperationException("The page was not found: " + pagePath);
+        byte[] bytes = GetEditablePageBytes(context, page, cancellationToken);
+        if (!DjVuIff.TryGetRotation(bytes, out DjVuRotation rotation)) {
+            throw new InvalidOperationException("The page does not contain a valid INFO chunk: " + pagePath);
+        }
+        return rotation;
+    }
+
+    internal static void SetPageRotationCore(
+        EditContext context,
+        string pagePath,
+        DjVuRotation rotation,
+        CancellationToken cancellationToken = default) {
+
+        ArchivePage page = context.Tree.FindPage(pagePath)
+            ?? throw new InvalidOperationException("The page was not found: " + pagePath);
+        byte[] bytes = GetEditablePageBytes(context, page, cancellationToken);
+        SetPageRotationCore(context, page, rotation, bytes);
+    }
+
+    internal static void SetPageRotationCore(
+        EditContext context,
+        ArchivePage page,
+        DjVuRotation rotation,
+        byte[]? existingBytes = null,
+        CancellationToken cancellationToken = default) {
+
+        byte[] bytes = existingBytes ?? GetEditablePageBytes(context, page, cancellationToken);
+        if (!DjVuIff.TrySetRotation(bytes, rotation, out byte[] updated)) {
+            throw new InvalidOperationException("The page does not contain a valid INFO chunk: " + page.Path);
+        }
+        context.Pages[page] = updated;
+    }
+
+    internal static void RotatePageCore(
+        EditContext context,
+        string pagePath,
+        bool clockwise,
+        CancellationToken cancellationToken = default) {
+
+        ArchivePage page = context.Tree.FindPage(pagePath)
+            ?? throw new InvalidOperationException("The page was not found: " + pagePath);
+        byte[] bytes = GetEditablePageBytes(context, page, cancellationToken);
+        if (!DjVuIff.TryGetRotation(bytes, out DjVuRotation current)) {
+            throw new InvalidOperationException("The page does not contain a valid INFO chunk: " + pagePath);
+        }
+        DjVuRotation next = CombineRotation(
+            current,
+            clockwise ? DjVuRotation.Rotate270 : DjVuRotation.Rotate90);
+        SetPageRotationCore(context, page, next, bytes);
+    }
+
+    internal static byte[] GetEditablePageBytes(
+        EditContext context,
+        ArchivePage page,
+        CancellationToken cancellationToken) {
+
+        if (context.Pages.TryGetValue(page, out byte[]? pending)) {
+            return pending;
+        }
+        if (context.OriginalPageIndices.TryGetValue(page, out int originalIndex)) {
+            if (context.Layout != null) {
+                using var sourceStream = new FileStream(
+                    context.Info.Path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                return context.Layout.ReadStandalonePage(sourceStream, originalIndex);
+            }
+            if (context.IndirectLayout != null) {
+                return context.IndirectLayout.ReadStandalonePage(originalIndex);
+            }
+            byte[]? extracted = null;
+            void Extract(string sourcePath) {
+                extracted = context.Encoder.ExtractPage(
+                    sourcePath,
+                    originalIndex,
+                    new DjVuEncodeOptions { CancellationToken = cancellationToken });
+            }
+            if (context.Info.IsIndirect) {
+                DocumentAccess.WithReadPath(context.Info.Path, Extract);
+            } else {
+                Extract(context.Info.Path);
+            }
+            if (extracted != null) {
+                return extracted;
+            }
+        }
+        throw new InvalidOperationException("Page data is not available for: " + page.Path);
+    }
+
+    internal static DjVuRotation CombineRotation(DjVuRotation left, DjVuRotation right) {
+        int leftDegrees = RotationDegrees(left);
+        int rightDegrees = RotationDegrees(right);
+        int total = ((leftDegrees + rightDegrees) % 360 + 360) % 360;
+        return total switch {
+            90 => DjVuRotation.Rotate90,
+            180 => DjVuRotation.Rotate180,
+            270 => DjVuRotation.Rotate270,
+            _ => DjVuRotation.None,
+        };
+    }
+
+    private static int RotationDegrees(DjVuRotation rotation) {
+        return rotation switch {
+            DjVuRotation.Rotate90 => 90,
+            DjVuRotation.Rotate180 => 180,
+            DjVuRotation.Rotate270 => 270,
+            _ => 0,
+        };
+    }
+
+    /// <summary>
+    /// Sets the display title of a page or folder without changing its path or file name.
+    /// </summary>
+    public static ArchiveEditResult SetNodeTitle(
+        string archivePath,
+        string nodePath,
+        string? title,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (string.IsNullOrWhiteSpace(nodePath)) {
+            throw new ArgumentException("An archive node path is required.", nameof(nodePath));
+        }
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        SetNodeTitleCore(context, nodePath, title);
+        return SaveContext(context, archivePath, options, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Sets the display title of a page without changing its path or file name.
+    /// </summary>
+    public static ArchiveEditResult SetPageTitle(
+        string archivePath,
+        string pagePath,
+        string? title,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        return SetNodeTitle(archivePath, pagePath, title, options, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Sets the display title of a page by its zero-based index without changing its path or file name.
+    /// </summary>
+    public static ArchiveEditResult SetPageTitle(
+        string archivePath,
+        int pageIndex,
+        string? title,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        ArchiveNode node = context.Tree.EnumeratePages().ElementAtOrDefault(pageIndex)
+            ?? throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        SetNodeTitleCore(context, node.Path, title);
+        return SaveContext(context, archivePath, options, cancellationToken, progress);
+    }
+
+    internal static void SetNodeTitleCore(EditContext context, string nodePath, string? title) {
+        ArchiveNode node = context.Tree.FindNode(nodePath)
+            ?? throw new InvalidOperationException("The archive node was not found: " + nodePath);
+        node.Title = string.IsNullOrWhiteSpace(title) ? null : title;
+    }
+
     internal static ArchiveEditResult SaveContext(
         EditContext context,
         string archivePath,
@@ -1249,6 +1526,7 @@ public static class ArchiveEditor {
         IProgress<ArchiveProgress>? progress) {
 
         var pages = new List<byte[]>(ordered.Count);
+        var changedIndices = new List<int>();
         for (int i = 0; i < ordered.Count; i++) {
             cancellationToken.ThrowIfCancellationRequested();
             ArchivePage page = ordered[i];
@@ -1260,6 +1538,7 @@ public static class ArchiveEditor {
                     return null;
                 }
                 pages.Add(standalone);
+                changedIndices.Add(i);
                 continue;
             }
             int originalIndex = context.OriginalPageIndices[page];
@@ -1271,6 +1550,9 @@ public static class ArchiveEditor {
                 return null;
             }
             pages.Add(pageBytes);
+            if (changed.Contains(i)) {
+                changedIndices.Add(i);
+            }
         }
         var warnings = new List<string>();
         string[] oldNames = layout.Entries.Select(entry => entry.Name).ToArray();
@@ -1281,7 +1563,25 @@ public static class ArchiveEditor {
                 index + 1,
                 ordered.Count,
                 ordered[index].Path));
-        if (!DjVuIndirectUpdater.TryWriteFresh(
+        bool preserveStructure = HasOriginalPageOrder(context, ordered)
+            && ordered.Count == layout.PageCount;
+        if (preserveStructure) {
+            if (!DjVuIndirectUpdater.TryWritePreservingStructure(
+                layout,
+                pages,
+                changedIndices,
+                newNames => TryBuildOutlineData(
+                    context,
+                    ordered,
+                    layout.NavmData,
+                    options.RequireOutline,
+                    warnings,
+                    targetNameMap: null),
+                cancellationToken,
+                pageWritten)) {
+                return null;
+            }
+        } else if (!DjVuIndirectUpdater.TryWriteFresh(
             layout,
             pages,
             newNames => TryBuildOutlineData(
@@ -1302,14 +1602,27 @@ public static class ArchiveEditor {
     }
 
     private static bool IsValidStandalonePage(byte[] bytes) {
-        return bytes != null
-            && DjVuIndirectLayout.DjVuPageFileHeader.TryValidate(bytes, bytes.Length, out _);
+        return DjVuIndirectLayout.TryValidateStandalonePage(bytes, out _);
     }
 
     private static bool HasSameIndirectLayout(DjVuIndirectLayout left, DjVuIndirectLayout right) {
         if (!string.Equals(left.MainPath, right.MainPath, StringComparison.Ordinal)
-            || !left.DirmData.AsSpan().SequenceEqual(right.DirmData)) {
+            || !left.DirmData.AsSpan().SequenceEqual(right.DirmData)
+            || !left.MainBytes.AsSpan().SequenceEqual(right.MainBytes)) {
             return false;
+        }
+        if (left.AllEntries.Count != right.AllEntries.Count) {
+            return false;
+        }
+        for (int i = 0; i < left.AllEntries.Count; i++) {
+            DjVuIndirectEntry first = left.AllEntries[i];
+            DjVuIndirectEntry second = right.AllEntries[i];
+            if (!string.Equals(first.Name, second.Name, StringComparison.Ordinal)
+                || first.Type != second.Type
+                || first.StoredSize != second.StoredSize
+                || first.ActualSize != second.ActualSize) {
+                return false;
+            }
         }
         if ((left.NavmData == null) != (right.NavmData == null)) {
             return false;

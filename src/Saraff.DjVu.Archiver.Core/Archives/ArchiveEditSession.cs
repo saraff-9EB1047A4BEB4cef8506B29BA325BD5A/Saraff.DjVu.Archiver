@@ -236,6 +236,95 @@ public sealed class ArchiveEditSession {
     }
 
     /// <summary>
+    /// Sets the rotation stored in the INFO chunk of a page without re-encoding it.
+    /// </summary>
+    public void SetPageRotation(string path, DjVuRotation rotation) {
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.SetPageRotationCore(this.context, path, rotation);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
+    }
+
+    /// <summary>
+    /// Sets the rotation stored in the INFO chunk of a page by its zero-based index.
+    /// </summary>
+    public void SetPageRotation(int pageIndex, DjVuRotation rotation) {
+        lock (this.syncRoot) {
+            ArchivePage page = this.FindPage(pageIndex);
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.SetPageRotationCore(this.context, page, rotation);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
+    }
+
+    /// <summary>
+    /// Rotates a page by 90 degrees without re-encoding it.
+    /// </summary>
+    public void RotatePage(string path, bool clockwise = true) {
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.RotatePageCore(this.context, path, clockwise);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
+    }
+
+    /// <summary>
+    /// Sets the display title of a page or folder without changing its path.
+    /// </summary>
+    public void SetNodeTitle(string path, string? title) {
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.SetNodeTitleCore(this.context, path, title);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
+    }
+
+    /// <summary>
+    /// Sets the display title of a page without changing its path.
+    /// </summary>
+    public void SetPageTitle(string path, string? title) {
+        this.SetNodeTitle(path, title);
+    }
+
+    /// <summary>
+    /// Sets the display title of a page by its zero-based index.
+    /// </summary>
+    public void SetPageTitle(int pageIndex, string? title) {
+        lock (this.syncRoot) {
+            ArchivePage page = this.FindPage(pageIndex);
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                ArchiveEditor.SetNodeTitleCore(this.context, page.Path, title);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
+    }
+
+    /// <summary>
     /// Reverts the most recent unsaved tree mutation.
     /// </summary>
     public bool Undo() {
@@ -468,12 +557,14 @@ public sealed class ArchiveEditSession {
             foreach (ArchiveNode child in folder.Children) {
                 children.Add(CaptureNode(child));
             }
-            return new FolderSnapshot(folder.Name, children);
+            return new FolderSnapshot(folder.Name, folder.Title, folder.Id, children);
         }
         var page = (ArchivePage)node;
         return new PageSnapshot(
             page,
             page.Name,
+            page.Title,
+            page.Id,
             page.OriginalPath,
             page.OriginalExtension,
             page.SourceSize,
@@ -487,6 +578,8 @@ public sealed class ArchiveEditSession {
         var tree = new ArchiveTree(root);
         foreach ((ArchivePage page, PageSnapshot state) in pageStates) {
             page.Name = state.Name;
+            page.Title = state.Title;
+            page.Id = state.Id;
             page.OriginalPath = state.OriginalPath;
             page.OriginalExtension = state.OriginalExtension;
             page.SourceSize = state.SourceSize;
@@ -508,7 +601,10 @@ public sealed class ArchiveEditSession {
         List<(ArchivePage Page, PageSnapshot State)> pageStates) {
 
         if (snapshot is FolderSnapshot folderSnapshot) {
-            var folder = new ArchiveFolder(folderSnapshot.Name);
+            var folder = new ArchiveFolder(folderSnapshot.Name) {
+                Title = folderSnapshot.Title,
+                Id = folderSnapshot.Id,
+            };
             foreach (NodeSnapshot child in folderSnapshot.Children) {
                 folder.Add(RestoreNode(child, pageStates));
             }
@@ -520,19 +616,25 @@ public sealed class ArchiveEditSession {
         return pageState.Page;
     }
 
-    private abstract record NodeSnapshot(string Name);
+    private abstract record NodeSnapshot(string Name, string? Title, string? Id);
 
-    private sealed record FolderSnapshot(string Name, List<NodeSnapshot> Children)
-        : NodeSnapshot(Name);
+    private sealed record FolderSnapshot(
+        string Name,
+        string? Title,
+        string? Id,
+        List<NodeSnapshot> Children)
+        : NodeSnapshot(Name, Title, Id);
 
     private sealed record PageSnapshot(
         ArchivePage Page,
         string Name,
+        string? Title,
+        string? Id,
         string OriginalPath,
         string? OriginalExtension,
         long? SourceSize,
         DateTimeOffset? SourceModifiedUtc)
-        : NodeSnapshot(Name);
+        : NodeSnapshot(Name, Title, Id);
 
     private sealed record SessionSnapshot(NodeSnapshot Root, Dictionary<ArchivePage, byte[]> Pages);
 }
