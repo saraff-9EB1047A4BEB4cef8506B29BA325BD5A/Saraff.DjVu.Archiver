@@ -49,10 +49,10 @@
         </StackPanel>
 
         <StackPanel Spacing="6">
-          <TextBlock Text="3. Выходной файл DjVu" FontWeight="SemiBold" />
+          <TextBlock x:Name="OutputLabel" Text="3. Выходной файл DjVu" FontWeight="SemiBold" />
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
             <TextBox x:Name="OutputBox" Watermark="путь к .djvu" AutomationProperties.Name="Выходной файл DjVu" />
-            <Button Grid.Column="1" Content="Обзор..." Click="BrowseOutput_Click" />
+            <Button x:Name="BrowseOutputButton" Grid.Column="1" Content="Обзор..." Click="BrowseOutput_Click" />
           </Grid>
           <CheckBox x:Name="Overwrite" Content="Перезаписывать существующий файл" />
         </StackPanel>
@@ -67,6 +67,18 @@
           </Grid>
           <StackPanel x:Name="FolderOptions" IsVisible="False" Spacing="4">
             <TextBlock Text="Импорт папок" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <TextBlock Text="Режим" VerticalAlignment="Center" />
+              <ComboBox x:Name="ImportModeBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Режим импорта папки"
+                        SelectionChanged="ImportMode_Changed">
+                <ComboBoxItem Content="Один документ" Tag="OneDocument" />
+                <ComboBoxItem Content="Документ на файл" Tag="PerFile" />
+                <ComboBoxItem Content="Зеркало папки" Tag="Mirror" />
+                <ComboBoxItem Content="Документ на папку" Tag="PerFolder" />
+              </ComboBox>
+            </Grid>
+            <TextBlock x:Name="ImportModeDescription" FontSize="12" TextWrapping="Wrap" />
             <WrapPanel>
               <CheckBox x:Name="IncludeRootFolder" Content="Сохранять корневую папку" Margin="0,0,14,0" />
               <CheckBox x:Name="Recursive" Content="Включать подпапки" Margin="0,0,14,0" />

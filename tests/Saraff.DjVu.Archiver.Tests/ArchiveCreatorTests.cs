@@ -192,6 +192,48 @@ public sealed class ArchiveCreatorTests {
     }
 
     [SkippableFact]
+    public void CreateBatch_PerFolder_CreatesDocumentsInOutputDirectory() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "scans");
+        Directory.CreateDirectory(Path.Combine(input, "2024", "01"));
+        WriteBilevelTiff(Path.Combine(input, "root.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "2024", "cover.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "2024", "01", "page-2.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "2024", "01", "page-10.tif"), 64, 48);
+        var request = new ImportRequest {
+            Mode = ImportMode.PerFolder,
+            IncludeRootFolder = true,
+            Recursive = true,
+        };
+        request.Sources.Add(input);
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
+        string outputDirectory = Path.Combine(temp.Root, "out");
+        var options = new ArchiveCreationOptions {
+            EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+            EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+        };
+
+        ArchiveBatchCreationResult result = ArchiveCreator.CreateBatch(
+            batch,
+            outputDirectory,
+            options);
+
+        Assert.Equal(3, result.Documents.Count);
+        Assert.Equal(4, result.PageCount);
+        Assert.True(File.Exists(Path.Combine(outputDirectory, "scans.djvu")));
+        Assert.True(File.Exists(Path.Combine(outputDirectory, "2024.djvu")));
+        Assert.True(File.Exists(Path.Combine(outputDirectory, "01.djvu")));
+        ArchiveInfo month = ArchiveInspector.Read(Path.Combine(outputDirectory, "01.djvu"));
+        Assert.Equal(2, month.PageCount);
+        Assert.True(month.HasManifest);
+        Assert.Equal(
+            new[] { "scans/2024/01/page-2.tif", "scans/2024/01/page-10.tif" },
+            month.Tree.EnumeratePages().Select(page => page.OriginalPath).ToArray());
+    }
+
+    [SkippableFact]
     public void Create_PreCancelled_LeavesNoOutput() {
         EnvironmentReport environment = DjVuEnvironment.Probe();
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");

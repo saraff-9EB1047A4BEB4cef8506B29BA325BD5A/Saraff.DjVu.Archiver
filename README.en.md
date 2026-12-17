@@ -5,8 +5,8 @@
 [![Release](https://img.shields.io/github/v/release/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver?style=flat-square)](https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.Archiver/releases/latest)
 [![Product page](https://img.shields.io/badge/website-SARAFF%20DjVuFolio-2ea44f?style=flat-square)](https://saraff-9eb1047a4beb4cef8506b29ba325bd5a.github.io/dvfolio/en/)
 
-DjVu page archiver: images and folders → `.djvu`, outline management as an
-internal file system, scanning, and extraction with path restoration.
+DjVu page archiver: images, folders and PDF → `.djvu`, outline management as
+an internal file system, scanning, OCR, and extraction with path restoration.
 
 ![SARAFF DjVuFolio main window](docs/images/dvufolio-main.webp)
 
@@ -21,9 +21,12 @@ internal file system, scanning, and extraction with path restoration.
 
 ```text
 src/
-  Saraff.DjVu.Archiver.Core/          domain, tree, manifest, import, extraction
-  Saraff.DjVu.Archiver.App/           Avalonia 11 UI
-  Saraff.DjVu.Archiver.Cli/           CLI dvfolio
+  Saraff.DjVu.Archiver.Core/               domain, tree, manifest, import, extraction
+  Saraff.DjVu.Archiver.Pdf/                PDF import/export (PDFium, SkiaSharp)
+  Saraff.DjVu.Archiver.Ocr/                OCR (Tesseract) and text layer
+  Saraff.DjVu.Archiver.App/                Avalonia 11 UI
+  Saraff.DjVu.Archiver.Cli/                CLI dvfolio
+  Saraff.DjVu.Archiver.Integration/        shell integration (Windows/Linux)
   Saraff.DjVu.Archiver.Scanning.Twain/     TwainAux provider (Windows)
   Saraff.DjVu.Archiver.Scanning.TwainX/    TwainX provider (Windows/Linux)
   Saraff.DjVu.Archiver.Scanning.Twain.Host/ out-of-process TWAIN host
@@ -32,6 +35,9 @@ tests/
 docs/
   SARAFF.DjVuFolio-plan.md
   SARAFF.DjVuFolio-user-guide.md
+  SARAFF.DjVuFolio-qa-m2.md
+  SARAFF.DjVuFolio-qa-m5.md
+  RELEASE.md
 ```
 
 ## Requirements
@@ -41,7 +47,8 @@ docs/
 - for rendering/editing: `libdjvulibre` and DjVuLibre CLI tools
   (`cjb2`, `c44`, `cpaldjvu`, `djvm`, `djvused`); `dvfolio doctor`
   reports availability;
-- for scanning: TWAIN DSM and a scanner driver.
+- for scanning: TWAIN DSM and a scanner driver; the TWAIN Aux host is
+  shipped for `net10`/`net8`/`net48` in `x64` and `x86` variants.
 
 The `Saraff.DjVu` and `Saraff.DjVu.Tiff` libraries are referenced as NuGet
 packages (`0.2.0`); source code lives in the `Saraff.DjVu.NET` repository.
@@ -52,6 +59,8 @@ packages (`0.2.0`); source code lives in the `Saraff.DjVu.NET` repository.
 dotnet build Saraff.DjVu.Archiver.slnx -c Debug
 dotnet test tests/Saraff.DjVu.Archiver.Tests -c Debug
 ```
+
+Tests include integration scenarios with DjVuLibre, PDFium and OCR.
 
 ## Running the UI
 
@@ -69,13 +78,22 @@ dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- doctor
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- create out.djvu D:\scans --json
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- tree out.djvu
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- add out.djvu new.tif --at "2024/01"
+dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- add out.djvu --pdf input.pdf --at "Документы" --pages 1-5
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- extract out.djvu --out D:\restore --format png
+dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- profiles list
 ```
+
+`plan create|extract` (dry preview), `mkdir`, `rename`, `move`, `rm`, `ocr`,
+`export-pdf`, `export-tiff`, `scan`, `integrate`, `version`, and `help` are
+also available. Extraction restores original paths by default; disable this
+with `--no-restore-paths`, and use `--dry-run` to preview the extraction plan
+without writing files.
 
 Windows CLI build (TwainAux):
 
 ```text
 dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --list --backend twain-aux
+dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --source 0 --dpi 300 --pixel-type color --output scan.djvu
 ```
 
 ## Shell integration
@@ -99,46 +117,80 @@ Windows Settings. On Linux a `.desktop` file with
 `image/vnd.djvu;image/vnd.djvu+multipage`, a Dolphin service menu and Nautilus
 scripts are created.
 
-## PDF, OCR, PDF and multipage TIFF export
+## PDF, OCR, PDF export and multipage TIFF
 
 ```text
 dvfolio create out.djvu --pdf input.pdf --pages 1-10 --dpi 300
-dvfolio add archive.djvu --pdf input.pdf --at "Документы"
+dvfolio add archive.djvu --pdf input.pdf --at "Документы" --pages 1-5
 dvfolio ocr archive.djvu --pages all --lang rus+eng
-dvfolio export-pdf archive.djvu out.pdf --text-layer
+dvfolio export-pdf archive.djvu out.pdf
 dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5,8
 ```
 
+- `export-pdf` includes the invisible text layer by default; `--no-text`
+  exports images only;
+- OCR does not run automatically on PDF import or before PDF export — run
+  `dvfolio ocr` separately;
+- OCR supports page/node selection (`--pages`, `--node`), languages
+  (`--lang`), a `tessdata` directory (`--tessdata`), and `--no-replace` to
+  skip pages that already have text.
+
 ## Features
 
-- creation of bundled DjVu from TIFF/PNG/JPEG/BMP/WebP/GIF;
+- creation of bundled DjVu from TIFF (including multipage), PNG/JPEG/BMP/WebP/GIF,
+  and PNM;
+- folder import modes: single document, one document per file (`per-file`),
+  folder mirror (`mirror`), and one document per folder (`per-folder`) — in
+  the CLI (`--mode`) and the Create Archive wizard;
 - folder and file hierarchy in the manifest (`Saraff_Archiver_Tree`) and
-  outline (`NAVM`);
+  outline (`NAVM`), including empty folders;
 - adding, inserting, renaming, moving, and deleting nodes;
-- extraction to DjVu, TIFF, PNG, JPEG, BMP, WebP with path restoration;
-- PDF import via PDFium with existing text layer preservation,
-  OCR via Tesseract, PDF export via SkiaSharp, and multipage TIFF export;
-- scanning via TwainAux/TwainX;
-- asynchronous thumbnails and preview;
-- operation progress and cancellation;
-- settings in `%AppData%/SARAFF/DjVuFolio/settings.json`;
-- user compression profiles in `%AppData%/SARAFF/DjVuFolio/profiles.json`;
+- drag-and-drop of pages and folders with multi-selection, dropping external
+  files and folders;
+- extraction to DjVu, TIFF, PNG, JPEG, BMP, WebP with path restoration,
+  `--strip-root`/`--flat`, conflict resolution (skip, overwrite, rename), and
+  cleanup of partially created files on cancellation;
+- multipage TIFF export (`export-tiff` and a UI command);
+- PDF import via PDFium (page selection, DPI, password) with existing text
+  layer preservation;
+- OCR via Tesseract with text layer writing and a `tesseract`/`djvused`
+  fallback when the native shim is unavailable;
+- PDF export via SkiaSharp with an invisible text layer or without it;
+- scanning via TwainAux (Windows, out-of-process host) and TwainX
+  (Windows/Linux), automatic device capability discovery (DPI, mode, ADF,
+  duplex, page limit, driver UI) with unsupported controls disabled and
+  TwainAux → TwainX fallback;
+- scanner as a source in the Create Archive wizard, scanning into a new
+  archive or adding to the current one;
+- Create Archive wizard: files, folders, PDF and scanner; compression profile,
+  DPI, hierarchy and root folder;
+- asynchronous thumbnails, zoomable preview, page-number navigation;
+- operation progress and cancellation, archive check, environment diagnostics;
+- settings in `%AppData%/SARAFF/DjVuFolio/settings.json` (theme, profile/DPI,
+  scanning, PDF/OCR, shell integration);
+- user compression profiles in `%AppData%/SARAFF/DjVuFolio/profiles.json`
+  (editor in "Settings → Profiles...", CLI `profiles`);
 - shell integration: context menu for files/folders and `.djvu`/`.djv`
-  association (`dvfolio integrate`, installer and UI settings).
+  association (`dvfolio integrate`, installer and UI settings);
+- RU/EN documentation and bilingual shell integration labels.
 
 ## Limitations
 
-- folder modes other than "single document" are not implemented yet;
-- PDF/OCR/PDF and multipage TIFF export are available in Core, CLI, and UI;
-- OCR requires the native shim or fallback via `djvused` + tessdata;
-  `rus` and `eng` languages are bundled; PDF export does not carry the outline;
-- user compression profiles are stored in `profiles.json` and edited in
-  "Settings → Profiles...";
+- PDF export does not transfer the outline/bookmarks; PDF import does not
+  transfer PDF metadata and does not run OCR automatically;
+- indirect DjVu is read-only: editing, OCR, and text layer writing are not
+  supported for such documents;
+- OCR bundles `rus` and `eng`; additional languages are connected via
+  `tessdata` (`TESSDATA_PREFIX` or `--tessdata`); there is no confidence
+  threshold, language manager, text search, or text export in the UI;
+- the application UI is currently Russian-only; there is no job queue,
+  undo/redo, hotkeys, name search, or separate "Properties"/"Outline"/"Journal"
+  tabs;
 - cancelling a scan deletes already acquired temporary pages;
 - editing a document rebuilds it completely;
-- Windows 11 shows registry context-menu verbs under "Show more options";
-  multi-selection uses the first source for classic single-item verbs (Linux
-  Dolphin actions pass the selection).
+- Windows 11 shows registry verbs under "Show more options"; classic verbs
+  receive one item while Linux Dolphin actions pass the whole selection (quick
+  create uses the first source).
 
 ## Editions and support
 
@@ -199,6 +251,6 @@ publishes a GitHub Release.
 
 The project uses GPL components (`Saraff.DjVu`, DjVuLibre), as well as
 PDFium (BSD-3-Clause), PDFiumCore/bblanchon (Apache-2.0), TesseractOCR and
-tessdata (Apache-2.0), Leptonica (BSD-2-Clause). The final distribution must
-include the corresponding notices and be compatible with GPL; legal review
-of Apache-2.0 and GPL-2.0-or-later compatibility is required before release.
+tessdata (Apache-2.0), Leptonica (BSD-2-Clause). Component and license notices
+are listed in `THIRD-PARTY-NOTICES.md`; the final distribution must remain
+GPL-compatible and include the corresponding notices.

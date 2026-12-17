@@ -58,19 +58,11 @@ internal sealed class ArchiveSession {
 
         ArchiveCreationResult result = await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
-            var request = new ImportRequest {
-                IncludeRootFolder = settings.IncludeRootFolder,
-                Recursive = settings.Recursive,
-                PreserveHierarchy = settings.PreserveHierarchy,
-            };
-            foreach (string source in sources) {
-                request.Sources.Add(source);
+            if (settings.Mode != ImportMode.OneDocument) {
+                throw new InvalidOperationException(
+                    "Для многодокументного режима используйте CreateBatchAsync.");
             }
-            if (logicalSources != null) {
-                foreach (ImportSource source in logicalSources) {
-                    request.LogicalSources.Add(source);
-                }
-            }
+            ImportRequest request = CreateImportRequest(sources, settings, logicalSources);
             ImportPlan plan = ImportPlanner.Create(request);
             ArchiveCreationOptions options = CreateOptions(settings, cancellationToken);
             options.ConfirmSkipImage = confirmSkipImage;
@@ -84,6 +76,57 @@ internal sealed class ArchiveSession {
         this.CreationSettings = settings;
         this.Load(outputPath);
         return result;
+    }
+
+    public async Task<ArchiveBatchCreationResult> CreateBatchAsync(
+        IReadOnlyList<string> sources,
+        string outputDirectory,
+        ArchiveCreationSettings settings,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null,
+        Func<string, CancellationToken, bool>? confirmSkipImage = null,
+        IReadOnlyList<ImportSource>? logicalSources = null) {
+
+        ArchiveBatchCreationResult result = await Task.Run(() => {
+            cancellationToken.ThrowIfCancellationRequested();
+            ImportRequest request = CreateImportRequest(sources, settings, logicalSources);
+            ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
+            ArchiveCreationOptions options = CreateOptions(settings, cancellationToken);
+            options.ConfirmSkipImage = confirmSkipImage;
+            return ArchiveCreator.CreateBatch(
+                batch,
+                outputDirectory,
+                options,
+                cancellationToken,
+                progress);
+        }, cancellationToken).ConfigureAwait(false);
+        this.CreationSettings = settings;
+        if (result.Documents.Count != 0) {
+            this.Load(result.Documents[0].Result.OutputPath);
+        }
+        return result;
+    }
+
+    private static ImportRequest CreateImportRequest(
+        IReadOnlyList<string> sources,
+        ArchiveCreationSettings settings,
+        IReadOnlyList<ImportSource>? logicalSources) {
+
+        var request = new ImportRequest {
+            Mode = settings.Mode,
+            IncludeRootFolder = settings.IncludeRootFolder,
+            Recursive = settings.Recursive,
+            PreserveHierarchy = settings.PreserveHierarchy,
+        };
+        foreach (string source in sources) {
+            request.Sources.Add(source);
+        }
+        if (logicalSources != null) {
+            foreach (ImportSource source in logicalSources) {
+                request.LogicalSources.Add(source);
+            }
+        }
+        return request;
     }
 
     public async Task CreateFromPdfAsync(

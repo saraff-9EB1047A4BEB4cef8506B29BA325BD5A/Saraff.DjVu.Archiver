@@ -96,7 +96,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             settings.CreateDpi,
             settings.IncludeRootFolder,
             settings.Recursive,
-            settings.PreserveHierarchy);
+            settings.PreserveHierarchy) {
+            Mode = settings.FolderImportMode,
+        };
     }
 
     public async Task<bool> OpenAsync(string path) {
@@ -133,7 +135,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         return await this.RunAsync(
             "Создание архива...",
             async (operationToken, progress) => {
-                ArchiveCreationResult result = await this._session.CreateAsync(
+                if (settings.Mode == ImportMode.OneDocument) {
+                    ArchiveCreationResult result = await this._session.CreateAsync(
+                        sources,
+                        outputPath,
+                        settings,
+                        operationToken,
+                        progress,
+                        confirmSkipImage,
+                        logicalSources);
+                    this.Rebuild();
+                    this.Status = result.SkippedSourceCount == 0
+                        ? "Создан: " + outputPath
+                        : $"Создан: {outputPath}. Пропущено файлов: {result.SkippedSourceCount}.";
+                    return;
+                }
+                ArchiveBatchCreationResult batch = await this._session.CreateBatchAsync(
                     sources,
                     outputPath,
                     settings,
@@ -142,9 +159,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                     confirmSkipImage,
                     logicalSources);
                 this.Rebuild();
-                this.Status = result.SkippedSourceCount == 0
-                    ? "Создан: " + outputPath
-                    : $"Создан: {outputPath}. Пропущено файлов: {result.SkippedSourceCount}.";
+                this.Status = batch.SkippedSourceCount == 0
+                    ? $"Создано документов: {batch.Documents.Count}; страниц: {batch.PageCount}: {outputPath}"
+                    : $"Создано документов: {batch.Documents.Count}; страниц: {batch.PageCount}: {outputPath}. "
+                        + $"Пропущено файлов: {batch.SkippedSourceCount}.";
             },
             cancellationToken);
     }

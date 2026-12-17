@@ -51,6 +51,8 @@ public partial class CreateArchiveWindow : Window {
     private readonly AppSettings _appSettings;
     private readonly ScanSourceStager _scanStager = new();
     private bool _stagerTransferred;
+    private bool _initializing = true;
+    private string? _lastSuggestedOutput;
 
     public CreateArchiveWindow()
         : this(null, new AppSettings()) {
@@ -69,6 +71,7 @@ public partial class CreateArchiveWindow : Window {
         this.IncludeRootFolder.IsChecked = appSettings.IncludeRootFolder;
         this.Recursive.IsChecked = appSettings.Recursive;
         this.PreserveHierarchy.IsChecked = appSettings.PreserveHierarchy;
+        this.SelectImportMode(appSettings.FolderImportMode);
         if (initialSources != null) {
             foreach (string source in initialSources) {
                 this.AddSource(source);
@@ -77,16 +80,24 @@ public partial class CreateArchiveWindow : Window {
         string? firstSource = initialSources?.FirstOrDefault(source =>
             File.Exists(source) || Directory.Exists(source));
         if (firstSource != null) {
-            this.OutputBox.Text = ArchivePathSuggestions.Suggest(firstSource);
+            this.OutputBox.Text = appSettings.FolderImportMode == ImportMode.OneDocument
+                ? ArchivePathSuggestions.Suggest(firstSource)
+                : ArchivePathSuggestions.SuggestDirectory(firstSource);
+            this._lastSuggestedOutput = this.OutputBox.Text;
         } else if (!string.IsNullOrWhiteSpace(appSettings.LastOutputDirectory)
             && Directory.Exists(appSettings.LastOutputDirectory)) {
-            this.OutputBox.Text = Path.Combine(appSettings.LastOutputDirectory!, "archive.djvu");
+            this.OutputBox.Text = appSettings.FolderImportMode == ImportMode.OneDocument
+                ? Path.Combine(appSettings.LastOutputDirectory!, "archive.djvu")
+                : appSettings.LastOutputDirectory!;
+            this._lastSuggestedOutput = this.OutputBox.Text;
         }
         this.Closed += (_, _) => {
             if (!this._stagerTransferred) {
                 this._scanStager.Dispose();
             }
         };
+        this._initializing = false;
+        this.UpdateImportModeUi();
         this.UpdateSourceState();
         this.UpdateProfileDescription();
     }
@@ -183,6 +194,17 @@ public partial class CreateArchiveWindow : Window {
     }
 
     private async void BrowseOutput_Click(object? sender, RoutedEventArgs e) {
+        if (this.SelectedImportMode != ImportMode.OneDocument) {
+            IReadOnlyList<IStorageFolder> folders = await this.StorageProvider.OpenFolderPickerAsync(
+                new FolderPickerOpenOptions {
+                    Title = "Выберите выходную папку",
+                    AllowMultiple = false,
+                });
+            if (folders.Count != 0) {
+                this.OutputBox.Text = folders[0].Path.LocalPath;
+            }
+            return;
+        }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions {
                 Title = "Сохранить DjVu",
@@ -195,6 +217,73 @@ public partial class CreateArchiveWindow : Window {
         if (file != null) {
             this.OutputBox.Text = file.Path.LocalPath;
         }
+    }
+
+    private ImportMode SelectedImportMode {
+        get {
+            if (this.ImportModeBox.SelectedItem is ComboBoxItem item
+                && item.Tag is string tag
+                && Enum.TryParse(tag, ignoreCase: true, out ImportMode mode)) {
+                return mode;
+            }
+            return ImportMode.OneDocument;
+        }
+    }
+
+    private void SelectImportMode(ImportMode mode) {
+        this.ImportModeBox.SelectedItem = this.ImportModeBox.Items
+            .OfType<ComboBoxItem>()
+            .FirstOrDefault(item => string.Equals(
+                item.Tag as string,
+                mode.ToString(),
+                StringComparison.OrdinalIgnoreCase));
+        if (this.ImportModeBox.SelectedItem == null) {
+            this.ImportModeBox.SelectedIndex = 0;
+        }
+    }
+
+    private void ImportMode_Changed(object? sender, SelectionChangedEventArgs e) {
+        if (this._initializing) {
+            return;
+        }
+        ImportMode mode = this.SelectedImportMode;
+        this.UpdateImportModeUi();
+        string? folder = this.FindFirstFolderSource();
+        if (folder != null) {
+            string suggestion = mode == ImportMode.OneDocument
+                ? ArchivePathSuggestions.Suggest(folder)
+                : ArchivePathSuggestions.SuggestDirectory(folder);
+            if (string.IsNullOrWhiteSpace(this.OutputBox.Text)
+                || string.Equals(this.OutputBox.Text, this._lastSuggestedOutput, StringComparison.OrdinalIgnoreCase)) {
+                this.OutputBox.Text = suggestion;
+            }
+            this._lastSuggestedOutput = suggestion;
+        }
+    }
+
+    private void UpdateImportModeUi() {
+        ImportMode mode = this.SelectedImportMode;
+        bool batch = mode != ImportMode.OneDocument;
+        this.OutputLabel.Text = batch ? "3. Выходная папка" : "3. Выходной файл DjVu";
+        this.OutputBox.Watermark = batch ? "папка для .djvu документов" : "путь к .djvu";
+        this.ImportModeDescription.Text = mode switch {
+            ImportMode.PerFile => "Каждый исходный файл станет отдельным .djvu в выходной папке.",
+            ImportMode.Mirror => "Каждый файл станет отдельным .djvu; структура папок повторяется в выходной папке.",
+            ImportMode.PerFolder => "Изображения одной папки войдут в отдельный .djvu; документы сохраняются в выходной папке.",
+            _ => "Все изображения папки войдут в один .djvu; структура папок сохраняется в оглавлении.",
+        };
+    }
+
+    private string? FindFirstFolderSource() {
+        foreach (CreateArchiveSource source in this._sources) {
+            if (source.Kind == CreateArchiveSourceKind.Folder
+                && !string.IsNullOrWhiteSpace(source.Path)) {
+                return source.Path;
+            }
+        }
+        return this._sources
+            .Select(source => source.Path)
+            .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path));
     }
 
     private void Profile_Changed(object? sender, SelectionChangedEventArgs e) {
@@ -216,18 +305,44 @@ public partial class CreateArchiveWindow : Window {
         if (this.HasPdfConflict()) {
             return;
         }
-        string output = this.OutputBox.Text?.Trim() ?? "";
-        if (string.IsNullOrWhiteSpace(output)) {
-            this.ValidationText.Text = "Укажите путь к архиву.";
+        ImportMode mode = this.SelectedImportMode;
+        bool batch = mode != ImportMode.OneDocument;
+        if (batch && this._sources.Any(source =>
+            source.Kind == CreateArchiveSourceKind.Pdf
+            || (!string.IsNullOrWhiteSpace(source.Path) && IsPdf(source.Path!)))) {
+            this.ValidationText.Text = "Режимы импорта папки недоступны при импорте PDF.";
             return;
         }
-        string extension = Path.GetExtension(output);
-        if (string.IsNullOrEmpty(extension)) {
-            output += ".djvu";
-        } else if (!extension.Equals(".djvu", StringComparison.OrdinalIgnoreCase)
-            && !extension.Equals(".djv", StringComparison.OrdinalIgnoreCase)) {
-            this.ValidationText.Text = "Файл архива должен иметь расширение .djvu или .djv.";
+        string output = this.OutputBox.Text?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(output)) {
+            this.ValidationText.Text = batch ? "Укажите путь к выходной папке." : "Укажите путь к архиву.";
             return;
+        }
+        if (!batch) {
+            string extension = Path.GetExtension(output);
+            if (string.IsNullOrEmpty(extension)) {
+                output += ".djvu";
+            } else if (!extension.Equals(".djvu", StringComparison.OrdinalIgnoreCase)
+                && !extension.Equals(".djv", StringComparison.OrdinalIgnoreCase)) {
+                this.ValidationText.Text = "Файл архива должен иметь расширение .djvu или .djv.";
+                return;
+            }
+        } else {
+            string fullOutput;
+            try {
+                fullOutput = Path.GetFullPath(output);
+            } catch (Exception exception) when (
+                exception is ArgumentException
+                || exception is NotSupportedException
+                || exception is PathTooLongException) {
+                this.ValidationText.Text = "Некорректный путь к выходной папке.";
+                return;
+            }
+            if (File.Exists(fullOutput)) {
+                this.ValidationText.Text = "Выходной путь должен быть папкой, а не файлом.";
+                return;
+            }
+            output = fullOutput;
         }
         int dpi = 0;
         if (this.AutoDpi.IsChecked != true
@@ -236,15 +351,6 @@ public partial class CreateArchiveWindow : Window {
             this.DpiBox.Focus();
             return;
         }
-        if (File.Exists(output) && this.Overwrite.IsChecked != true) {
-            bool overwrite = await new ConfirmWindow(
-                "Перезапись",
-                "Файл уже существует. Перезаписать?\n" + output)
-                .ShowDialog<bool>(this);
-            if (!overwrite) {
-                return;
-            }
-        }
         CompressionProfile profile = this.ProfileBox.SelectedItem as CompressionProfile
             ?? CompressionProfileStore.Shared.Get("auto");
         var settings = new ArchiveCreationSettings(
@@ -252,7 +358,9 @@ public partial class CreateArchiveWindow : Window {
             dpi,
             this.IncludeRootFolder.IsChecked == true,
             this.Recursive.IsChecked == true,
-            this.PreserveHierarchy.IsChecked == true);
+            this.PreserveHierarchy.IsChecked == true) {
+            Mode = mode,
+        };
         var sources = new List<string>();
         var logicalSources = new List<ImportSource>();
         foreach (CreateArchiveSource source in this._sources) {
@@ -264,6 +372,51 @@ public partial class CreateArchiveWindow : Window {
                 }
             } else if (!string.IsNullOrWhiteSpace(source.Path)) {
                 sources.Add(source.Path!);
+            }
+        }
+        if (batch) {
+            var request = new ImportRequest {
+                Mode = mode,
+                IncludeRootFolder = settings.IncludeRootFolder,
+                Recursive = settings.Recursive,
+                PreserveHierarchy = settings.PreserveHierarchy,
+            };
+            foreach (string source in sources) {
+                request.Sources.Add(source);
+            }
+            foreach (ImportSource source in logicalSources) {
+                request.LogicalSources.Add(source);
+            }
+            ImportBatchPlan plan;
+            try {
+                plan = ImportPlanner.CreateBatch(request);
+            } catch (Exception exception) when (
+                exception is ImportPlanException
+                || exception is ArgumentException
+                || exception is IOException
+                || exception is UnauthorizedAccessException) {
+                this.ValidationText.Text = "Не удалось спланировать импорт: " + exception.Message;
+                return;
+            }
+            string? existing = plan.Documents
+                .Select(document => plan.ResolveOutputPath(output, document))
+                .FirstOrDefault(File.Exists);
+            if (existing != null && this.Overwrite.IsChecked != true) {
+                bool overwrite = await new ConfirmWindow(
+                    "Перезапись",
+                    "Файл уже существует. Перезаписать?\n" + existing)
+                    .ShowDialog<bool>(this);
+                if (!overwrite) {
+                    return;
+                }
+            }
+        } else if (File.Exists(output) && this.Overwrite.IsChecked != true) {
+            bool overwrite = await new ConfirmWindow(
+                "Перезапись",
+                "Файл уже существует. Перезаписать?\n" + output)
+                .ShowDialog<bool>(this);
+            if (!overwrite) {
+                return;
             }
         }
         var result = new CreateArchiveResult(
@@ -282,9 +435,23 @@ public partial class CreateArchiveWindow : Window {
 
     private void UpdateSourceState() {
         bool hasPdfConflict = this.HasPdfConflict();
-        this.FolderOptions.IsVisible = this._sources.Any(source =>
+        bool hasFolder = this._sources.Any(source =>
             source.Kind == CreateArchiveSourceKind.Folder
             || (!string.IsNullOrWhiteSpace(source.Path) && Directory.Exists(source.Path)));
+        this.FolderOptions.IsVisible = hasFolder;
+        if (!hasFolder && this.SelectedImportMode != ImportMode.OneDocument) {
+            this.SelectImportMode(ImportMode.OneDocument);
+            this.UpdateImportModeUi();
+            string? path = this._sources
+                .Select(source => source.Path)
+                .FirstOrDefault(item => !string.IsNullOrWhiteSpace(item));
+            if (path != null && (string.IsNullOrWhiteSpace(this.OutputBox.Text)
+                || string.Equals(this.OutputBox.Text, this._lastSuggestedOutput, StringComparison.OrdinalIgnoreCase))) {
+                string suggestion = ArchivePathSuggestions.Suggest(path);
+                this.OutputBox.Text = suggestion;
+                this._lastSuggestedOutput = suggestion;
+            }
+        }
         this.SourceHint.IsVisible = !hasPdfConflict;
         this.SourceConflict.IsVisible = hasPdfConflict;
         this.CreateButton.IsEnabled = !hasPdfConflict;

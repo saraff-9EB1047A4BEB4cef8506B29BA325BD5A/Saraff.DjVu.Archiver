@@ -52,6 +52,57 @@ public sealed record ArchiveCreationResult(
 }
 
 /// <summary>
+/// Describes one created document in a multi-document batch.
+/// </summary>
+public sealed record ArchiveBatchItemResult(
+    string RelativeOutputPath,
+    ArchiveCreationResult Result);
+
+/// <summary>
+/// Describes the result of creating a multi-document archive batch.
+/// </summary>
+public sealed class ArchiveBatchCreationResult {
+
+    /// <summary>
+    /// Initializes a new batch creation result.
+    /// </summary>
+    public ArchiveBatchCreationResult(IReadOnlyList<ArchiveBatchItemResult> documents) {
+        this.Documents = documents ?? throw new ArgumentNullException(nameof(documents));
+        int pages = 0;
+        int skipped = 0;
+        var warnings = new List<string>();
+        foreach (ArchiveBatchItemResult document in documents) {
+            pages += document.Result.PageCount;
+            skipped += document.Result.SkippedSourceCount;
+            warnings.AddRange(document.Result.Warnings);
+        }
+        this.PageCount = pages;
+        this.SkippedSourceCount = skipped;
+        this.Warnings = warnings;
+    }
+
+    /// <summary>
+    /// Gets the created documents.
+    /// </summary>
+    public IReadOnlyList<ArchiveBatchItemResult> Documents { get; }
+
+    /// <summary>
+    /// Gets the total number of pages across all documents.
+    /// </summary>
+    public int PageCount { get; }
+
+    /// <summary>
+    /// Gets the number of skipped source images.
+    /// </summary>
+    public int SkippedSourceCount { get; }
+
+    /// <summary>
+    /// Gets the warnings from all documents.
+    /// </summary>
+    public IReadOnlyList<string> Warnings { get; }
+}
+
+/// <summary>
 /// Creates a bundled DjVu document from a planned import.
 /// </summary>
 public static class ArchiveCreator {
@@ -204,6 +255,53 @@ public static class ArchiveCreator {
         } finally {
             DeleteDirectory(tempDirectory);
         }
+    }
+
+    /// <summary>
+    /// Creates multiple archive documents under an output directory.
+    /// </summary>
+    public static ArchiveBatchCreationResult CreateBatch(
+        ImportBatchPlan batch,
+        string outputDirectory,
+        ArchiveCreationOptions? options = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (batch == null) {
+            throw new ArgumentNullException(nameof(batch));
+        }
+        if (string.IsNullOrWhiteSpace(outputDirectory)) {
+            throw new ArgumentException("An output directory is required.", nameof(outputDirectory));
+        }
+
+        string fullOutputDirectory = Path.GetFullPath(outputDirectory);
+        Directory.CreateDirectory(fullOutputDirectory);
+        var documents = new List<ArchiveBatchItemResult>(batch.Documents.Count);
+        var createdFiles = new List<string>();
+        try {
+            foreach (ImportDocumentPlan document in batch.Documents) {
+                cancellationToken.ThrowIfCancellationRequested();
+                string outputPath = batch.ResolveOutputPath(fullOutputDirectory, document);
+                bool existed = File.Exists(outputPath);
+                ArchiveCreationResult result = Create(
+                    document.Plan,
+                    outputPath,
+                    options,
+                    cancellationToken,
+                    progress);
+                documents.Add(new ArchiveBatchItemResult(document.RelativeOutputPath, result));
+                if (!existed) {
+                    createdFiles.Add(outputPath);
+                }
+            }
+        } catch {
+            foreach (string created in createdFiles) {
+                TryDelete(created);
+            }
+            throw;
+        }
+
+        return new ArchiveBatchCreationResult(documents);
     }
 
     private static ArchivePage? FindPlannedPage(

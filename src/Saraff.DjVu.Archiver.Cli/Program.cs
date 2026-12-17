@@ -116,58 +116,132 @@ internal static class Program {
             Console.Error.WriteLine("Укажите хотя бы один источник.");
             return 2;
         }
-
-        string mode = parsed.GetValue("--mode") ?? "one";
-        if (!string.Equals(mode, "one", StringComparison.OrdinalIgnoreCase)) {
-            Console.Error.WriteLine("В текущей версии поддерживается только --mode one.");
+        if (!TryParseImportMode(parsed.GetValue("--mode") ?? "one", out ImportMode mode)) {
+            Console.Error.WriteLine("Некорректное значение --mode. Допустимо: one, per-file, mirror, per-folder.");
             return 2;
         }
 
+        ImportRequest request = BuildImportRequest(parsed, mode, parsed.Positionals);
+        if (mode == ImportMode.OneDocument) {
+            ImportPlan plan = ImportPlanner.Create(request);
+            if (parsed.Has("--json")) {
+                var payload = new {
+                    product = ProductName,
+                    mode = "one",
+                    rootName = plan.RootName,
+                    tree = ArchiveManifestSerializer.ToManifest(plan.Tree),
+                    files = plan.Files.Select(file => new {
+                        source = file.FullPath,
+                        relativePath = file.RelativePath,
+                        size = file.Length,
+                    }),
+                    skipped = plan.Skipped,
+                };
+                Console.Out.WriteLine(JsonSerializer.Serialize(payload, JsonOptions));
+                return 0;
+            }
 
-        var request = new ImportRequest {
-            Mode = ImportMode.OneDocument,
-            Recursive = !parsed.Has("--no-recursive"),
-            IncludeRootFolder = !parsed.Has("--no-root"),
-            PreserveHierarchy = !parsed.Has("--flat"),
-        };
-        foreach (string source in parsed.Positionals) {
-            request.Sources.Add(source);
+            string label = string.IsNullOrWhiteSpace(plan.RootName)
+                ? "archive.djvu"
+                : plan.RootName + ".djvu";
+            TreePrinter.Print(plan.Tree, label, Console.Out);
+            Console.Out.WriteLine();
+            Console.Out.WriteLine($"Файлов: {plan.Files.Count}; страниц в плане: {plan.Tree.EnumeratePages().Count()}.");
+            PrintSkipped(plan.Skipped);
+            return 0;
         }
 
-        ImportPlan plan = ImportPlanner.Create(request);
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
         if (parsed.Has("--json")) {
             var payload = new {
                 product = ProductName,
-                mode = "one",
-                rootName = plan.RootName,
-                tree = ArchiveManifestSerializer.ToManifest(plan.Tree),
-                files = plan.Files.Select(file => new {
-                    source = file.FullPath,
-                    relativePath = file.RelativePath,
-                    size = file.Length,
+                mode = FormatImportMode(mode),
+                rootName = batch.RootName,
+                documents = batch.Documents.Select(document => new {
+                    output = document.RelativeOutputPath,
+                    tree = ArchiveManifestSerializer.ToManifest(document.Plan.Tree),
+                    files = document.Plan.Files.Select(file => new {
+                        source = file.FullPath,
+                        relativePath = file.RelativePath,
+                        size = file.Length,
+                    }),
                 }),
-                skipped = plan.Skipped,
+                skipped = batch.Skipped,
             };
             Console.Out.WriteLine(JsonSerializer.Serialize(payload, JsonOptions));
             return 0;
         }
 
-        string label = string.IsNullOrWhiteSpace(plan.RootName)
-            ? "archive.djvu"
-            : plan.RootName + ".djvu";
-        TreePrinter.Print(plan.Tree, label, Console.Out);
-        Console.Out.WriteLine();
-        Console.Out.WriteLine($"Файлов: {plan.Files.Count}; страниц в плане: {plan.Tree.EnumeratePages().Count()}.");
-        if (plan.Skipped.Count != 0) {
-            Console.Out.WriteLine($"Пропущено: {plan.Skipped.Count}.");
-            foreach (string skipped in plan.Skipped.Take(20)) {
-                Console.Out.WriteLine("  " + skipped);
-            }
-            if (plan.Skipped.Count > 20) {
-                Console.Out.WriteLine("  ...");
-            }
+        foreach (ImportDocumentPlan document in batch.Documents) {
+            TreePrinter.Print(document.Plan.Tree, document.RelativeOutputPath, Console.Out);
+            Console.Out.WriteLine();
         }
+        int fileCount = batch.Documents.Sum(document => document.Plan.Files.Count);
+        int pageCount = batch.Documents.Sum(document => document.Plan.Tree.EnumeratePages().Count());
+        Console.Out.WriteLine(
+            $"Документов: {batch.Documents.Count}; файлов: {fileCount}; страниц в плане: {pageCount}.");
+        PrintSkipped(batch.Skipped);
         return 0;
+    }
+
+    private static void PrintSkipped(IReadOnlyList<string> skippedItems) {
+        if (skippedItems.Count == 0) {
+            return;
+        }
+        Console.Out.WriteLine($"Пропущено: {skippedItems.Count}.");
+        foreach (string skipped in skippedItems.Take(20)) {
+            Console.Out.WriteLine("  " + skipped);
+        }
+        if (skippedItems.Count > 20) {
+            Console.Out.WriteLine("  ...");
+        }
+    }
+
+    private static ImportRequest BuildImportRequest(
+        ParsedArguments parsed,
+        ImportMode mode,
+        IEnumerable<string> sources) {
+
+        var request = new ImportRequest {
+            Mode = mode,
+            Recursive = !parsed.Has("--no-recursive"),
+            IncludeRootFolder = !parsed.Has("--no-root"),
+            PreserveHierarchy = !parsed.Has("--flat"),
+        };
+        foreach (string source in sources) {
+            request.Sources.Add(source);
+        }
+        return request;
+    }
+
+    private static bool TryParseImportMode(string value, out ImportMode mode) {
+        string normalized = value.Trim().ToLowerInvariant().Replace("-", "").Replace("_", "");
+        switch (normalized) {
+            case "one" or "single" or "onedocument":
+                mode = ImportMode.OneDocument;
+                return true;
+            case "perfile":
+                mode = ImportMode.PerFile;
+                return true;
+            case "mirror":
+                mode = ImportMode.Mirror;
+                return true;
+            case "perfolder":
+                mode = ImportMode.PerFolder;
+                return true;
+            default:
+                mode = ImportMode.OneDocument;
+                return false;
+        }
+    }
+
+    private static string FormatImportMode(ImportMode mode) {
+        return mode switch {
+            ImportMode.PerFile => "per-file",
+            ImportMode.Mirror => "mirror",
+            ImportMode.PerFolder => "per-folder",
+            _ => "one",
+        };
     }
 
     private static int AddPagesCommand(string[] args) {
@@ -824,17 +898,27 @@ internal static class Program {
         ParsedArguments parsed = ParsedArguments.Parse(args);
         string? pdf = parsed.GetValue("--pdf");
         if (parsed.Positionals.Count < (pdf == null ? 2 : 1)) {
-            Console.Error.WriteLine("Использование: dvfolio create <out.djvu> <sources...> | --pdf <file.pdf> [--pages 1-5] [--dpi 300] [options]");
+            Console.Error.WriteLine(
+                "Использование: dvfolio create <out.djvu|out-dir> <sources...> "
+                + "[--mode one|per-file|mirror|per-folder] [--profile auto] [--dpi N] "
+                + "[--no-root] [--no-recursive] [--flat] [--overwrite] [--json]");
+            return 2;
+        }
+        if (!TryParseImportMode(parsed.GetValue("--mode") ?? "one", out ImportMode mode)) {
+            Console.Error.WriteLine("Некорректное значение --mode. Допустимо: one, per-file, mirror, per-folder.");
             return 2;
         }
 
         string outputPath = parsed.Positionals[0];
-        if (File.Exists(outputPath) && !parsed.Has("--overwrite")) {
-            Console.Error.WriteLine("Файл уже существует. Укажите --overwrite для замены: " + outputPath);
-            return 5;
-        }
-
         if (pdf != null) {
+            if (mode != ImportMode.OneDocument) {
+                Console.Error.WriteLine("Режимы импорта папки нельзя использовать с --pdf.");
+                return 2;
+            }
+            if (File.Exists(outputPath) && !parsed.Has("--overwrite")) {
+                Console.Error.WriteLine("Файл уже существует. Укажите --overwrite для замены: " + outputPath);
+                return 5;
+            }
             PdfRenderOptions renderOptions = BuildPdfRenderOptions(parsed);
             ArchiveCreationResult pdfResult = PdfArchiveService.CreateArchive(
                 pdf,
@@ -855,51 +939,71 @@ internal static class Program {
             return 0;
         }
 
-        var request = new ImportRequest {
-            Mode = ImportMode.OneDocument,
-            Recursive = !parsed.Has("--no-recursive"),
-            IncludeRootFolder = !parsed.Has("--no-root"),
-            PreserveHierarchy = !parsed.Has("--flat"),
-        };
-        foreach (string source in parsed.Positionals.Skip(1)) {
-            request.Sources.Add(source);
+        if (mode == ImportMode.OneDocument) {
+            if (File.Exists(outputPath) && !parsed.Has("--overwrite")) {
+                Console.Error.WriteLine("Файл уже существует. Укажите --overwrite для замены: " + outputPath);
+                return 5;
+            }
+            ImportRequest request = BuildImportRequest(parsed, mode, parsed.Positionals.Skip(1));
+            ImportPlan plan = ImportPlanner.Create(request);
+            ArchiveCreationResult result = ArchiveCreator.Create(
+                plan,
+                outputPath,
+                BuildCreationOptions(parsed));
+            if (parsed.Has("--json")) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    output = result.OutputPath,
+                    pages = result.PageCount,
+                    warnings = result.Warnings,
+                }, JsonOptions));
+            } else {
+                Console.Out.WriteLine("Создан: " + result.OutputPath);
+                Console.Out.WriteLine("Страниц: " + result.PageCount);
+                foreach (string warning in result.Warnings) {
+                    Console.Out.WriteLine("Предупреждение: " + warning);
+                }
+            }
+            return 0;
         }
 
-        CompressionProfile profile = CompressionProfileStore.Shared.Get(parsed.GetValue("--profile") ?? "auto");
-        int dpi = 0;
-        string? dpiText = parsed.GetValue("--dpi");
-        if (!string.IsNullOrWhiteSpace(dpiText) && !int.TryParse(dpiText, out dpi)) {
-            Console.Error.WriteLine("Некорректное значение --dpi: " + dpiText);
-            return 2;
+        if (File.Exists(outputPath)) {
+            Console.Error.WriteLine("Выходной путь должен быть папкой, а не файлом: " + outputPath);
+            return 5;
         }
-
-        ImportPlan plan = ImportPlanner.Create(request);
-        var encodeOptions = new DjVuEncodeOptions {
-            Dpi = dpi,
-            Lossless = profile.Lossless,
-            Quality = profile.Quality,
-            LossLevel = profile.LossLevel,
-            Clean = profile.Clean,
-            PaletteColors = profile.PaletteColors,
-        };
-        var creationOptions = new ArchiveCreationOptions {
-            EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
-            EncodeOptions = encodeOptions,
-            RequireOutline = true,
-        };
-
-        ArchiveCreationResult result = ArchiveCreator.Create(plan, outputPath, creationOptions);
+        ImportRequest batchRequest = BuildImportRequest(parsed, mode, parsed.Positionals.Skip(1));
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(batchRequest);
+        if (!parsed.Has("--overwrite")) {
+            string? existing = batch.Documents
+                .Select(document => batch.ResolveOutputPath(outputPath, document))
+                .FirstOrDefault(File.Exists);
+            if (existing != null) {
+                Console.Error.WriteLine("Файл уже существует. Укажите --overwrite для замены: " + existing);
+                return 5;
+            }
+        }
+        ArchiveBatchCreationResult batchResult = ArchiveCreator.CreateBatch(
+            batch,
+            outputPath,
+            BuildCreationOptions(parsed));
         if (parsed.Has("--json")) {
             Console.Out.WriteLine(JsonSerializer.Serialize(new {
                 product = ProductName,
-                output = result.OutputPath,
-                pages = result.PageCount,
-                warnings = result.Warnings,
+                output = Path.GetFullPath(outputPath),
+                mode = FormatImportMode(mode),
+                documents = batchResult.Documents.Select(document => new {
+                    output = document.RelativeOutputPath,
+                    file = document.Result.OutputPath,
+                    pages = document.Result.PageCount,
+                }),
+                pages = batchResult.PageCount,
+                warnings = batchResult.Warnings,
             }, JsonOptions));
         } else {
-            Console.Out.WriteLine("Создан: " + result.OutputPath);
-            Console.Out.WriteLine("Страниц: " + result.PageCount);
-            foreach (string warning in result.Warnings) {
+            Console.Out.WriteLine("Создано документов: " + batchResult.Documents.Count);
+            Console.Out.WriteLine("Страниц: " + batchResult.PageCount);
+            Console.Out.WriteLine("Каталог: " + Path.GetFullPath(outputPath));
+            foreach (string warning in batchResult.Warnings) {
                 Console.Out.WriteLine("Предупреждение: " + warning);
             }
         }
@@ -1228,9 +1332,9 @@ internal static class Program {
         Console.Out.WriteLine(ProductName + " — архиватор страниц DjVu");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Использование:");
-        Console.Out.WriteLine("  dvfolio plan create <sources...> [--mode one] [--no-root] [--no-recursive] [--flat] [--json]");
+        Console.Out.WriteLine("  dvfolio plan create <sources...> [--mode one|per-file|mirror|per-folder] [--no-root] [--no-recursive] [--flat] [--json]");
         Console.Out.WriteLine("  dvfolio plan extract <archive.djvu> [--out <dir>] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--json]");
-        Console.Out.WriteLine("  dvfolio create <out.djvu> <sources...> [--profile auto] [--dpi N] [--no-root] [--no-recursive] [--flat] [--overwrite] [--json]");
+        Console.Out.WriteLine("  dvfolio create <out.djvu|out-dir> <sources...> [--mode one|per-file|mirror|per-folder] [--profile auto] [--dpi N] [--no-root] [--no-recursive] [--flat] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio tree <archive.djvu> [--json]");
         Console.Out.WriteLine("  dvfolio extract <archive.djvu> --out <dir> [--format djvu|tiff|png|jpeg|bmp|webp] [--node <path>] [--pages 1-5,8] [--strip-root] [--flat] [--overwrite] [--dry-run] [--json]");
         Console.Out.WriteLine("  dvfolio export-tiff <archive.djvu> <out.tif> [--node <path>] [--pages 1-5] [--overwrite] [--json]");

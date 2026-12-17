@@ -6,8 +6,10 @@
 | Репозиторий | `Saraff.DjVu.Archiver` |
 | Корневой namespace | `Saraff.DjVu.Archiver` |
 | CLI | `dvfolio` (короткий алиас `dvarc`) |
-| Статус | Согласован |
-| Дата | 2026-12-13 |
+| Статус | Реализован и поддерживается (релиз v1.4.2) |
+| Дата плана | 2026-12-13 |
+| Актуализировано | 2026-12-16 |
+| Текущая версия | 1.4.2 (`v1.4.2`, HEAD `6cf8810`) |
 
 ## 1. Резюме
 
@@ -25,6 +27,12 @@
 - при извлечении можно восстановить исходные имена файлов и структуру
   каталогов;
 - новые страницы можно получать со сканера.
+
+Состояние на 2026-12-16 (v1.4.2): ядро, CLI и Avalonia UI реализованы;
+PDF/OCR/экспорт PDF (M5) и многостраничный TIFF включены в релизы 1.x.
+Реализованы все четыре режима папки: «один документ», `per-file`,
+`mirror` и `per-folder`.
+Актуальный статус и открытые задачи — в §16–§18.
 
 Рекомендуемый стек:
 
@@ -56,8 +64,10 @@
 - Не обещает восстановление исходного TIFF/JPEG байт-в-байт после
   преобразования в DjVu.
 - Не поддерживает штатное шифрование DjVu (его нет в формате).
-- Не монтирует документ как файловую систему ОС в MVP.
-- Не включает PDF и OCR в релиз 1.0; это отдельный последний этап M5.
+- Не монтирует документ как файловую систему ОС.
+- Не редактирует indirect-документы и не пишет в них текст/OCR
+  (поддерживается только чтение).
+- Не переносит оглавление в экспортируемый PDF (ограничение v1.4.2).
 
 ### 2.3 Ключевой инвариант
 
@@ -106,7 +116,8 @@ ZIP/7z с DjVu-вложениями и предпросмотром.
 - источник истины — версионированный манифест в метаданных документа;
 - оглавление — пользовательское представление дерева, совместимое с
   другими просмотрщиками;
-- пустые папки в MVP не создаются (ограничение `NAVM`);
+- пустые папки хранятся в манифесте и поддерживаются при редактировании,
+  но не отображаются в `NAVM` (ограничение формата);
 - существующее оглавление нельзя молча затирать: при первом открытии
   нужно предложить импортировать его в дерево или сохранить отдельной
   веткой;
@@ -127,8 +138,9 @@ ZIP/7z с DjVu-вложениями и предпросмотром.
 | PNG/JPEG/BMP | SkiaSharp |
 | Сканирование Windows | `Saraff.Twain` + `Saraff.Twain.Aux` |
 | Сканирование Windows/Linux | `Saraff.TwainX` |
-| PDF (M5) | PDFium |
-| OCR (M5) | Tesseract |
+| Импорт PDF | PDFium |
+| OCR | Tesseract (или CLI-fallback `tesseract`/`djvused`) |
+| Экспорт PDF | SkiaSharp (`SKDocument.CreatePdf`) |
 
 Для редактирования страниц приложение должно поставлять CLI-утилиты
 DjVuLibre или проверять их наличие. Это отражается в диагностике и
@@ -146,7 +158,13 @@ DjVuLibre или проверять их наличие. Это отражает
   провайдер исключается до конца сессии.
 - На Linux нужен TWAIN DSM и драйвер устройства; в headless-окружении
   сканирование может быть недоступно.
-- Для Aux в установщик нужно включить host-исполняемые файлы x86 и x64.
+- Для Aux в поставку включены host-исполняемые файлы `net10`/`net8`/`net48`
+  в вариантах `x64` и `x86` (`hosts/twain-aux/<tfm>/<arch>/`); выбирается
+  вариант под битность процесса с fallback по версиям и архитектурам.
+- Оба провайдера запрашивают возможности устройства
+  (`GetCapabilitiesAsync`): поддерживаемые DPI и типы пикселей, ADF,
+  duplex, лимит страниц, возможность скрыть UI драйвера. В UI
+  неподдерживаемые параметры блокируются и не сохраняются как активные.
 
 ### 3.5 Лицензии
 
@@ -183,8 +201,10 @@ Saraff.DjVu.Archiver/
 │   ├── Saraff.DjVu.Archiver.Cli/
 │   ├── Saraff.DjVu.Archiver.Scanning.Twain/
 │   ├── Saraff.DjVu.Archiver.Scanning.TwainX/
-│   ├── Saraff.DjVu.Archiver.Pdf/          // этап M5
-│   └── Saraff.DjVu.Archiver.Ocr/          // этап M5
+│   ├── Saraff.DjVu.Archiver.Scanning.Twain.Host/
+│   ├── Saraff.DjVu.Archiver.Integration/
+│   ├── Saraff.DjVu.Archiver.Pdf/
+│   └── Saraff.DjVu.Archiver.Ocr/
 ├── tests/
 │   └── Saraff.DjVu.Archiver.Tests/
 └── docs/
@@ -198,6 +218,8 @@ Saraff.DjVu.Archiver.App
 Saraff.DjVu.Archiver.Cli
 Saraff.DjVu.Archiver.Scanning.Twain
 Saraff.DjVu.Archiver.Scanning.TwainX
+Saraff.DjVu.Archiver.Scanning.Twain.Host
+Saraff.DjVu.Archiver.Integration
 Saraff.DjVu.Archiver.Pdf
 Saraff.DjVu.Archiver.Ocr
 ```
@@ -209,13 +231,18 @@ Saraff.DjVu.Archiver.Ocr
 - `Saraff.DjVu.Archiver.Cli.dll`
 - `Saraff.DjVu.Archiver.Scanning.Twain.dll`
 - `Saraff.DjVu.Archiver.Scanning.TwainX.dll`
+- `Saraff.DjVu.Archiver.Scanning.Twain.Host.exe`
+- `Saraff.DjVu.Archiver.Integration.dll`
 - `Saraff.DjVu.Archiver.Pdf.dll`
 - `Saraff.DjVu.Archiver.Ocr.dll`
 
-`Saraff.DjVu` и `Saraff.DjVu.Tiff` остаются внешними зависимостями: project
-reference на время разработки и NuGet-пакеты для релизной сборки.
+`Saraff.DjVu` и `Saraff.DjVu.Tiff` подключаются NuGet-пакетами `0.2.0`
+(исходный код — в репозитории `Saraff.DjVu.NET`).
 
 ## 5. Функциональность
+
+Разделы 5–6 описывают целевой объём продукта. Фактически реализованный
+срез v1.4.2 и расхождения с целевым объёмом перечислены в §16–§18.
 
 ### 5.1 Создание и «сжатие»
 
@@ -224,10 +251,17 @@ reference на время разработки и NuGet-пакеты для ре
 - Четыре режима папки:
   1. **Один документ** — все изображения папки, DFS-порядок, иерархия
      сохраняется в оглавлении.
-  2. **Документ на файл** — каждый исходный файл → отдельный `.djvu`.
-  3. **Зеркало папки** — структура каталогов сохраняется, каждый файл →
-     отдельный `.djvu`.
-  4. **Документ на подпапку** — страницы группируются по каталогам.
+  2. **Документ на файл** — каждый исходный файл → отдельный `.djvu` в
+     выходной папке (плоско, коллизии имён разрешаются суффиксом).
+  3. **Зеркало папки** — структура каталогов сохраняется в выходной папке,
+     каждый файл → отдельный `.djvu`.
+  4. **Документ на подпапку** — страницы, лежащие в одном каталоге,
+     группируются в отдельный `.djvu`; документы сохраняются в выходной
+     папке.
+
+  Реализованы все четыре режима: `ImportPlanner.CreateBatch`,
+  `ArchiveCreator.CreateBatch`, CLI `--mode per-file|mirror|per-folder`,
+  мастер создания UI и автотесты.
 - Естественная сортировка: папки сначала, затем файлы; внутри — natural
   sort.
 - Фильтры расширений, включение подпапок, пропуск скрытых/системных
@@ -286,7 +320,7 @@ scans.djvu
 Правила:
 
 - каждая страница входит в дерево ровно один раз;
-- папка без страниц в MVP не создаётся;
+- пустые папки допустимы в манифесте (в `NAVM` не выводятся);
 - имена файлов уникальны в пределах папки; коллизии разрешаются
   суффиксом;
 - существующие внешние ссылки и «чужие» закладки сохраняются;
@@ -307,6 +341,10 @@ scans.djvu
 - Обновление манифеста, оглавления и резервных путей — в том же плане
   изменений.
 
+Фактически в v1.4.2 добавление поддерживает изображения, многостраничный
+TIFF, PDF и результаты сканирования; импорт страниц из другого `.djvu` и
+режимы слияния папок не реализованы.
+
 ### 5.4 Извлечение и восстановление путей
 
 Режимы:
@@ -319,10 +357,10 @@ scans.djvu
 
 Форматы:
 
-- многостраничный TIFF;
-- отдельные TIFF/PNG/JPEG/BMP;
-- страницы `.djvu`;
-- текст/метаданные/оглавление в TXT/JSON.
+- отдельные TIFF/PNG/JPEG/BMP/WebP и страницы `.djvu` — реализовано;
+- многостраничный TIFF — отдельным экспортом (`export-tiff` / пункт UI
+  «Экспорт в многостраничный TIFF…»);
+- текст/метаданные/оглавление в TXT/JSON — не реализовано.
 
 Восстановление путей:
 
@@ -332,8 +370,8 @@ scans.djvu
 - расширение:
   - при совпадении формата — исходное;
   - при конвертации — расширение выбранного формата;
-  - опция `--keep-extension` сохраняет исходное расширение только если
-    формат совпадает;
+  - опция `--keep-extension` (пока не реализована) сохраняет исходное
+    расширение только если формат совпадает;
 - `--strip-root` — убрать корневую папку архива;
 - `--flat` — извлечь все файлы в одну папку;
 - если манифеста нет — путь берётся из `Saraff_Archiver_Path`; если нет и
@@ -356,18 +394,24 @@ scans.djvu
   `Saraff.Twain.Aux`, out-of-process host;
 - `TwainXScannerProvider` — Windows/Linux, `Saraff.TwainX`, TWAIN 2.x/DS2.
 
-Возможности:
+Возможности (v1.4.2):
 
 - выбор устройства, обновление списка;
-- DPI, тип пикселей (color/gray/bilevel), размер страницы;
-- duplex, автоподача, число страниц;
-- яркость/контраст и другие поддерживаемые caps;
-- показ UI драйвера;
+- запрос возможностей устройства (`GetCapabilitiesAsync`) и блокировка
+  неподдерживаемых параметров в UI;
+- DPI, тип пикселей (color/gray/bilevel), duplex, автоподача, число
+  страниц, показ UI драйвера;
 - многостраничное сканирование;
-- предпросмотр полученных страниц, поворот, удаление, перестановка;
-- добавление в выбранную папку документа или в новый архив;
-- отмена сохраняет уже полученные страницы;
-- ошибки: нет DSM, нет устройства, занято, замятие бумаги.
+- сканирование в новый архив, добавление в текущий архив и источник
+  «сканер» в мастере создания архива (временные файлы раскладываются
+  `ScanSourceStager` в логическую папку `scans`);
+- отмена удаляет уже полученные временные страницы;
+- ошибки: нет DSM/host, нет устройства, занято, замятие бумаги.
+
+Запланировано, но не реализовано: размер страницы, яркость/контраст и
+прочие caps, предпросмотр/поворот/удаление/перестановка полученных
+страниц до сохранения, сохранение частично полученных страниц после
+отмены.
 
 Поток:
 
@@ -385,53 +429,80 @@ scans.djvu
 CLI — полноценный способ работы, а не «дополнение». Он использует те же
 Core-сервисы, что и UI.
 
-Основные команды:
+Реализованные команды (v1.4.2):
 
 ```text
-dvfolio create <out.djvu> <sources...> [--mode one|per-file|mirror|per-folder]
-                                       [--tree] [--profile ...] [--dpi N]
-                                       [--recursive] [--include ...]
-                                       [--sort natural|name|date]
+dvfolio plan create <sources...> [--mode one|per-file|mirror|per-folder]
+                                 [--no-root] [--no-recursive] [--flat] [--json]
+dvfolio plan extract <archive.djvu> [--out <dir>] [--node <path>]
+                                  [--pages 1-5,8] [--strip-root] [--flat]
+                                  [--json]
+
+dvfolio create <out.djvu|out-dir> <sources...> [--mode one|per-file|mirror|per-folder]
+                                             [--profile auto] [--dpi N]
+                                             [--no-root] [--no-recursive] [--flat]
+                                             [--overwrite] [--json]
+dvfolio create <out.djvu> --pdf <input.pdf> [--pages 1-5,8] [--dpi N]
+                                           [--password ...] [--no-pdf-text]
+                                           [--profile auto] [--overwrite] [--json]
 
 dvfolio tree <archive.djvu> [--json]
-dvfolio info <archive.djvu> [--json]
-dvfolio test <archive.djvu> [--json]
 
-dvfolio add <archive.djvu> <sources...> [--at <folder-path>]
-                                        [--before <page-path>]
-                                        [--after <page-path>]
-                                        [--no-reencode]
+dvfolio add <archive.djvu> <sources...> [--at <folder>] [--before <page>]
+                                        [--after <page>] [--profile auto]
+                                        [--dpi N] [--json]
+dvfolio add <archive.djvu> --pdf <input.pdf> [--at <folder>] [--pages ...]
+                                           [--dpi N] [--password ...]
+                                           [--no-pdf-text] [--json]
 
-dvfolio extract <archive.djvu> [--pages all|1-5,8]
-                                 [--node <folder-path>]
-                                 [--format tiff|png|jpeg|bmp|djvu]
-                                 [--multipage] [--restore-paths]
-                                 [--strip-root] [--flat]
-                                 [--out <dir>] [--pattern ...]
-                                 [--sidecar]
+dvfolio extract <archive.djvu> --out <dir>
+                                [--format djvu|tiff|png|jpeg|bmp|webp]
+                                [--node <path>] [--pages 1-5,8]
+                                [--strip-root] [--flat] [--overwrite]
+                                [--pattern ...] [--dry-run] [--json]
 
-dvfolio mkdir <archive.djvu> <folder-path>
-dvfolio rename <archive.djvu> <path> <new-name>
+dvfolio export-pdf <archive.djvu> <out.pdf> [--node <path>] [--pages 1-5]
+                                            [--no-text] [--overwrite] [--json]
+dvfolio export-tiff <archive.djvu> <out.tif> [--node <path>] [--pages 1-5]
+                                             [--overwrite] [--json]
+
+dvfolio mkdir <archive.djvu> <folder-path> [--json]
+dvfolio rename <archive.djvu> <path> <new-name> [--json]
 dvfolio move <archive.djvu> <path> <destination-folder>
-dvfolio rm <archive.djvu> <path> [--keep-pages|--delete-pages]
+             [--before <path>|--after <path>] [--json]
+dvfolio rm <archive.djvu> <path> [--keep-pages] [--json]
 
-dvfolio scan [--backend twain-aux|twainx]
-             [--source N] [--dpi N]
-             [--pixel-type color|gray|bilevel]
-             [--duplex] [--show-ui] [--multipage]
-             [--output <file> | --add-to <archive.djvu> --at <folder-path>]
+dvfolio scan --list [--backend twain-aux|twainx] [--host <path>]
+                    [--dsm <path>] [--json]
+dvfolio scan --source N --dpi 300 --pixel-type color|gray|bilevel
+             [--backend twain-aux|twainx] [--host <path>] [--dsm <path>]
+             [--show-ui] [--duplex] [--flatbed] [--max-pages N]
+             [--output <file.djvu> | --add-to <archive.djvu> [--at <folder>]]
+             [--profile auto] [--overwrite] [--json]
 
-dvfolio profiles list|show|import|export
-dvfolio doctor [--json]
+dvfolio ocr <archive.djvu> [--node <path>] [--pages 1-5,8]
+                           [--lang rus+eng] [--tessdata <dir>]
+                           [--no-replace] [--json]
+
+dvfolio profiles list|show <name>|import <file>|export <file>
+dvfolio integrate install|uninstall|status|open-default-apps
+                    [--app <path>] [--context-menu|--no-context-menu]
+                    [--assoc|--no-assoc] [--json]
+dvfolio doctor
+dvfolio version
+dvfolio help
 ```
 
-Общие опции:
+Запланировано, но ещё не реализовано:
 
-- `--jobs N`, `--temp <dir>`, `--log <file>`;
-- `--progress plain|json|none`;
-- `--dry-run` — показать план и изменения дерева без записи;
-- `--yes`, `--overwrite`, `--backup`;
-- `--quiet`, `--verbose`.
+- команды `info` и `test` (проверка архива доступна в UI как «Проверить
+  архив»);
+- опции `--sort`, `--no-reencode`,
+  `--multipage`, `--sidecar`, `--keep-extension`;
+- общие опции `--jobs`, `--temp`, `--log`, `--progress`, `--yes`,
+  `--backup`, `--quiet`, `--verbose`;
+- `--dry-run` реализован только для `plan` и `extract`;
+- `version` пока выводит захардкоженное `0.1.0-dev` вместо версии сборки.
 
 Коды возврата:
 
@@ -445,30 +516,38 @@ dvfolio doctor [--json]
 Примеры:
 
 ```text
-dvfolio create out/scans.djvu D:\scans --mode one --tree --profile scan-lossless --recursive
+dvfolio create out/scans.djvu D:\scans --profile scan-lossless
 dvfolio tree out/scans.djvu
-dvfolio extract out/scans.djvu --node "2024/01" --restore-paths --format tiff --out D:\restore
+dvfolio extract out/scans.djvu --node "2024/01" --format tiff --out D:\restore
 dvfolio add out/scans.djvu D:\new\page-003.tif --at "2024/01"
 dvfolio scan --backend twain-aux --source 0 --dpi 300 --pixel-type bilevel --duplex \
              --add-to out/scans.djvu --at "Входящие"
 ```
+
+Пути при извлечении восстанавливаются по умолчанию; отключает это опция
+`--no-restore-paths`.
 
 CLI и UI должны иметь паритет по основным операциям. В UI полезно добавить
 «Скопировать как CLI-команду» для воспроизводимости.
 
 ### 5.7 Просмотр и сервис
 
-- Дерево документа и плоский список страниц.
-- Миниатюры, предпросмотр, зум.
-- Метаданные, оглавление, наличие текста/аннотаций.
-- Проверка архива.
-- Очередь заданий, прогресс, пауза/отмена, отчёты.
-- Настройки и диагностика окружения.
-- RU/EN.
+- Дерево документа и плоский список страниц — реализовано.
+- Миниатюры, предпросмотр, зум — реализовано.
+- Метаданные, оглавление, наличие текста/аннотаций — отдельными
+  представлениями не реализовано.
+- Проверка архива — реализовано в UI («Проверить архив»).
+- Прогресс и отмена — реализовано; очередь заданий, пауза и отчёты —
+  не реализованы.
+- Настройки и диагностика окружения — реализовано.
+- RU/EN — реализовано для документации и подписей системной интеграции;
+  UI приложения пока только на русском.
 
 ### 5.8 PDF, OCR и экспорт в PDF (M5)
 
-Этап M5 выполняется после релиза 1.0 и не блокирует его.
+M5 реализован в релизах 1.x (текущий — v1.4.2); изначально планировался
+отдельным обновлением после 1.0. Ниже — целевой объём и отметки о
+фактическом состоянии.
 
 #### PDF → DjVu
 
@@ -488,6 +567,13 @@ CLI и UI должны иметь паритет по основным опер�
 - дальнейший pipeline: `RasterSource → PageAnalyzer → Encoder`;
 - текст PDF, если извлекается, маппится в `DjVuPageText` с координатами
   DjVu (origin bottom-left).
+
+Фактически в v1.4.2 реализовано: PDF как источник в мастере создания,
+`create --pdf`, `add --pdf`; выбор страниц/диапазона, DPI, пароль; профиль
+кодирования; перенос существующего текстового слоя (`--no-pdf-text` —
+без текста); понятные ошибки для зашифрованных/повреждённых PDF. Не
+реализовано: перенос метаданных PDF (title/author/subject/keywords),
+автоматический OCR при импорте, отдельные лимиты памяти/таймаута.
 
 #### OCR
 
@@ -509,6 +595,14 @@ CLI и UI должны иметь паритет по основным опер�
 - формирование `DjVuTextLine` / `DjVuTextWord`;
 - tessdata — отдельная устанавливаемая компонента.
 
+Фактически в v1.4.2 реализовано: распознавание выбранных страниц, узла или
+всего архива; языки `rus+eng` и дополнительные через tessdata; режимы
+замены или пропуска уже существующего текста (`--no-replace`); запись
+координат слов/строк; прогресс и отмена; fallback через CLI `tesseract` +
+`djvused` при отсутствии native shim. Не реализовано: порог уверенности,
+менеджер языковых данных в UI, поиск по тексту в приложении, экспорт
+текста, распознавание indirect-документов.
+
 #### DjVu → PDF
 
 - Экспорт всего документа, выбранных страниц или поддерева.
@@ -522,19 +616,36 @@ CLI и UI должны иметь паритет по основным опер�
 - Режим «только изображения» без текста.
 - Невидимый текстовый слой поверх изображения.
 
-CLI M5:
+Фактически в v1.4.2 реализовано: экспорт всего документа, узла или
+выбранных страниц; размер страницы по DPI; невидимый текстовый слой
+(или режим без текста); метаданные Title/Creator. Не реализовано:
+оглавление/закладки PDF, OCR перед экспортом, расширенные метаданные,
+настройки сжатия изображений и поворота.
+
+CLI M5 (фактически в v1.4.2):
 
 ```text
 dvfolio create out.djvu --pdf input.pdf --pages 1-20 --dpi 300 --profile auto
-dvfolio add archive.djvu input.pdf --at "Документы"
-dvfolio create out.djvu --pdf input.pdf --ocr --lang rus+eng
+dvfolio add archive.djvu --pdf input.pdf --at "Документы" --pages 1-5
 dvfolio ocr archive.djvu --pages all --lang rus+eng
-dvfolio ocr archive.djvu --node "Сканы/2024" --lang rus --replace
-dvfolio export-pdf archive.djvu out.pdf --text-layer
-dvfolio export-pdf archive.djvu out.pdf --node "2024" --ocr --lang rus
+dvfolio ocr archive.djvu --node "Сканы/2024" --lang rus --no-replace
+dvfolio export-pdf archive.djvu out.pdf
+dvfolio export-pdf archive.djvu out.pdf --node "2024" --no-text
 ```
 
+Автоматический OCR при импорте PDF и перед экспортом в PDF не выполняется —
+`ocr` запускается отдельной командой.
+
 ## 6. UI
+
+Реализовано в v1.4.2: главное окно с деревом, списком страниц,
+миниатюрами, предпросмотром и зумом; мультивыбор и drag-and-drop;
+контекстное меню; мастер создания (файлы, папки, PDF, сканер); диалоги
+извлечения и разрешения конфликтов, OCR, экспорта PDF/TIFF, профилей и
+настроек; диагностика. Не реализованы: вкладки «Свойства»/«Оглавление»/
+«Журнал», очередь заданий, undo/redo, горячие клавиши, поиск по имени,
+RU/EN-локализация UI и «Скопировать как CLI-команду». Ниже — целевой
+макет; фактический срез — в §16.
 
 ### 6.1 Главное окно
 
@@ -614,7 +725,9 @@ dvfolio export-pdf archive.djvu out.pdf --node "2024" --ocr --lang rus
 - Куда добавить: выбрать папку в дереве или «Новый архив».
 - Профиль сжатия и DPI для сохранения.
 - Кнопки: «Сканировать», «Добавить в архив», «Отмена».
-- После отмены уже полученные страницы сохраняются в списке.
+- В v1.4.2 отмена удаляет уже полученные временные страницы; вкладок
+  «Устройство»/«Параметры»/«Страницы» и предпросмотра сканов нет —
+  параметры и кнопки расположены в одном окне.
 
 ### 6.4 Диалог извлечения
 
@@ -652,7 +765,7 @@ dvfolio export-pdf archive.djvu out.pdf --node "2024" --ocr --lang rus
 - Производительность: потоки, лимит памяти, кэш миниатюр, temp.
 - Вывод: перезапись, `.bak`, открывать папку, sidecar.
 - Журналирование: уровень, папка, экспорт диагностики.
-- OCR (M5): Tesseract, tessdata, языки.
+- OCR: Tesseract, tessdata, языки.
 - О программе/лицензии.
 
 Диагностика показывает «светофоры»:
@@ -663,9 +776,12 @@ dvfolio export-pdf archive.djvu out.pdf --node "2024" --ocr --lang rus
 - нет `djvm` и shim → нельзя собрать многостраничный документ;
 - на Windows нет VC++ Runtime → native shim не загрузится;
 - нет TWAIN DSM/устройства → сканирование недоступно;
-- M5: нет PDFium/Tesseract → соответствующие функции недоступны.
+- нет PDFium/Tesseract → недоступны импорт/экспорт PDF и OCR.
 
 ### 6.7 Горячие клавиши
+
+В v1.4.2 горячие клавиши (кроме навигации в поле номера страницы) не
+реализованы; список ниже — целевой.
 
 - `Ctrl+N` — новый архив;
 - `Ctrl+O` — открыть;
@@ -689,11 +805,15 @@ dvfolio export-pdf archive.djvu out.pdf --node "2024" --ocr --lang rus
 - `Scanning.Twain` → Core + `Saraff.Twain` + `Saraff.Twain.Aux`
   (`net10.0-windows`);
 - `Scanning.TwainX` → Core + `Saraff.TwainX` (`net10.0`);
-- `Pdf` → Core + PDFium (M5);
-- `Ocr` → Core + Tesseract (M5).
+- `Scanning.Twain.Host` → `Saraff.Twain` + `Saraff.Twain.Aux`
+  (`net10.0-windows` / `net8.0-windows` / `net48`);
+- `Integration` → системная интеграция Windows/Linux без UI;
+- `Pdf` → Core + PDFium + SkiaSharp;
+- `Ocr` → Core + Tesseract.
 
 Core не зависит от UI и сканера. App подключает сканерные провайдеры
-условно по ОС. Aux host-бинарники x86/x64 кладутся в установщик отдельно.
+условно по ОС. Aux host-бинарники `net10`/`net8`/`net48` × `x64`/`x86`
+кладутся в поставку отдельно.
 
 ### 7.2 Потоки
 
@@ -802,7 +922,7 @@ ArchivePage
 - DFS-порядок = физический порядок;
 - все цели закладок в диапазоне `1..PageCount`;
 - нет циклов и дубликатов путей;
-- папки не пустые (MVP);
+- пустые папки допустимы в манифесте (в `NAVM` не выводятся);
 - существующие внешние закладки сохранены.
 
 ### 7.5 Сканерные адаптеры
@@ -812,6 +932,9 @@ public interface IScannerProvider {
     string Id { get; }
     bool IsAvailable { get; }
     Task<IReadOnlyList<ScannerDevice>> GetDevicesAsync(CancellationToken ct);
+    Task<ScannerCapabilities> GetCapabilitiesAsync(
+        ScannerDevice device,
+        CancellationToken ct);
     Task<IScanSession> OpenAsync(
         ScannerDevice device,
         ScanSettings settings,
@@ -819,17 +942,20 @@ public interface IScannerProvider {
 }
 
 public interface IScanSession : IAsyncDisposable {
-    Task<ScannedPage> AcquireNextAsync(CancellationToken ct);
+    Task<ScannedPage?> AcquireNextAsync(CancellationToken ct);
 }
 ```
 
-- `TwainAuxScannerProvider` — Windows, `TwainAuxClient`, host x86/x64,
-  `MemoryMultipageTiff` или file transfer.
+- `TwainAuxScannerProvider` — Windows, `TwainAuxClient`, host
+  `net10`/`net8`/`net48` × `x64`/`x86`, native TIFF.
 - `TwainXScannerProvider` — Windows/Linux, `TwainXAcquisitionSession`,
   `Stream` на страницу, настройка `DsmPath`.
-- Общий `ScanSettings`: DPI, pixel type, page size, duplex,
-  brightness/contrast, show UI, max pages.
-- Тесты — через fake-провайдер; реальное железо — ручная проверка.
+- Оба провайдера реализуют `GetCapabilitiesAsync` (DPI, pixel type, ADF,
+  duplex, max pages, hide UI); `ScannerCapabilityNormalizer` нормализует
+  диапазоны/списки DPI и типы пикселей.
+- Общий `ScanSettings`: DPI, pixel type, duplex, show UI, max pages, ADF.
+- Тесты — через fake-провайдер и `ScannerCapabilityNormalizer`; реальное
+  железо — ручная проверка.
 
 ### 7.6 Что доработать в библиотеках
 
@@ -842,6 +968,9 @@ public interface IScanSession : IAsyncDisposable {
 5. Публичный API для узлов оглавления без цели или с пользовательскими
    свойствами.
 6. Опционально: сохранение структур документа при редактировании.
+
+Все пункты остаются открытыми; в v1.4.2 редактирование выполняет полный
+rebuild документа.
 
 ## 8. Профили сжатия
 
@@ -858,21 +987,22 @@ public interface IScanSession : IAsyncDisposable {
 
 ## 9. Дорожная карта
 
-| Этап | Содержание | Результат | Оценка |
-|---|---|---|---|
-| **M0. Spike** | Avalonia + .NET 10; native-ассеты; TIFF↔DjVu; манифест + `NAVM`; Aux/TwainX; замеры | Подтверждённый стек | 5–7 дней |
-| **M1. Core + CLI** | Дерево, манифест, импорт с иерархией, извлечение с восстановлением путей, CLI, fake-сканер | Headless-движок и CLI | 12–18 дней |
-| **M2. UI MVP** | Дерево документа, мастер создания, извлечение поддерева, предпросмотр, прогресс, настройки, сканирование Windows Aux | Приложение для ежедневной работы | 18–24 дня |
-| **M3. Редактирование** | Вставка в папку, перемещение, переименование, сортировка, извлечение поддерева, TwainX, многостраничное сканирование | Полноценная внутренняя ФС | 15–20 дней |
-| **M4. Релиз 1.0** | Установщики, x86/x64 TWAIN hosts, диагностика, безопасность путей, документация, CLI-контракты | SARAFF DjVuFolio 1.0 | 7–10 дней |
-| **M5. PDF + OCR** | Дополнительный этап после 1.0: импорт PDF, OCR, экспорт в PDF | SARAFF DjVuFolio 1.x/2.0 | 15–25 дней |
+| Этап | Содержание | Результат | Оценка | Статус на v1.4.2 |
+|---|---|---|---|---|
+| **M0. Spike** | Avalonia + .NET 10; native-ассеты; TIFF↔DjVu; манифест + `NAVM`; Aux/TwainX; замеры | Подтверждённый стек | 5–7 дней | Выполнено |
+| **M1. Core + CLI** | Дерево, манифест, импорт с иерархией, извлечение с восстановлением путей, CLI, fake-сканер | Headless-движок и CLI | 12–18 дней | Выполнено |
+| **M2. UI MVP** | Дерево документа, мастер создания, извлечение поддерева, предпросмотр, прогресс, настройки, сканирование Windows Aux | Приложение для ежедневной работы | 18–24 дня | Выполнено |
+| **M3. Редактирование** | Вставка в папку, перемещение, переименование, сортировка, извлечение поддерева, TwainX, многостраничное сканирование | Полноценная внутренняя ФС | 15–20 дней | Выполнено частично: часть UI — в бэклоге |
+| **M4. Релиз 1.0** | Установщики, x86/x64 TWAIN hosts, диагностика, безопасность путей, документация, CLI-контракты | SARAFF DjVuFolio 1.0 | 7–10 дней | Выполнено; выпущены `v1.0.0`–`v1.4.2`, подпись кода отложена |
+| **M5. PDF + OCR** | Дополнительный этап: импорт PDF, OCR, экспорт в PDF (+ многостраничный TIFF) | SARAFF DjVuFolio 1.x/2.0 | 15–25 дней | Выполнено частично: нет оглавления в PDF и части OCR/PDF-сервисов |
 
-Итого:
+Итого (исходные оценки):
 
 - MVP/1.0: **57–79 человеко-дней**, примерно **12–16 недель**;
 - с M5: **72–104 человеко-дня**, примерно **15–21 неделя**.
 
-M5 не блокирует релиз 1.0 и может поставляться отдельным обновлением.
+Фактически релизы `v1.0.0`–`v1.4.2` выпущены 14–16 декабря 2026 года
+(включая M5); M5 не блокировал релиз 1.0. Открытые пункты — в §18.
 
 ## 10. Тестирование и приёмка
 
@@ -904,6 +1034,10 @@ M5 не блокирует релиз 1.0 и может поставляться
 8. Отмена и ошибка не повреждают исходный архив.
 9. Существующее оглавление не затирается молча.
 
+Статус на v1.4.2: критерии 1–5 и 7–9 выполнены. Критерий 6 выполнен
+частично: есть `create`, `tree`, `add`, `extract`, `doctor`; отдельной
+CLI-команды `test` нет.
+
 Критерии приёмки M5:
 
 1. PDF импортируется с выбором страниц и DPI.
@@ -912,6 +1046,14 @@ M5 не блокирует релиз 1.0 и может поставляться
 4. Порядок страниц PDF/DjVu совпадает с деревом.
 5. CLI и UI имеют паритет по PDF/OCR-операциям.
 6. Отмена и ошибки не повреждают исходный архив.
+
+Статус на v1.4.2: критерии 1, 2, 4, 5, 6 выполнены; критерий 3 выполнен
+частично — текстовый слой в PDF переносится, оглавление не переносится.
+
+Фактическая проверка на 2026-12-16: сборка Debug — 0 ошибок, 0
+предупреждений; тестов — 130, пройдено 130, пропущено 0. Автотестами не
+покрыты TWAIN-провайдеры, `ScanViewModel` и окна Avalonia UI (ручная
+проверка).
 
 ## 11. Риски
 
@@ -926,61 +1068,68 @@ M5 не блокирует релиз 1.0 и может поставляться
 | Полная перестройка при правках | Медленно на больших архивах | Один rebuild; прямой редактор контейнера в следующих версиях |
 | CLI и UI расходятся | Разное поведение | Общий Core, контрактные тесты |
 | GPL | Закрытое приложение невозможно | Решить до старта |
-| Размер установщика из-за PDFium/Tesseract (M5) | Тяжёлый дистрибутив | Опциональные компоненты, отдельный установщик |
-| Точность OCR (M5) | Ошибки в тексте | Порог уверенности, предпросмотр, редактирование текста позже |
+| Размер установщика из-за PDFium/Tesseract | Тяжёлый дистрибутив | Опциональные компоненты, отдельный установщик |
+| Точность OCR | Ошибки в тексте | Порог уверенности, предпросмотр, редактирование текста позже |
 
-## 12. Граница MVP
+## 12. Граница релизов 1.x (v1.4.2)
 
-В **SARAFF DjVuFolio 1.0** входят:
+В текущие релизы **SARAFF DjVuFolio 1.x** входят:
 
-- создание `.djvu` из изображений, TIFF и папок;
-- иерархия папок/файлов в оглавлении;
-- внутреннее дерево документа как файловая система;
-- добавление страниц в выбранную папку/позицию;
-- извлечение поддерева и восстановление путей;
-- сканирование через `Saraff.Twain` + `Saraff.Twain.Aux` на Windows и
-  `Saraff.TwainX` на Windows/Linux;
-- CLI `dvfolio` с паритетом основных операций;
-- профили, очередь, прогресс, отмена, диагностика;
-- Windows/Linux, RU/EN.
+- создание `.djvu` из изображений, TIFF и папок во всех режимах
+  («один документ», `per-file`, `mirror`, `per-folder`);
+- иерархия папок/файлов в оглавлении и манифесте;
+- внутреннее дерево документа как файловая система (включая пустые папки);
+- добавление страниц в выбранную папку/позицию, переименование,
+  перемещение и удаление;
+- извлечение в DjVu/TIFF/PNG/JPEG/BMP/WebP и многостраничный TIFF с
+  восстановлением путей и разрешением конфликтов;
+- сканирование через TwainAux/TwainX с определением возможностей
+  устройства и источником «сканер» в мастере создания;
+- импорт PDF через PDFium с переносом текстового слоя;
+- OCR через Tesseract (`rus`/`eng` и дополнительные tessdata);
+- экспорт в PDF с невидимым текстовым слоем;
+- профили сжатия, прогресс, отмена, диагностика;
+- CLI `dvfolio` и Avalonia UI, интеграция с системой;
+- Windows/Linux; документация RU/EN.
 
-В **1.0 не входят**:
+Вне текущей версии (бэклог):
 
-- PDF;
-- OCR;
-- экспорт в PDF;
-- монтирование как файловой системы;
-- редактирование indirect-документов;
-- прямой редактор контейнера без `djvused`/`djvm`.
-
-Эти функции выносятся в **M5** и последующие версии.
+- перенос оглавления/закладок в PDF;
+- редактирование и OCR indirect-документов;
+- прямой редактор контейнера без `djvused`/`djvm` (сейчас полный rebuild);
+- очередь заданий, undo/redo, горячие клавиши, поиск по имени;
+- вкладки «Свойства», «Оглавление», «Журнал»;
+- RU/EN-локализация UI;
+- недостающие CLI-команды/опции из §5.6;
+- OCR: порог уверенности, менеджер языков, поиск/экспорт текста;
+- монтирование как файловая система;
+- подпись кода (отложена по политике проекта).
 
 ## 13. CLI: краткий справочник
 
 ```text
-dvfolio create  — создать архив из файлов/папок
-dvfolio tree    — показать дерево документа
-dvfolio info    — метаданные и сводка
-dvfolio test    — проверить архив
-dvfolio add     — добавить страницы в папку/позицию
-dvfolio extract — извлечь страницы/поддерево
-dvfolio mkdir   — создать папку в дереве
-dvfolio rename  — переименовать узел
-dvfolio move    — переместить узел
-dvfolio rm      — удалить структуру или страницы
-dvfolio scan    — сканировать в архив или файл
-dvfolio profiles— управление профилями
-dvfolio doctor  — диагностика окружения
+dvfolio plan create|extract — предпросмотр плана импорта/извлечения
+dvfolio create      — создать архив из файлов/папок или PDF
+dvfolio tree        — показать дерево документа
+dvfolio add         — добавить изображения/PDF в папку/позицию
+dvfolio extract     — извлечь страницы/поддерево
+dvfolio export-pdf  — экспорт в PDF (с текстовым слоем или без)
+dvfolio export-tiff — экспорт в многостраничный TIFF
+dvfolio ocr         — распознать текст и записать текстовый слой
+dvfolio mkdir       — создать папку в дереве
+dvfolio rename      — переименовать узел
+dvfolio move        — переместить узел
+dvfolio rm          — удалить структуру или страницы
+dvfolio scan        — сканировать в архив или файл
+dvfolio profiles    — управление профилями
+dvfolio integrate   — системная интеграция (меню, ассоциация .djvu)
+dvfolio doctor      — диагностика окружения
+dvfolio version     — версия (сейчас заглушка 0.1.0-dev)
+dvfolio help        — справка
 ```
 
-M5:
-
-```text
-dvfolio create --pdf ...
-dvfolio add --pdf ...
-dvfolio ocr ...
-dvfolio export-pdf ...
-```
+Не реализованы из первоначального плана: `info`, `test` и общие опции
+`--jobs`/`--log`/`--progress`/`--backup`/`--quiet`/`--verbose` (см. §5.6).
 
 ## 14. Структура репозитория
 
@@ -990,112 +1139,180 @@ Saraff.DjVu.Archiver/
 │   ├── Saraff.DjVu.Archiver.Core/
 │   ├── Saraff.DjVu.Archiver.App/
 │   ├── Saraff.DjVu.Archiver.Cli/
+│   ├── Saraff.DjVu.Archiver.Integration/
 │   ├── Saraff.DjVu.Archiver.Scanning.Twain/
 │   ├── Saraff.DjVu.Archiver.Scanning.TwainX/
+│   ├── Saraff.DjVu.Archiver.Scanning.Twain.Host/
 │   ├── Saraff.DjVu.Archiver.Pdf/
 │   └── Saraff.DjVu.Archiver.Ocr/
 ├── tests/
 │   └── Saraff.DjVu.Archiver.Tests/
-└── docs/
-    └── SARAFF.DjVuFolio-plan.md
+├── docs/
+│   ├── SARAFF.DjVuFolio-plan.md
+│   ├── SARAFF.DjVuFolio-user-guide.md
+│   ├── SARAFF.DjVuFolio-qa-m2.md
+│   ├── SARAFF.DjVuFolio-qa-m5.md
+│   ├── RELEASE.md
+│   └── commercial.md / commercial.en.md
+├── scripts/    (publish, smoke, install)
+├── installer/  (Inno Setup)
+└── .github/    (CI, release workflow, issue templates)
 ```
 
-## 15. Ближайший практический шаг
+## 15. Ближайшие шаги
 
-M0: подтвердить на реальных файлах:
+M0 и этапы M1–M5 в основном выполнены (см. §16). Текущие приоритеты после
+v1.4.2:
 
-- Avalonia на .NET 10;
-- публикацию native-ассетов `Saraff.DjVu`;
-- TIFF ↔ DjVu round-trip;
-- манифест + `NAVM` + восстановление путей;
-- вставку/извлечение страниц с DjVuLibre;
-- TWAIN Aux на Windows и TwainX на Linux;
-- скорость, память и качество сжатия.
+1. ~~Реализовать оставшиеся режимы импорта папки (`per-file`, `mirror`,
+   `per-folder`) в Core, CLI (`--mode`) и мастере создания UI.~~ Выполнено.
+2. Добавить перенос оглавления/закладок в экспорт PDF и закрыть критерий
+   приёмки M5 №3.
+3. Исправить `dvfolio version` (брать версию сборки) и показывать версию
+   в UI/«О программе».
+4. Синхронизировать документацию и QA с фактическим состоянием v1.4.x:
+   сканерные возможности, источник «сканер», x86/x64 hosts, multi-select,
+   многостраничный TIFF; обновить QA-документы по v1.4.
+5. Добавить автотесты на `ScanViewModel` и сценарии UI/CLI; провести
+   ручную проверку TWAIN на реальном оборудовании.
+6. Перепаковать локальные `artifacts/` под v1.4.2 (или собирать релиз
+   только через GitHub Actions).
 
-После M0 зафиксировать профили, лимиты и оценки этапов.
+Полный бэклог — в §18.
 
 ## 16. Статус реализации
 
-Обновлено: 2026-12-14.
+Обновлено: 2026-12-16.
+Версия: **1.4.2** (`v1.4.2`, HEAD `6cf8810`).
+Проверка: `dotnet build Saraff.DjVu.Archiver.slnx -c Debug` — 0 ошибок,
+0 предупреждений; `dotnet test tests/Saraff.DjVu.Archiver.Tests` — 130
+пройдено, 0 пропущено; рабочее дерево чистое.
 
-### Выполнено
+### 16.1 Выполнено
 
-- создан репозиторий `Saraff.DjVu.Archiver` и solution;
-- проекты Core, CLI, Avalonia UI и тестов добавлены в solution;
-- модель дерева архива, DFS-инвариант и валидация;
-- манифест дерева и резервные метаданные страниц
-  (`Saraff_Archiver_Tree`, `Saraff_Archiver_Path`);
-- сканирование источников, естественная сортировка и планирование импорта;
-- планирование извлечения с восстановлением путей, санитизацией и защитой
-  от path traversal;
-- профили сжатия;
-- абстракция сканера, fake-провайдер и сервис захвата страниц в файлы;
-- проекты `Scanning.Twain`, `Scanning.TwainX` и `Scanning.Twain.Host`;
-- адаптеры `TwainXScannerProvider` и `TwainAuxScannerProvider`;
-- TWAIN Aux host собирается для net10/net8/net48 и выбирается с fallback;
-  проверено перечисление и сканирование через виртуальные DS
-  (`Saraff Screen DS`, `Saraff DirectX DS`);
-- CLI-команда `scan` (TwainX; TwainAux — в Windows-сборке CLI);
-- Avalonia UI: главное окно, дерево, список страниц с асинхронными
-  миниатюрами, предпросмотр, создание/добавление/проверка, диалог
-  извлечения с выбором формата и путей, базовый диалог сканирования;
-- UI multi-target `net10.0;net10.0-windows`; на Windows используется
-  TwainAux с fallback на TwainX, host копируется в output приложения;
-- асинхронные миниатюры страниц, диалог извлечения с выбором формата
-  TIFF/DjVu, восстановлением путей и предупреждением о перезаписи;
-- синхронизация выбора дерева и списка, защита от устаревшего
-  предпросмотра при перезагрузке архива;
-- диагностика окружения (`doctor`);
-- CLI: `plan create`, `create`, `tree`, `plan extract`, `extract`,
-  `add`, `mkdir`, `rename`, `move`, `rm`, `scan`, `profiles list`,
-  `doctor`, `version`;
-- создание bundled DjVu из папки TIFF/PNG/JPEG/BMP/WebP/GIF с
-  манифестом и оглавлением;
-- импорт изображений через SkiaSharp: автоопределение bilevel/photo,
-  композиция прозрачности на белом, DPI 300 по умолчанию;
-- чтение дерева из манифеста и fallback из оглавления;
-- извлечение страниц в `.djvu`, TIFF, PNG, JPEG, BMP и WebP;
-- контекстное меню дерева: новая папка, добавление, переименование,
-  удаление, извлечение;
-- drag-and-drop страниц и папок, приём внешних изображений на папку;
-- прогресс в Core для create/extract/scan и редактирования;
-- сервис настроек `%AppData%/SARAFF/DjVuFolio/settings.json`;
-- мастер создания архива: источники, иерархия, профиль, DPI, output,
-  подтверждение перезаписи;
-- прогресс и отмена операций в UI (create/add/extract/scan);
-- профиль и параметры сканирования сохраняются в настройках;
-- окно настроек с профилем, DPI, флагами иерархии и параметрами сканирования;
-- подсветка цели drag-and-drop, авто-раскрытие папки, запрет переноса
-  папки в себя/потомка;
-- очистка частично созданных файлов при отмене извлечения;
-- README и руководство пользователя;
-- пользовательские профили сжатия (JSON), редактор профилей в UI,
-  CLI `profiles show/import/export`;
-- сохранение выбранного узла после операций редактирования;
-- поддержка многостраничных TIFF при создании;
-- редактирование дерева: создание пустых папок, добавление файлов и
-  папок с сохранением иерархии в выбранную папку/перед/после,
-  переименование, перемещение, удаление структуры и страниц;
-- сохранение манифеста, путей и оглавления при редактировании;
-- 63 теста, включая интеграционные с реальным созданием, чтением,
-  редактированием и извлечением DjVu.
+**Ядро и формат**
 
-### Ограничения текущего среза
+- модель дерева архива, DFS-инвариант, валидация, пустые папки в манифесте;
+- манифест `Saraff_Archiver_Tree` и резервные пути `Saraff_Archiver_Path`,
+  fallback из оглавления, сохранение внешних закладок;
+- сканирование источников, natural sort, план импорта, пропуск reparse
+  point и неподдерживаемых файлов;
+- импорт изображений (TIFF, многостраничный TIFF, PNG/JPEG/BMP/WebP/GIF,
+  PNM) через SkiaSharp/shim: автоопределение bilevel/grayscale/photo,
+  композиция прозрачности на белом;
+- создание, чтение, редактирование и извлечение DjVu (bundled/single-page);
+- редактирование дерева: создание (включая пустые) папок, добавление
+  файлов/папок в папку и перед/после узла, переименование, перемещение,
+  удаление структуры/страниц, сохранение выбранного узла;
+- извлечение в `.djvu`, TIFF, PNG, JPEG, BMP, WebP с восстановлением путей,
+  strip-root, flat, шаблоном имён, санитизацией и защитой от path traversal;
+- разрешение конфликтов при извлечении (skip/skip-all/overwrite/
+  overwrite-all/rename/cancel) и очистка частично созданных файлов;
+- экспорт многостраничного TIFF (`MultiPageTiffExporter`, `export-tiff`);
+- профили сжатия (встроенные + пользовательские JSON, импорт/экспорт,
+  редактор в UI), прогресс и отмена операций, атомарная запись.
 
-- Windows-бэкенд `twain-aux` вынесен в отдельный host с fallback
-  net10 -> net8 -> net48; `twainx` используется как fallback;
-- x86-версии host пока не собираются отдельно;
-- для TwainAux используется native-передача TIFF; MemoryTiff на виртуальном
-  Screen DS давал неподдерживаемый формат;
-- извлечение поддерживает `.djvu` и TIFF; вывод PNG/JPEG/BMP ещё не
-  реализован (SkiaSharp уже подключён для импорта);
-- PDF/OCR/экспорт в PDF относятся к M5.
+**PDF, OCR и текст**
 
-### Следующий этап
+- импорт PDF через PDFium: выбор страниц/диапазона, DPI, пароль,
+  профиль кодирования, перенос существующего текстового слоя в DjVu;
+- OCR через TesseractOCR с fallback (CLI `tesseract`/`djvused` при
+  отсутствии native shim): выбор страниц/узла, языки `rus+eng` и другие
+  через tessdata, замена или пропуск существующего текста (`--no-replace`);
+- запись текстового слоя `DjVuPageText` с координатами слов/строк;
+- экспорт в PDF через SkiaSharp: выбор узла/страниц, размер по DPI,
+  невидимый текстовый слой (`--no-text` — только изображения), метаданные
+  Title/Creator; атомарная запись временного файла.
 
-Упаковка и релиз: RID-сборки, установщики, проверка нативных зависимостей
-PDFium/Tesseract/tessdata, финальная документация и smoke-тесты на
-Windows/Linux.
+**Сканирование**
+
+- `IScannerProvider` + `IScanSession`, fake-провайдер, `ScanAcquisitionService`;
+- `TwainAuxScannerProvider`: out-of-process host `net10`/`net8`/`net48`,
+  `x64`/`x86`, fallback по версиям/архитектурам, native TIFF, `--host`;
+- `TwainXScannerProvider`: Windows/Linux, `DsmPath`, отключение до конца
+  сессии после сбоя;
+- запрос возможностей (`GetCapabilitiesAsync`): DPI (дискретные/диапазон/
+  пересечение X/Y), pixel type, ADF, duplex, лимит страниц, скрытие UI;
+  `ScannerCapabilityNormalizer` и UI-блокировка неподдерживаемых опций
+  (`ScanViewModel`);
+- UI-диалог сканирования: список устройств, обновление, сканирование в
+  новый архив/добавление в текущий; режим `captureOnly` для мастера
+  создания; `ScanSourceStager` и источник «Сканер» в мастере создания
+  (логическая папка `scans`);
+- отмена сканирования удаляет полученные временные страницы; ошибки
+  DSM/host/устройства показываются в статусе.
+
+**UI (Avalonia 11, `net10.0;net10.0-windows`)**
+
+- главное окно: дерево и список страниц с асинхронными миниатюрами,
+  предпросмотр с зумом, навигация по номеру страницы, прогресс/отмена;
+- мультивыбор и drag-and-drop страниц/папок (включая группу), приём
+  внешних изображений/папок/PDF, авто-раскрытие и подсветка цели;
+- контекстное меню: новая папка, добавление файлов/папок/PDF,
+  переименование, удаление, извлечение, OCR, экспорт PDF/TIFF;
+- мастер создания: файлы, папка, PDF, сканер; профиль, авто/ручной DPI,
+  иерархия, корневая папка, рекурсия, output, подтверждение перезаписи;
+- диалоги извлечения, разрешения конфликтов, экспорта PDF/TIFF, OCR,
+  профилей сжатия, настроек, подтверждений;
+- настройки: тема, профиль/DPI, флаги иерархии, параметры сканирования,
+  PDF/OCR, интеграция с системой, путь settings.json;
+- диагностика окружения, проверка и обновление архива;
+- системная интеграция Windows/Linux: контекстное меню, ассоциация
+  `.djvu`/`.djv`, `.desktop`, Dolphin/Nautilus, пункт «Приложение по
+  умолчанию…».
+
+**CLI, упаковка, релизы**
+
+- команды: `plan create|extract`, `create`, `tree`, `add`, `extract`,
+  `export-pdf`, `export-tiff`, `ocr`, `mkdir`, `rename`, `move`, `rm`,
+  `scan`, `profiles`, `integrate`, `doctor`, `version`, `help`;
+- JSON-вывод для основных команд, коды возврата 0/1/2/3/4/5;
+- CI Windows/Linux, release workflow по тегам `v*` и `workflow_dispatch`
+  (включая `dry_run`), `publish.ps1`, Inno Setup installer, портативный
+  ZIP, Linux tar.gz, `SHA256SUMS.txt`, smoke-скрипты;
+- выпущены теги `v1.0.0`–`v1.4.2`; README/README.en, руководство
+  пользователя, RELEASE, коммерческие условия, THIRD-PARTY-NOTICES,
+  issue templates, FUNDING, ссылка на страницу продукта;
+- 130 автоматических тестов, включая интеграционные с реальным
+  DjVuLibre/PDFium/OCR; сканерное ядро покрыто тестами
+  `FakeScannerProviderTests`, `ScanAcquisitionServiceTests`,
+  `ScannerCapabilityNormalizerTests`, `ScanSourceStagerTests`,
+  `SourceScannerTests`.
+
+### 16.2 Ограничения текущего среза
+
+- экспорт PDF не переносит оглавление/закладки (в UI есть предупреждение);
+  критерий приёмки M5 №3 закрыт частично;
+- редактирование/OCR/запись текстового слоя для indirect DjVu не
+  поддерживаются;
+- OCR: поставляются только `rus`/`eng`, дополнительные языки — вручную
+  через tessdata; нет порога уверенности, менеджера языков, поиска по
+  тексту в приложении и экспорта текста;
+- импорт PDF не переносит метаданные PDF и не выполняет OCR автоматически;
+- экспорт PDF: только Title/Creator, нет OCR перед экспортом, нет опций
+  сжатия изображений и поворота;
+- UI: нет вкладок «Свойства»/«Оглавление»/«Журнал», очереди заданий и
+  паузы, undo/redo, горячих клавиш, поиска по имени, RU/EN-локализации
+  (двуязычны только подписи системной интеграции и документация);
+- CLI: нет `info`, `test`, опций `--mode per-*`, `--sort`, `--no-reencode`,
+  `--multipage`, `--sidecar`, `--jobs`, `--log`, `--progress`, `--backup`,
+  `--quiet`, `--verbose`; `--dry-run` только у `plan`/`extract`;
+  `dvfolio version` выводит заглушку `0.1.0-dev`;
+- автоматическими тестами не покрыты `TwainAuxScannerProvider`,
+  `TwainXScannerProvider`, `ScanViewModel` и окна Avalonia (ручная
+  проверка, в т.ч. на реальном TWAIN-оборудовании);
+- TwainAux использует native TIFF (MemoryTiff на виртуальном Screen DS
+  давал неподдерживаемый формат);
+- при редактировании документ пересобирается целиком; прямого редактора
+  контейнера нет;
+- отмена сканирования удаляет уже полученные временные страницы;
+- подпись кода не используется по политике проекта;
+- локальные `artifacts/` собраны 2026-12-14 (до сканерных коммитов
+  v1.4.0–v1.4.2); для локальной поставки требуется перепаковка.
+
+### 16.3 Следующий этап
+
+См. §18 «Бэклог и открытые задачи».
 
 ## 17. Диагностика TWAIN и .NET 10
 
@@ -1131,12 +1348,62 @@ Windows/Linux.
 
 ```text
 hosts/twain-aux/
-├── net10/Saraff.DjVu.Archiver.Scanning.Twain.Host.exe
-├── net8/Saraff.DjVu.Archiver.Scanning.Twain.Host.exe
-└── net48/Saraff.DjVu.Archiver.Scanning.Twain.Host.exe
+└── <tfm>/<arch>/Saraff.DjVu.Archiver.Scanning.Twain.Host.exe
+    tfm  = net10 | net8 | net48
+    arch = x64 | x86
 ```
 
 `--host <path>` позволяет явно указать конкретный host.
 Проверено: net10 падает, net8 и net48 успешно находят оба виртуальных
 источника; сканирование с fallback создаёт корректный `.djvu`.
-x86-версии host пока не собираются отдельно.
+Все шесть комбинаций (`net10`/`net8`/`net48` × `x64`/`x86`) собираются
+`scripts/publish.ps1`; `TwainAuxScannerProvider` выбирает x64/x86 по
+битности процесса.
+
+После выбора устройства оба провайдера запрашивают возможности
+(`XResolution`/`YResolution`, `IPixelType`, `FeederEnabled`,
+`DuplexEnabled`, `XferCount`, `UIControllable`); UI блокирует
+недоступные элементы, а сохранённые предпочтения пользователя
+восстанавливаются при возврате к устройству.
+
+## 18. Бэклог и открытые задачи
+
+### Приоритет P1 (закрыть функциональные пробелы)
+
+- [x] Режимы импорта папки `per-file`, `mirror`, `per-folder`: Core
+      (`ImportPlanner`), CLI (`--mode`), мастер создания UI, тесты.
+- [ ] Перенос оглавления/закладок в экспорт PDF (критерий M5 №3), тест
+      чтения закладок через PDFium.
+- [ ] Исправить `dvfolio version` (брать `AssemblyInformationalVersion` /
+      версию пакета), добавить отображение версии в UI.
+- [ ] Синхронизировать README/README.en/руководство/RELEASE/QA с v1.4.x:
+      возможности сканера, источник «сканер», x86/x64 hosts, multi-select,
+      многостраничный TIFF; обновить или добавить QA-документ по v1.4.
+
+### Приоритет P2 (качество и паритет)
+
+- [ ] Автотесты на `ScanViewModel` (capabilities/ограничения), окна
+      сканирования/мастера создания и новые CLI-сценарии.
+- [ ] Ручная проверка TWAIN (TwainAux net10/net8/net48, x64/x86; TwainX)
+      на реальном оборудовании.
+- [ ] Перепаковать локальные `artifacts/` под v1.4.2.
+- [ ] Решить судьбу недостающих CLI-команд/опций (`info`, `test`, общие
+      опции) — реализовать или зафиксировать как non-goals.
+- [ ] Очередь заданий и пауза, undo/redo, горячие клавиши, поиск по имени,
+      вкладки «Свойства»/«Оглавление»/«Журнал».
+- [ ] RU/EN-локализация UI.
+
+### Приоритет P3 (развитие)
+
+- [ ] OCR: порог уверенности, менеджер языков, поиск и экспорт текста.
+- [ ] PDF: метаданные при импорте/экспорте, OCR перед экспортом, опции
+      сжатия и поворота; перенос метаданных PDF при импорте.
+- [ ] Редактирование и OCR indirect-документов.
+- [ ] Прямой редактор DjVu-контейнера без полного rebuild.
+- [ ] Импорт страниц из другого `.djvu` без перекодирования.
+
+### Отложено / вне рамок
+
+- подпись кода (политика проекта);
+- монтирование архива как файловой системы;
+- хранение не-страничных файлов в `.djvu`.

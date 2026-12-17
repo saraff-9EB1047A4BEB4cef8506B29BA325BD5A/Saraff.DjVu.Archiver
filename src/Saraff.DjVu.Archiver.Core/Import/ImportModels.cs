@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using Saraff.DjVu.Archiver.Archives;
+using Saraff.DjVu.Archiver.Paths;
 
 namespace Saraff.DjVu.Archiver.Import;
 
@@ -124,4 +125,82 @@ public sealed class ImportPlan {
     /// Gets the root folder name, or <see langword="null"/>.
     /// </summary>
     public string? RootName { get; }
+}
+
+/// <summary>
+/// Describes one archive document in a multi-document import.
+/// </summary>
+public sealed class ImportDocumentPlan {
+
+    /// <summary>
+    /// Initializes a new document plan.
+    /// </summary>
+    public ImportDocumentPlan(string relativeOutputPath, ImportPlan plan) {
+        this.RelativeOutputPath = relativeOutputPath
+            ?? throw new ArgumentNullException(nameof(relativeOutputPath));
+        this.Plan = plan ?? throw new ArgumentNullException(nameof(plan));
+    }
+
+    /// <summary>
+    /// Gets the output path relative to the destination directory.
+    /// </summary>
+    public string RelativeOutputPath { get; }
+
+    /// <summary>
+    /// Gets the single-document import plan.
+    /// </summary>
+    public ImportPlan Plan { get; }
+}
+
+/// <summary>
+/// Describes a multi-document import plan.
+/// </summary>
+public sealed class ImportBatchPlan {
+
+    /// <summary>
+    /// Initializes a new import batch plan.
+    /// </summary>
+    public ImportBatchPlan(
+        ImportRequest request,
+        IReadOnlyList<ImportDocumentPlan> documents,
+        IReadOnlyList<string> skipped,
+        string? rootName) {
+
+        this.Request = request ?? throw new ArgumentNullException(nameof(request));
+        this.Documents = documents ?? throw new ArgumentNullException(nameof(documents));
+        this.Skipped = skipped ?? throw new ArgumentNullException(nameof(skipped));
+        this.RootName = rootName;
+    }
+
+    /// <summary>
+    /// Gets the original request.
+    /// </summary>
+    public ImportRequest Request { get; }
+
+    /// <summary>
+    /// Gets the planned archive documents.
+    /// </summary>
+    public IReadOnlyList<ImportDocumentPlan> Documents { get; }
+
+    /// <summary>
+    /// Gets the skipped paths and reasons.
+    /// </summary>
+    public IReadOnlyList<string> Skipped { get; }
+
+    /// <summary>
+    /// Gets the root folder name, or <see langword="null"/>.
+    /// </summary>
+    public string? RootName { get; }
+
+    /// <summary>
+    /// Resolves an output path under the destination directory.
+    /// </summary>
+    public string ResolveOutputPath(string outputDirectory, ImportDocumentPlan document) {
+        if (document == null) {
+            throw new ArgumentNullException(nameof(document));
+        }
+        return ArchivePathSanitizer.ResolveUnderRoot(
+            outputDirectory,
+            document.RelativeOutputPath);
+    }
 }

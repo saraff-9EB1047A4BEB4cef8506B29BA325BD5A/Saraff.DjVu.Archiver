@@ -1,6 +1,8 @@
 ﻿using System;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Storage;
 
 namespace Saraff.DjVu.Archiver.App.Services;
@@ -16,6 +18,8 @@ public sealed class AppSettings {
     public bool Recursive { get; set; } = true;
 
     public bool PreserveHierarchy { get; set; } = true;
+
+    public ImportMode FolderImportMode { get; set; } = ImportMode.OneDocument;
 
     public string? LastOutputDirectory { get; set; }
 
@@ -53,6 +57,7 @@ public static class AppSettingsService {
     private static readonly JsonSerializerOptions Options = new() {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter() },
     };
 
     public static string DirectoryPath => Path.Combine(

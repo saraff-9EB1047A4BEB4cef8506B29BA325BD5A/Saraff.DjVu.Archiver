@@ -18,6 +18,7 @@ using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Paths;
 using Saraff.DjVu.Archiver.Runtime;
 
@@ -484,7 +485,10 @@ public partial class MainWindow : Window {
                 this._appSettings.IncludeRootFolder = result.Settings.IncludeRootFolder;
                 this._appSettings.Recursive = result.Settings.Recursive;
                 this._appSettings.PreserveHierarchy = result.Settings.PreserveHierarchy;
-                this._appSettings.LastOutputDirectory = System.IO.Path.GetDirectoryName(result.OutputPath);
+                this._appSettings.FolderImportMode = result.Settings.Mode;
+                this._appSettings.LastOutputDirectory = result.Settings.Mode == ImportMode.OneDocument
+                    ? System.IO.Path.GetDirectoryName(result.OutputPath)
+                    : result.OutputPath;
                 this.ViewModel.ApplySettings(this._appSettings);
                 this.SaveSettingsSafe();
             }

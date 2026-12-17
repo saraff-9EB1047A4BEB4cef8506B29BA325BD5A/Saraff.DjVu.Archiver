@@ -1,3 +1,5 @@
+using Saraff.DjVu.Archiver.Import;
+
 namespace Saraff.DjVu.Archiver.App.Services;
 
 public sealed record ArchiveCreationSettings(
@@ -12,4 +14,6 @@ public sealed record ArchiveCreationSettings(
         IncludeRootFolder: true,
         Recursive: true,
         PreserveHierarchy: true);
+
+    public ImportMode Mode { get; init; } = ImportMode.OneDocument;
 }
