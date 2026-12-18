@@ -3,10 +3,10 @@
         x:Class="Saraff.DjVu.Archiver.App.Views.ScanWindow"
         x:CompileBindings="False"
         Title="{DynamicResource Loc_Scan_Title}"
-        Width="560"
-        Height="520"
-        MinWidth="520"
-        MinHeight="420"
+        Width="600"
+        Height="640"
+        MinWidth="540"
+        MinHeight="500"
         CanResize="True"
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="Auto,*,Auto" Margin="16">
@@ -25,7 +25,7 @@
         <Button Grid.Column="1" Content="{DynamicResource Loc_Common_Refresh}" Click="Refresh_Click" IsEnabled="{Binding !IsBusy}" />
       </Grid>
 
-      <Grid ColumnDefinitions="Auto,140,Auto,*" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="6">
+      <Grid ColumnDefinitions="Auto,140,Auto,*" ColumnSpacing="8" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
         <TextBlock Text="{DynamicResource Loc_Scan_Dpi}" VerticalAlignment="Center" />
         <ComboBox Grid.Column="1"
                   HorizontalAlignment="Stretch"
@@ -46,6 +46,34 @@
                        Increment="1"
                        Value="{Binding MaxPages, Mode=TwoWay}"
                        IsEnabled="{Binding IsMaxPagesEnabled}" />
+        <TextBlock Grid.Row="2" Text="{DynamicResource Loc_Scan_PageSize}" VerticalAlignment="Center" />
+        <ComboBox Grid.Row="2" Grid.Column="1"
+                  HorizontalAlignment="Stretch"
+                  ItemsSource="{Binding SupportedPageSizes}"
+                  SelectedItem="{Binding SelectedPageSize, Mode=TwoWay}"
+                  IsEnabled="{Binding IsPageSizeEnabled}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding DisplayName}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Grid.Row="3" Text="{DynamicResource Loc_Scan_Brightness}" VerticalAlignment="Center" />
+        <NumericUpDown Grid.Row="3" Grid.Column="1"
+                       HorizontalAlignment="Stretch"
+                       Minimum="{Binding BrightnessMinimum}"
+                       Maximum="{Binding BrightnessMaximum}"
+                       Increment="{Binding BrightnessStep}"
+                       Value="{Binding Brightness, Mode=TwoWay}"
+                       IsEnabled="{Binding IsBrightnessEnabled}" />
+        <TextBlock Grid.Row="4" Text="{DynamicResource Loc_Scan_Contrast}" VerticalAlignment="Center" />
+        <NumericUpDown Grid.Row="4" Grid.Column="1"
+                       HorizontalAlignment="Stretch"
+                       Minimum="{Binding ContrastMinimum}"
+                       Maximum="{Binding ContrastMaximum}"
+                       Increment="{Binding ContrastStep}"
+                       Value="{Binding Contrast, Mode=TwoWay}"
+                       IsEnabled="{Binding IsContrastEnabled}" />
       </Grid>
       <WrapPanel Orientation="Horizontal">
         <CheckBox Content="{DynamicResource Loc_Scan_ShowUi}"
@@ -77,7 +105,7 @@
       <Button x:Name="ScanCaptureButton" Content="{DynamicResource Loc_Scan_Scan}" Click="ScanCapture_Click" IsVisible="False" />
       <Button x:Name="ScanNewButton" Content="{DynamicResource Loc_Scan_ScanNew}" Click="ScanNew_Click" />
       <Button x:Name="ScanAddButton" Content="{DynamicResource Loc_Scan_ScanAdd}" Click="ScanAdd_Click" />
-      <Button Content="{DynamicResource Loc_Common_Cancel}" Click="Cancel_Click" />
+      <Button x:Name="CancelButton" Content="{DynamicResource Loc_Common_Cancel}" Click="Cancel_Click" />
     </StackPanel>
   </Grid>
 </Window>

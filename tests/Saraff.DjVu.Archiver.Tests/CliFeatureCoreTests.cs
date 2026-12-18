@@ -282,6 +282,60 @@ public sealed class CliFeatureCoreTests {
         Assert.All(result.Documents, document => Assert.True(File.Exists(document.Result.OutputPath)));
     }
 
+    [SkippableFact]
+    public void CreateBatch_OutputMatchingInputSource_IsRejectedBeforeWriting() {
+        RequireEnvironment();
+        using var temp = new TempDirectory();
+        string source = CreateImageSource(temp, "", new[] { "a.png" });
+        string original = CreateArchive(temp, "", new[] { "a.png" }, "original.djvu");
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        File.Copy(Path.Combine(source, "a.png"), Path.Combine(input, "a.png"));
+        string sourceArchive = Path.Combine(input, "a.djvu");
+        File.Copy(original, sourceArchive);
+        byte[] before = File.ReadAllBytes(sourceArchive);
+        var request = new ImportRequest {
+            Mode = ImportMode.PerFile,
+            IncludeRootFolder = false,
+            Recursive = true,
+        };
+        request.Sources.Add(input);
+        ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
+
+        Assert.ThrowsAny<IOException>(() => ArchiveCreator.CreateBatch(
+            batch,
+            input,
+            CreateOptions()));
+
+        Assert.Equal(before, File.ReadAllBytes(sourceArchive));
+        Assert.False(File.Exists(Path.Combine(input, "a (2).djvu")));
+    }
+
+    [SkippableFact]
+    public void Create_ExpandedMultipageSiblingCollision_UsesUniqueNames() {
+        RequireEnvironment();
+        using var temp = new TempDirectory();
+        string book = CreateArchive(temp, "book-source", new[] { "p1.png", "p2.png" }, "book-input.djvu");
+        string single = CreateArchive(temp, "single-source", new[] { "only.png" }, "single-input.djvu");
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        File.Copy(book, Path.Combine(input, "book.djvu"));
+        File.Copy(single, Path.Combine(input, "book (2).djvu"));
+        var request = new ImportRequest {
+            IncludeRootFolder = false,
+            Recursive = true,
+            PreserveHierarchy = true,
+        };
+        request.Sources.Add(input);
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+
+        ArchiveCreator.Create(ImportPlanner.Create(request), archive, CreateOptions());
+
+        ArchiveInfo info = ArchiveInspector.Read(archive);
+        Assert.Equal(3, info.PageCount);
+        Assert.Equal(3, info.Tree.EnumeratePages().Select(page => page.Name).Distinct().Count());
+    }
+
     private static void RequireEnvironment() {
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
         Skip.IfNot(DjVuShim.IsAvailable, "native shim is not available.");

@@ -1001,6 +1001,20 @@ internal static class Program {
             return 5;
         }
         string fullOutput = Path.GetFullPath(output);
+        if (ArchivePathSanitizer.AreSamePath(fullOutput, archive)) {
+            Console.Error.WriteLine("Путь экспорта совпадает с исходным архивом: " + output);
+            return 5;
+        }
+        try {
+            IReadOnlyList<string> protectedPaths = GetProtectedOutputPaths(ArchiveInspector.Read(archive));
+            if (protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(fullOutput, path))) {
+                Console.Error.WriteLine("Путь экспорта совпадает с исходным архивом или его компонентом: " + output);
+                return 5;
+            }
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException) {
+            Console.Error.WriteLine(exception.Message);
+            return 5;
+        }
         string? directory = Path.GetDirectoryName(fullOutput);
         if (!string.IsNullOrEmpty(directory)) {
             Directory.CreateDirectory(directory);
@@ -1124,6 +1138,7 @@ internal static class Program {
         }
         BackupExistingFile(fullOutput);
         string temporary = fullOutput + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        using var cancellation = new ConsoleCancellation();
         try {
             int count;
             using (FileStream stream = File.Create(temporary)) {
@@ -1132,7 +1147,7 @@ internal static class Program {
                     stream,
                     parsed.GetValue("--node"),
                     ParsePageSelection(parsed.GetValue("--pages")),
-                    cancellationToken: default,
+                    cancellationToken: cancellation.Token,
                     progress: CreateProgress());
             }
             if (File.Exists(fullOutput)) {
@@ -1427,6 +1442,36 @@ internal static class Program {
             _ => throw new ArgumentException("Неизвестный --pixel-type: " + parsed.GetValue("--pixel-type")),
         };
 
+        ScanPageSize pageSize = ScanPageSize.Auto;
+        string? pageSizeText = parsed.GetValue("--page-size");
+        if (!string.IsNullOrWhiteSpace(pageSizeText)
+            && !ScannerCapabilityNormalizer.TryParsePageSize(pageSizeText, out pageSize)) {
+            Console.Error.WriteLine("Некорректное значение --page-size: " + pageSizeText);
+            return 2;
+        }
+        double? brightness = null;
+        string? brightnessText = parsed.GetValue("--brightness");
+        if (!string.IsNullOrWhiteSpace(brightnessText)) {
+            if (!double.TryParse(brightnessText, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                || double.IsNaN(value)
+                || double.IsInfinity(value)) {
+                Console.Error.WriteLine("Некорректное значение --brightness: " + brightnessText);
+                return 2;
+            }
+            brightness = value;
+        }
+        double? contrast = null;
+        string? contrastText = parsed.GetValue("--contrast");
+        if (!string.IsNullOrWhiteSpace(contrastText)) {
+            if (!double.TryParse(contrastText, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                || double.IsNaN(value)
+                || double.IsInfinity(value)) {
+                Console.Error.WriteLine("Некорректное значение --contrast: " + contrastText);
+                return 2;
+            }
+            contrast = value;
+        }
+
         var settings = new ScanSettings {
             Dpi = dpi,
             PixelType = pixelType,
@@ -1434,6 +1479,9 @@ internal static class Program {
             Duplex = parsed.Has("--duplex"),
             UseAdf = !parsed.Has("--flatbed"),
             MaxPages = maxPages,
+            PageSize = pageSize,
+            Brightness = brightness,
+            Contrast = contrast,
         };
         ScannerDevice scanner = new(sourceIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
         ArchiveCreationOptions creationOptions = BuildCreationOptions(parsed);
@@ -1441,25 +1489,55 @@ internal static class Program {
         string tempDirectory = Path.Combine(
             tempRoot,
             "dvfolio-scan-" + Guid.NewGuid().ToString("N"));
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancelHandler = (_, eventArgs) => {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+            Console.Error.WriteLine("Остановка сканирования...");
+        };
+        Console.CancelKeyPress += cancelHandler;
         try {
-            IReadOnlyList<ScannedFile> files = ScanAcquisitionService
-                .CaptureAsync(provider, scanner, settings, tempDirectory, progress: CreateProgress())
+            ScanAcquisitionResult acquisition = ScanAcquisitionService
+                .CaptureAsync(
+                    provider,
+                    scanner,
+                    settings,
+                    tempDirectory,
+                    cancellation.Token,
+                    CreateProgress())
                 .GetAwaiter()
                 .GetResult();
-            if (files.Count == 0) {
-                Console.Error.WriteLine("Сканер не вернул ни одной страницы.");
-                return 5;
+            if (acquisition.Files.Count == 0) {
+                if (acquisition.Error != null) {
+                    Console.Error.WriteLine(acquisition.Error.Message);
+                } else {
+                    Console.Error.WriteLine("Сканер не вернул ни одной страницы.");
+                }
+                return acquisition.IsCanceled ? 4 : 5;
             }
+            if (acquisition.IsCanceled) {
+                Console.Error.WriteLine(
+                    "Сканирование отменено; получено страниц: "
+                    + acquisition.Files.Count.ToString(CultureInfo.InvariantCulture) + ".");
+            } else if (acquisition.Error != null) {
+                Console.Error.WriteLine(
+                    "Сканирование прервано; получено страниц: "
+                    + acquisition.Files.Count.ToString(CultureInfo.InvariantCulture)
+                    + ": " + acquisition.Error.Message);
+            }
+            int exitCode = acquisition.Error != null ? 5 : acquisition.IsCanceled ? 4 : 0;
+            CancellationToken importToken = acquisition.IsCanceled ? CancellationToken.None : cancellation.Token;
             if (!string.IsNullOrWhiteSpace(addTo)) {
                 BackupExistingFile(addTo!);
                 ArchiveEditResult edit = ArchiveEditor.AddPages(
                     addTo!,
-                    files.Select(file => file.Path).ToList(),
+                    acquisition.Files.Select(file => file.Path).ToList(),
                     parsed.GetValue("--at"),
                     options: creationOptions,
+                    cancellationToken: importToken,
                     progress: CreateProgress());
                 PrintEditResult(edit, parsed.Has("--json"));
-                return 0;
+                return exitCode;
             }
 
             var request = new ImportRequest {
@@ -1467,7 +1545,7 @@ internal static class Program {
                 PreserveHierarchy = false,
                 Recursive = false,
             };
-            foreach (ScannedFile file in files) {
+            foreach (ScannedFile file in acquisition.Files) {
                 request.Sources.Add(file.Path);
             }
             ImportPlan plan = ImportPlanner.Create(request);
@@ -1476,6 +1554,7 @@ internal static class Program {
                 plan,
                 output!,
                 creationOptions,
+                cancellationToken: importToken,
                 progress: CreateProgress());
             if (parsed.Has("--json")) {
                 Console.Out.WriteLine(JsonSerializer.Serialize(new {
@@ -1488,8 +1567,9 @@ internal static class Program {
                 Console.Out.WriteLine("Создан: " + result.OutputPath);
                 Console.Out.WriteLine("Страниц: " + result.PageCount);
             }
-            return 0;
+            return exitCode;
         } finally {
+            Console.CancelKeyPress -= cancelHandler;
             try {
                 if (Directory.Exists(tempDirectory)) {
                     Directory.Delete(tempDirectory, recursive: true);
@@ -1556,11 +1636,17 @@ internal static class Program {
         request.PageIndices = ParsePageSelection(parsed.GetValue("--pages"));
 
         ExtractionPlan plan = ExtractionPlanner.Create(request);
+        IReadOnlyList<string> protectedPaths = GetProtectedOutputPaths(info);
+        EnsureSafeExtractionOutputs(plan, multipageOutput, protectedPaths);
         string? sidecarPath = parsed.Has("--sidecar")
             ? GetSidecarPath(destinationRoot, info.Path)
             : null;
         if (sidecarPath != null) {
-            ValidateSidecarPath(sidecarPath, info.Path, plan, singleOutputPath: null);
+            ValidateSidecarPath(sidecarPath, info.Path, plan, singleOutputPath: multipageOutput, protectedPaths);
+        }
+        if (sidecarPath != null && Directory.Exists(sidecarPath)) {
+            throw new InvalidOperationException(
+                "The sidecar output path is an existing directory: " + sidecarPath);
         }
         if (parsed.Has("--dry-run")) {
             Console.Out.WriteLine("План извлечения (файлы не создаются):");
@@ -1597,43 +1683,34 @@ internal static class Program {
             }
         }
 
-        string[] preexisting = plan.Items
-            .Select(item => item.FullOutputPath)
-            .Where(File.Exists)
-            .ToArray();
+        var outputPaths = plan.Items.Select(item => item.FullOutputPath).ToList();
+        if (sidecarPath != null) {
+            outputPaths.Add(sidecarPath);
+        }
+        var transaction = ExtractionOutputTransaction.Capture(outputPaths);
         if (BackupEnabled) {
-            foreach (string existing in preexisting) {
+            foreach (string existing in outputPaths) {
                 BackupExistingFile(existing);
-            }
-            if (sidecarPath != null) {
-                BackupExistingFile(sidecarPath);
             }
         }
         ArchiveExtractionResult result;
+        using var cancellation = new ConsoleCancellation();
         try {
             result = ArchiveExtractor.Extract(
                 info,
                 plan,
                 format,
                 DjVuEnvironment.CreateEncoderOptions(),
-                cancellationToken: default,
+                cancellationToken: cancellation.Token,
                 progress: CreateProgress());
             if (sidecarPath != null) {
                 WriteSidecar(info, plan, sidecarPath);
             }
         } catch {
-            foreach (ExtractionItem item in plan.Items) {
-                if (!ArchivePathSanitizer.AreSamePath(item.FullOutputPath, info.Path)
-                    && !preexisting.Contains(item.FullOutputPath, StringComparer.OrdinalIgnoreCase)
-                    && File.Exists(item.FullOutputPath)) {
-                    try {
-                        File.Delete(item.FullOutputPath);
-                    } catch (IOException) {
-                    } catch (UnauthorizedAccessException) {
-                    }
-                }
-            }
+            transaction.Rollback();
             throw;
+        } finally {
+            transaction.Dispose();
         }
         if (parsed.Has("--json")) {
             Console.Out.WriteLine(JsonSerializer.Serialize(new {
@@ -1665,13 +1742,18 @@ internal static class Program {
         string destinationRoot,
         string? sidecarPath) {
 
-        if (ArchivePathSanitizer.AreSamePath(outputPath, info.Path)) {
+        IReadOnlyList<string> protectedPaths = GetProtectedOutputPaths(info);
+        if (protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(outputPath, path))) {
             throw new InvalidOperationException(
-                "The multipage output path '" + outputPath + "' matches the source archive. "
+                "The multipage output path '" + outputPath + "' matches the source archive or one of its components. "
                 + "Choose a different output path.");
         }
         if (sidecarPath != null) {
-            ValidateSidecarPath(sidecarPath, info.Path, plan, outputPath);
+            ValidateSidecarPath(sidecarPath, info.Path, plan, outputPath, protectedPaths);
+            if (Directory.Exists(sidecarPath)) {
+                throw new InvalidOperationException(
+                    "The sidecar output path is an existing directory: " + sidecarPath);
+            }
         }
         if (File.Exists(outputPath) && !CanOverwrite(parsed)) {
             Console.Error.WriteLine("Файл уже существует. Укажите --overwrite: " + outputPath);
@@ -1682,12 +1764,18 @@ internal static class Program {
             return 5;
         }
         Directory.CreateDirectory(destinationRoot);
+        var outputPaths = new List<string> { outputPath };
+        if (sidecarPath != null) {
+            outputPaths.Add(sidecarPath);
+        }
+        var transaction = ExtractionOutputTransaction.Capture(outputPaths);
         BackupExistingFile(outputPath);
         if (sidecarPath != null) {
             BackupExistingFile(sidecarPath);
         }
         string temporary = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         string? sidecarTemporary = null;
+        using var cancellation = new ConsoleCancellation();
         try {
             int count;
             using (FileStream stream = File.Create(temporary)) {
@@ -1696,7 +1784,7 @@ internal static class Program {
                     stream,
                     nodePath: null,
                     pageIndices: plan.Items.Select(item => item.Page.PageIndex).ToArray(),
-                    cancellationToken: default,
+                    cancellationToken: cancellation.Token,
                     progress: CreateProgress());
             }
             if (sidecarPath != null) {
@@ -1737,20 +1825,55 @@ internal static class Program {
             if (sidecarTemporary != null) {
                 TryDeleteFile(sidecarTemporary);
             }
+            transaction.Rollback();
             throw;
+        } finally {
+            transaction.Dispose();
         }
         return 0;
+    }
+
+    private static IReadOnlyList<string> GetProtectedOutputPaths(ArchiveInfo info) {
+        var result = new List<string> { Path.GetFullPath(info.Path) };
+        result.AddRange(
+            DocumentAccess.GetIndirectDependencyPaths(info.Path).Select(Path.GetFullPath));
+        return result
+            .Distinct(OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static void EnsureSafeExtractionOutputs(
+        ExtractionPlan plan,
+        string? multipageOutput,
+        IReadOnlyList<string> protectedPaths) {
+
+        foreach (ExtractionItem item in plan.Items) {
+            if (protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(item.FullOutputPath, path))) {
+                throw new InvalidOperationException(
+                    "The extraction output path '" + item.FullOutputPath
+                    + "' matches the source archive or one of its components.");
+            }
+        }
+        if (multipageOutput != null
+            && protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(multipageOutput, path))) {
+            throw new InvalidOperationException(
+                "The multipage output path '" + multipageOutput
+                + "' matches the source archive or one of its components.");
+        }
     }
 
     private static void ValidateSidecarPath(
         string sidecarPath,
         string archivePath,
         ExtractionPlan plan,
-        string? singleOutputPath) {
+        string? singleOutputPath,
+        IReadOnlyList<string> protectedPaths) {
 
-        if (ArchivePathSanitizer.AreSamePath(sidecarPath, archivePath)) {
+        if (protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(sidecarPath, path))) {
             throw new InvalidOperationException(
-                "The sidecar output path '" + sidecarPath + "' matches the source archive.");
+                "The sidecar output path '" + sidecarPath + "' matches the source archive or its component.");
         }
         if (singleOutputPath != null
             && ArchivePathSanitizer.AreSamePath(sidecarPath, singleOutputPath)) {
@@ -1762,6 +1885,68 @@ internal static class Program {
                 throw new InvalidOperationException(
                     "The sidecar output path '" + sidecarPath
                     + "' matches an extracted file: " + item.RelativeOutputPath);
+            }
+        }
+    }
+
+    private sealed class ExtractionOutputTransaction : IDisposable {
+
+        private readonly List<(string Path, string? Backup, bool Existed)> items;
+
+        private ExtractionOutputTransaction(List<(string Path, string? Backup, bool Existed)> items) {
+            this.items = items;
+        }
+
+        public static ExtractionOutputTransaction Capture(IEnumerable<string> paths) {
+            var items = new List<(string Path, string? Backup, bool Existed)>();
+            try {
+                StringComparer comparer = OperatingSystem.IsWindows()
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal;
+                foreach (string path in paths.Distinct(comparer)) {
+                    string fullPath = Path.GetFullPath(path);
+                    if (Directory.Exists(fullPath)) {
+                        throw new InvalidOperationException(
+                            "The output path is an existing directory: " + fullPath);
+                    }
+                    if (File.Exists(fullPath)) {
+                        string backup = fullPath + "." + Guid.NewGuid().ToString("N") + ".rollback";
+                        File.Copy(fullPath, backup, overwrite: false);
+                        items.Add((fullPath, backup, true));
+                    } else {
+                        items.Add((fullPath, null, false));
+                    }
+                }
+            } catch {
+                foreach ((string _, string? backup, bool _) in items) {
+                    if (backup != null) {
+                        TryDeleteFile(backup);
+                    }
+                }
+                throw;
+            }
+            return new ExtractionOutputTransaction(items);
+        }
+
+        public void Rollback() {
+            foreach ((string path, string? backup, bool existed) in this.items) {
+                try {
+                    if (existed && backup != null && File.Exists(backup)) {
+                        File.Copy(backup, path, overwrite: true);
+                    } else if (!existed && File.Exists(path)) {
+                        File.Delete(path);
+                    }
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+            }
+        }
+
+        public void Dispose() {
+            foreach ((string _, string? backup, bool _) in this.items) {
+                if (backup != null) {
+                    TryDeleteFile(backup);
+                }
             }
         }
     }
@@ -1866,9 +2051,11 @@ internal static class Program {
         string? multipageOutput = multipage
             ? ResolveMultipageOutputPath(parsed.GetValue("--out"), info.Path)
             : null;
-        if (multipageOutput != null && ArchivePathSanitizer.AreSamePath(multipageOutput, info.Path)) {
+        IReadOnlyList<string> protectedPaths = GetProtectedOutputPaths(info);
+        if (multipageOutput != null
+            && protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(multipageOutput, path))) {
             throw new InvalidOperationException(
-                "The multipage output path '" + multipageOutput + "' matches the source archive. "
+                "The multipage output path '" + multipageOutput + "' matches the source archive or one of its components. "
                 + "Choose a different output path.");
         }
         string destinationRoot = multipage
@@ -1893,11 +2080,16 @@ internal static class Program {
         request.PageIndices = ParsePageSelection(parsed.GetValue("--pages"));
 
         ExtractionPlan plan = ExtractionPlanner.Create(request);
+        EnsureSafeExtractionOutputs(plan, multipageOutput, protectedPaths);
         string? sidecarPath = parsed.Has("--sidecar")
             ? GetSidecarPath(destinationRoot, info.Path)
             : null;
         if (sidecarPath != null) {
-            ValidateSidecarPath(sidecarPath, info.Path, plan, multipageOutput);
+            ValidateSidecarPath(sidecarPath, info.Path, plan, multipageOutput, protectedPaths);
+            if (Directory.Exists(sidecarPath)) {
+                throw new InvalidOperationException(
+                    "The sidecar output path is an existing directory: " + sidecarPath);
+            }
         }
         if (parsed.Has("--json")) {
             if (multipage) {
@@ -2471,7 +2663,7 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio move <archive.djvu> <path> <destination-folder> [--before <path>|--after <path>]");
         Console.Out.WriteLine("  dvfolio rm <archive.djvu> <path> [--keep-pages]");
         Console.Out.WriteLine("  dvfolio scan --list [--backend twain-aux|twainx] [--host <path>] [--json]");
-        Console.Out.WriteLine("  dvfolio scan --source N --dpi 300 --pixel-type color|gray|bilevel [--show-ui] [--duplex] [--max-pages N] --output <file.djvu> | --add-to <archive.djvu> [--at <folder>]");
+        Console.Out.WriteLine("  dvfolio scan --source N --dpi 300 --pixel-type color|gray|bilevel [--page-size auto|a4|a5|letter|legal|...] [--brightness N] [--contrast N] [--show-ui] [--duplex] [--max-pages N] --output <file.djvu> | --add-to <archive.djvu> [--at <folder>]");
         Console.Out.WriteLine("  dvfolio doctor");
         Console.Out.WriteLine("  dvfolio integrate install|uninstall|status|open-default-apps [--app <path>] [--context-menu|--no-context-menu] [--assoc|--no-assoc] [--json]");
         Console.Out.WriteLine("  dvfolio profiles list|show <name>|import <file>|export <file>");
@@ -2486,6 +2678,27 @@ internal static class Program {
 
     private static void PrintStatus(string name, bool ok, string detail) {
         Console.Out.WriteLine((ok ? "[ok] " : "[--] ") + name.PadRight(14) + detail);
+    }
+
+    private sealed class ConsoleCancellation : IDisposable {
+
+        private readonly CancellationTokenSource _source = new();
+
+        public ConsoleCancellation() {
+            Console.CancelKeyPress += this.OnCancelKeyPress;
+        }
+
+        public CancellationToken Token => this._source.Token;
+
+        private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs eventArgs) {
+            eventArgs.Cancel = true;
+            this._source.Cancel();
+        }
+
+        public void Dispose() {
+            Console.CancelKeyPress -= this.OnCancelKeyPress;
+            this._source.Dispose();
+        }
     }
 
     private sealed class InlineProgress<T> : IProgress<T> {
@@ -2504,7 +2717,8 @@ internal static class Program {
         private static readonly HashSet<string> ValueOptions = new(StringComparer.OrdinalIgnoreCase) {
             "--mode", "--profile", "--dpi", "--out", "--format",
             "--pages", "--node", "--at", "--before", "--after", "--pattern", "--include", "--exclude",
-            "--backend", "--source", "--pixel-type", "--max-pages", "--output", "--add-to", "--dsm", "--host",
+            "--backend", "--source", "--pixel-type", "--page-size", "--brightness", "--contrast",
+            "--max-pages", "--output", "--add-to", "--dsm", "--host",
             "--pdf", "--password", "--lang", "--tessdata", "--app",
             "--min-confidence", "--confidence", "--max",
             "--sort", "--merge-policy", "--jobs", "--temp", "--log",

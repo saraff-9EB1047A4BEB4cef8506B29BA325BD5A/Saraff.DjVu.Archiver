@@ -53,14 +53,20 @@ public static class ArchiveOcrService {
                 nameof(options),
                 "Порог уверенности OCR должен быть в диапазоне от 0 до 100.");
         }
-        string tessdataPath = TesseractOcrEngine.ResolveTessdata(options.TessdataPath);
-        TesseractOcrEngine.EnsureLanguages(tessdataPath, options.Language);
-
         ArchiveInfo info = ArchiveInspector.Read(archivePath);
         IReadOnlyList<int> pageIndexes = ResolvePages(info.Tree, options.NodePath, options.PageIndices);
         if (pageIndexes.Count == 0) {
             throw new InvalidOperationException("Не выбрано ни одной страницы для OCR.");
         }
+        using (DjVuDocument document = DocumentAccess.Open(archivePath)) {
+            if (!pageIndexes.Any(
+                pageIndex => options.ReplaceExisting
+                    || string.IsNullOrWhiteSpace(document.GetPageText(pageIndex)))) {
+                return 0;
+            }
+        }
+        string tessdataPath = TesseractOcrEngine.ResolveTessdata(options.TessdataPath);
+        TesseractOcrEngine.EnsureLanguages(tessdataPath, options.Language);
 
         var engine = new TesseractOcrEngine();
         var recognized = new Dictionary<int, DjVuPageText>();

@@ -78,8 +78,9 @@ public static class SkiaPdfExporter {
         }
         PdfMetadata metadata = ResolveMetadata(archive, options.Metadata);
 
+        using DjVuDocument document = DocumentAccess.Open(archivePath);
         OcrRenderContext? ocr = null;
-        if (options.Ocr && options.IncludeTextLayer) {
+        if (options.Ocr && options.IncludeTextLayer && RequiresOcr(document, pageIndexes, options)) {
             string tessdataPath = TesseractOcrEngine.ResolveTessdata(options.OcrTessdataPath);
             string language = string.IsNullOrWhiteSpace(options.OcrLanguage)
                 ? "rus+eng"
@@ -92,7 +93,6 @@ public static class SkiaPdfExporter {
                 CreateTempDirectory());
         }
         try {
-            using DjVuDocument document = DocumentAccess.Open(archivePath);
             if (options.IncludeOutline) {
                 IReadOnlyList<PdfOutlineEntry> outline = BuildOutline(archive, pageIndexes);
                 if (outline.Count != 0) {
@@ -149,6 +149,23 @@ public static class SkiaPdfExporter {
                 DeleteDirectory(ocr.TempDirectory);
             }
         }
+    }
+
+    private static bool RequiresOcr(
+        DjVuDocument document,
+        IReadOnlyList<int> pageIndexes,
+        PdfExportOptions options) {
+
+        foreach (int pageIndex in pageIndexes) {
+            if (options.OcrReplaceExisting) {
+                return true;
+            }
+            DjVuPageText? existing = document.GetPageTextInfo(pageIndex);
+            if (existing == null || string.IsNullOrWhiteSpace(existing.Text)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int RenderPages(

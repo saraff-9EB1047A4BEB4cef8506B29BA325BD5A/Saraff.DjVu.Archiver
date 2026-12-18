@@ -14,14 +14,29 @@ namespace Saraff.DjVu.Archiver.Scanning;
 public sealed record ScannedFile(string Path, string ContentType, string SuggestedName, int PageNumber);
 
 /// <summary>
+/// Describes the result of a scanner acquisition, including partial pages.
+/// </summary>
+public sealed record ScanAcquisitionResult(
+    IReadOnlyList<ScannedFile> Files,
+    bool IsCanceled,
+    Exception? Error = null) {
+
+    /// <summary>
+    /// Gets a value indicating whether acquisition completed without cancellation or errors.
+    /// </summary>
+    public bool IsComplete => !this.IsCanceled && this.Error == null;
+}
+
+/// <summary>
 /// Acquires scanner pages into temporary files.
 /// </summary>
 public static class ScanAcquisitionService {
 
     /// <summary>
     /// Acquires pages from a scanner provider into the specified directory.
+    /// Completed pages are preserved when acquisition is cancelled or interrupted.
     /// </summary>
-    public static async Task<IReadOnlyList<ScannedFile>> CaptureAsync(
+    public static async Task<ScanAcquisitionResult> CaptureAsync(
         IScannerProvider provider,
         ScannerDevice device,
         ScanSettings settings,
@@ -57,16 +72,25 @@ public static class ScanAcquisitionService {
                     break;
                 }
                 using (page) {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string name = BuildFileName(page.FileName, pageNumber);
                     string path = Path.Combine(directory, name);
-                    await using (var output = new FileStream(
-                        path,
-                        FileMode.CreateNew,
-                        FileAccess.Write,
-                        FileShare.None,
-                        81920,
-                        useAsync: true)) {
-                        await page.Content.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+                    string partialPath = path + ".partial";
+                    try {
+                        await using (var output = new FileStream(
+                            partialPath,
+                            FileMode.CreateNew,
+                            FileAccess.Write,
+                            FileShare.None,
+                            81920,
+                            useAsync: true)) {
+                            await page.Content.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+                            output.Flush();
+                        }
+                        File.Move(partialPath, path);
+                    } catch {
+                        TryDelete(partialPath);
+                        throw;
                     }
                     files.Add(new ScannedFile(path, page.ContentType, page.FileName, pageNumber));
                     progress?.Report(new ArchiveProgress(
@@ -77,13 +101,12 @@ public static class ScanAcquisitionService {
                     pageNumber++;
                 }
             }
-        } catch {
-            foreach (ScannedFile file in files) {
-                TryDelete(file.Path);
-            }
-            throw;
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            return new ScanAcquisitionResult(files, IsCanceled: true);
+        } catch (Exception exception) {
+            return new ScanAcquisitionResult(files, IsCanceled: false, exception);
         }
-        return files;
+        return new ScanAcquisitionResult(files, IsCanceled: false);
     }
 
     private static string BuildFileName(string suggestedName, int pageNumber) {

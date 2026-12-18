@@ -423,19 +423,40 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     public async Task<IReadOnlyList<TextSearchMatch>> SearchTextAsync(
         string query,
         TextSearchOptions? options = null,
-        CancellationToken cancellationToken = default) {
+        CancellationToken cancellationToken = default,
+        string? expectedArchivePath = null) {
 
         if (!this._session.HasArchive) {
             throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
         }
         options ??= new TextSearchOptions();
-        await this.SavePendingIfDirtyAsync(cancellationToken, progress: null).ConfigureAwait(true);
-        string archive = this._session.ArchivePath!;
-        return await this._session.SearchTextAsync(
-            archive,
-            query,
-            options,
-            cancellationToken).ConfigureAwait(true);
+        string archive = expectedArchivePath ?? this._session.ArchivePath!;
+        IReadOnlyList<TextSearchMatch> results = Array.Empty<TextSearchMatch>();
+        bool completed = await this.RunAsyncCoreAsync(Loc.T("TextSearch.Searching"), "Read", async context => {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+                context.CancellationToken,
+                cancellationToken);
+            linked.Token.ThrowIfCancellationRequested();
+            if (!this.IsSamePath(this._session.ArchivePath, archive)) {
+                throw new InvalidOperationException(Loc.T("Status.DocumentChanged"));
+            }
+            IProgress<ArchiveProgress> progress = context.CreateProgress(Loc.T("TextSearch.Searching"));
+            await this.SavePendingIfDirtyAsync(linked.Token, progress).ConfigureAwait(true);
+            results = await this._session.SearchTextAsync(
+                archive,
+                query,
+                options,
+                linked.Token,
+                progress).ConfigureAwait(true);
+        }, cancellationToken, bindToCurrentDocument: true).ConfigureAwait(true);
+        if (!completed) {
+            if (cancellationToken.IsCancellationRequested) {
+                throw new OperationCanceledException(cancellationToken);
+            }
+            throw new InvalidOperationException(
+                string.IsNullOrWhiteSpace(this.Status) ? Loc.T("TextSearch.Searching") : this.Status);
+        }
+        return results;
     }
 
     public async Task<bool> ExportTextAsync(
@@ -455,6 +476,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         };
         return await this.RunAsync(Loc.T("Status.ExportText"), "Export", async (cancellationToken, progress) => {
             await this.SavePendingIfDirtyAsync(cancellationToken, progress);
+            this._pendingJobOutput = outputPath;
             TextExportResult result = await this._session.ExportTextAsync(
                 archive,
                 outputPath,
@@ -617,17 +639,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     }
 
     public async Task<bool> RemoveAsync(string path, bool keepPages) {
+        return await this.RemoveManyAsync(new[] { path }, keepPages);
+    }
+
+    public async Task<bool> RemoveManyAsync(IReadOnlyList<string> paths, bool keepPages) {
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
             return false;
         }
-        int slash = path.LastIndexOf('/');
-        string parentPath = slash < 0 ? "" : path.Substring(0, slash);
+        if (paths.Count == 0) {
+            return false;
+        }
+        string firstPath = paths[0];
+        string parentPath = GetCommonParentPath(paths);
         return await this.RunAsync(Loc.T("Status.Removing"), "Edit", async (cancellationToken, _) => {
-            await this._session.RemoveAsync(path, keepPages, cancellationToken);
+            await this._session.RemoveManyAsync(paths, keepPages, cancellationToken);
             this.Rebuild(parentPath);
             this.NotifyEditState();
-            this.Status = Loc.F("Status.Removed", path);
+            this.Status = paths.Count == 1
+                ? Loc.F("Status.Removed", firstPath)
+                : Loc.F("Status.RemovedMany", paths.Count);
         });
     }
 
@@ -717,12 +748,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this.Status = Loc.T("Status.OpenFirst");
             return false;
         }
-        if (!this._session.HasUnsavedChanges) {
-            this.Status = Loc.F("Status.Saved", this._session.ArchivePath ?? "");
-            return true;
-        }
         return await this.RunAsync(Loc.T("Progress.Stage.Save"), "Edit", async (cancellationToken, progress) => {
-            await this._session.SaveAsync(cancellationToken, progress);
+            await this._session.SaveIfDirtyAsync(cancellationToken, progress);
             this.Rebuild();
             this.NotifyEditState();
             this.Status = Loc.F("Status.Saved", this._session.ArchivePath ?? "");
@@ -749,10 +776,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this.Status = Loc.T("Status.OpenFirst");
             return false;
         }
-        if (!this._session.CanUndo) {
-            this.Status = Loc.T("Status.NothingToUndo");
-            return false;
-        }
         return await this.RunAsync(Loc.T("History.Undo"), "Edit", async (cancellationToken, _) => {
             cancellationToken.ThrowIfCancellationRequested();
             bool changed = await Task.Run(
@@ -772,10 +795,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     public async Task<bool> RedoAsync() {
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
-            return false;
-        }
-        if (!this._session.CanRedo) {
-            this.Status = Loc.T("Status.NothingToRedo");
             return false;
         }
         return await this.RunAsync(Loc.T("History.Redo"), "Edit", async (cancellationToken, _) => {
@@ -802,6 +821,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         this.Journal.Clear();
         this.OnPropertyChanged(nameof(HasJournal));
         this.OnPropertyChanged(nameof(IsJournalEmpty));
+    }
+
+    public void ResumeQueueForClose() {
+        if (this._jobs.IsQueuePaused) {
+            this._jobs.ResumeAll();
+        }
     }
 
     public void ToggleQueuePause() {
@@ -924,8 +949,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     }
 
     partial void OnPageCountChanged(int value) {
-        this.OnPropertyChanged(nameof(this.PagesHeader));
-        this.OnPropertyChanged(nameof(this.PagesOfLabel));
+        this.PagesHeader = Loc.F("Pages.Header", value);
+        this.PagesOfLabel = Loc.F("Pages.Of", value);
     }
 
     partial void OnSearchQueryChanged(string value) {
@@ -1063,6 +1088,28 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 page.IsThumbnailLoading = false;
             }
         }
+    }
+
+    private static string GetCommonParentPath(IReadOnlyList<string> paths) {
+        string? common = null;
+        foreach (string path in paths) {
+            int slash = path.LastIndexOf('/');
+            string parent = slash < 0 ? "" : path.Substring(0, slash);
+            if (common == null) {
+                common = parent;
+                continue;
+            }
+            var left = common.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var right = parent.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            int length = 0;
+            while (length < left.Length
+                && length < right.Length
+                && string.Equals(left[length], right[length], StringComparison.Ordinal)) {
+                length++;
+            }
+            common = length == 0 ? "" : string.Join("/", left.Take(length));
+        }
+        return common ?? "";
     }
 
     private void Rebuild(string? selectPath = null) {
@@ -1452,8 +1499,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 context.CancellationToken,
                 cancellationToken);
             IProgress<ArchiveProgress> progress = context.CreateProgress(message);
-            await operation(linked.Token, progress).ConfigureAwait(true);
             linked.Token.ThrowIfCancellationRequested();
+            await operation(linked.Token, progress).ConfigureAwait(true);
         }, cancellationToken, bindToCurrentDocument);
     }
 
@@ -1482,7 +1529,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this._pendingJobOutput = null;
             try {
                 await operation(context).ConfigureAwait(true);
-                context.CancellationToken.ThrowIfCancellationRequested();
                 return new JobResult(this.Status, this._pendingJobOutput);
             } catch (OperationCanceledException) {
                 this.Status = Loc.T("Status.Canceled");

@@ -21,6 +21,92 @@ public enum ScanPixelType {
 }
 
 /// <summary>
+/// Describes a fixed scanner paper size. Values match TWAIN ICAP_SUPPORTEDSIZES codes.
+/// </summary>
+public enum ScanPageSize {
+    Auto = 0,
+    A4 = 1,
+    B5 = 2,
+    USLetter = 3,
+    USLegal = 4,
+    A5 = 5,
+    B4 = 6,
+    B6 = 7,
+    USLedger = 9,
+    USExecutive = 10,
+    A3 = 11,
+    B3 = 12,
+    A6 = 13,
+    C4 = 14,
+    C5 = 15,
+    C6 = 16,
+    A0 = 19,
+    A1 = 20,
+    A2 = 21,
+    A7 = 22,
+    A8 = 23,
+    A9 = 24,
+    A10 = 25,
+    ISOB0 = 26,
+    ISOB1 = 27,
+    ISOB2 = 28,
+    ISOB5 = 29,
+    ISOB7 = 30,
+    ISOB8 = 31,
+    ISOB9 = 32,
+    ISOB10 = 33,
+    JISB0 = 34,
+    JISB1 = 35,
+    JISB2 = 36,
+    JISB3 = 37,
+    JISB4 = 38,
+    JISB6 = 39,
+    JISB7 = 40,
+    JISB8 = 41,
+    JISB9 = 42,
+    JISB10 = 43,
+    C0 = 44,
+    C1 = 45,
+    C2 = 46,
+    C3 = 47,
+    C7 = 48,
+    C8 = 49,
+    C9 = 50,
+    C10 = 51,
+    USStatement = 52,
+    BusinessCard = 53,
+}
+
+/// <summary>
+/// Describes a supported numeric range for scanner capabilities such as brightness or contrast.
+/// </summary>
+public sealed record ScanValueRange(
+    double Minimum,
+    double Maximum,
+    double Step,
+    double Current,
+    double Default) {
+
+    /// <summary>
+    /// Clamps a value to the range and snaps it to the configured step when possible.
+    /// </summary>
+    public double Clamp(double value) {
+        if (double.IsNaN(value) || double.IsInfinity(value)) {
+            value = this.Default;
+        }
+        double clamped = Math.Min(this.Maximum, Math.Max(this.Minimum, value));
+        if (this.Step > 0) {
+            double steps = Math.Round((clamped - this.Minimum) / this.Step, MidpointRounding.AwayFromZero);
+            double snapped = this.Minimum + steps * this.Step;
+            if (snapped >= this.Minimum && snapped <= this.Maximum) {
+                clamped = snapped;
+            }
+        }
+        return clamped;
+    }
+}
+
+/// <summary>
 /// Describes the capabilities reported by a scanner device.
 /// </summary>
 public sealed class ScannerCapabilities {
@@ -76,6 +162,31 @@ public sealed class ScannerCapabilities {
     public bool SupportsHideUi { get; init; }
 
     /// <summary>
+    /// Gets the supported fixed page sizes.
+    /// </summary>
+    public IReadOnlyList<ScanPageSize> SupportedPageSizes { get; init; } = Array.Empty<ScanPageSize>();
+
+    /// <summary>
+    /// Gets the current scanner page size when known.
+    /// </summary>
+    public ScanPageSize? CurrentPageSize { get; init; }
+
+    /// <summary>
+    /// Gets the default scanner page size when known.
+    /// </summary>
+    public ScanPageSize? DefaultPageSize { get; init; }
+
+    /// <summary>
+    /// Gets the brightness capability range when supported.
+    /// </summary>
+    public ScanValueRange? Brightness { get; init; }
+
+    /// <summary>
+    /// Gets the contrast capability range when supported.
+    /// </summary>
+    public ScanValueRange? Contrast { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether resolution values are available.
     /// </summary>
     public bool SupportsDpi => this.SupportedDpi.Count != 0;
@@ -84,6 +195,21 @@ public sealed class ScannerCapabilities {
     /// Gets a value indicating whether pixel types are available.
     /// </summary>
     public bool SupportsPixelType => this.SupportedPixelTypes.Count != 0;
+
+    /// <summary>
+    /// Gets a value indicating whether fixed page sizes are available.
+    /// </summary>
+    public bool SupportsPageSize => this.SupportedPageSizes.Count != 0;
+
+    /// <summary>
+    /// Gets a value indicating whether brightness is supported.
+    /// </summary>
+    public bool SupportsBrightness => this.Brightness != null;
+
+    /// <summary>
+    /// Gets a value indicating whether contrast is supported.
+    /// </summary>
+    public bool SupportsContrast => this.Contrast != null;
 }
 
 /// <summary>
@@ -120,6 +246,21 @@ public sealed class ScanSettings {
     /// Gets or sets a value indicating whether the automatic document feeder is used.
     /// </summary>
     public bool UseAdf { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the fixed page size requested from the scanner.
+    /// </summary>
+    public ScanPageSize PageSize { get; set; } = ScanPageSize.Auto;
+
+    /// <summary>
+    /// Gets or sets the requested brightness value when the scanner supports it.
+    /// </summary>
+    public double? Brightness { get; set; }
+
+    /// <summary>
+    /// Gets or sets the requested contrast value when the scanner supports it.
+    /// </summary>
+    public double? Contrast { get; set; }
 }
 
 /// <summary>

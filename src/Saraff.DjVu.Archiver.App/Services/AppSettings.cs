@@ -45,6 +45,12 @@ public sealed class AppSettings {
 
     public int ScanMaxPages { get; set; }
 
+    public string ScanPageSize { get; set; } = "auto";
+
+    public double? ScanBrightness { get; set; }
+
+    public double? ScanContrast { get; set; }
+
     public int PdfDpi { get; set; } = 300;
 
     public string OcrLanguage { get; set; } = "rus+eng";

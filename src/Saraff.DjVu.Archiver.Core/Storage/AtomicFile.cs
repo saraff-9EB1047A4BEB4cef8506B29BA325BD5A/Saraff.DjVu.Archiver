@@ -15,27 +15,34 @@ public static class AtomicFile {
         Write(path, stream => stream.Write(data, 0, data.Length));
     }
 
-    private const string BackupSuffix = ".bak";
+    private const string BackupSuffix = ".dvfolio-atomic.bak";
+    private const string PendingSuffix = ".dvfolio-atomic.pending";
 
     /// <summary>
-    /// Restores a deterministic backup left by an interrupted in-place write, if present.
+    /// Restores a backup left by an interrupted in-place write when an application-owned pending marker exists.
     /// </summary>
     public static bool TryRestoreBackup(string path) {
         if (path == null) {
             throw new ArgumentNullException(nameof(path));
         }
         string fullPath = Path.GetFullPath(path);
-        string backup = GetBackupPath(fullPath);
-        if (!File.Exists(backup)) {
+        string pending = GetPendingPath(fullPath);
+        if (!File.Exists(pending)) {
             return false;
         }
+        string backup = GetBackupPath(fullPath);
         try {
+            if (!File.Exists(backup)) {
+                TryDelete(pending);
+                return false;
+            }
             if (File.Exists(fullPath)) {
                 File.Copy(backup, fullPath, overwrite: true);
             } else {
                 File.Move(backup, fullPath);
             }
             TryDelete(backup);
+            TryDelete(pending);
             return true;
         } catch (IOException) {
             return false;
@@ -105,11 +112,9 @@ public static class AtomicFile {
 
     private static void WriteInPlaceWithBackup(string path, Action<Stream> write) {
         string backup = GetBackupPath(path);
-        if (File.Exists(backup)) {
-            File.Copy(backup, path, overwrite: true);
-        } else {
-            File.Copy(path, backup, overwrite: false);
-        }
+        string pending = GetPendingPath(path);
+        File.Copy(path, backup, overwrite: true);
+        File.WriteAllText(pending, string.Empty);
         bool writeStarted = false;
         try {
             using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read)) {
@@ -129,13 +134,19 @@ public static class AtomicFile {
                 }
             }
             TryDelete(backup);
+            TryDelete(pending);
             throw;
         }
         TryDelete(backup);
+        TryDelete(pending);
     }
 
     private static string GetBackupPath(string fullPath) {
         return fullPath + BackupSuffix;
+    }
+
+    private static string GetPendingPath(string fullPath) {
+        return fullPath + PendingSuffix;
     }
 
     /// <summary>

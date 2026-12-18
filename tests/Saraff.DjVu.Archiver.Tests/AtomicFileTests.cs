@@ -40,15 +40,29 @@ public sealed class AtomicFileTests {
     }
 
     [Fact]
-    public void TryRestoreBackup_RestoresInterruptedInPlaceWrite() {
+    public void TryRestoreBackup_IgnoresUnmarkedBackup() {
+        using var temp = new TempDirectory();
+        string path = temp.CreateFile("archive.djvu", "current archive");
+        string backup = temp.CreateFile("archive.djvu.bak", "unrelated backup");
+
+        Assert.False(AtomicFile.TryRestoreBackup(path));
+
+        Assert.Equal("current archive", File.ReadAllText(path));
+        Assert.True(File.Exists(backup));
+    }
+
+    [Fact]
+    public void TryRestoreBackup_RestoresMarkedInterruptedInPlaceWrite() {
         using var temp = new TempDirectory();
         string path = temp.CreateFile("archive.djvu", "partial archive");
-        temp.CreateFile("archive.djvu.bak", "original archive");
+        string backup = temp.CreateFile("archive.djvu.dvfolio-atomic.bak", "original archive");
+        string pending = temp.CreateFile("archive.djvu.dvfolio-atomic.pending", "");
 
         Assert.True(AtomicFile.TryRestoreBackup(path));
 
         Assert.Equal("original archive", File.ReadAllText(path));
-        Assert.False(File.Exists(path + ".bak"));
+        Assert.False(File.Exists(backup));
+        Assert.False(File.Exists(pending));
         Assert.False(AtomicFile.TryRestoreBackup(path));
     }
 }

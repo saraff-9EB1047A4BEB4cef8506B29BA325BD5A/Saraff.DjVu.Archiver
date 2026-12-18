@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
@@ -102,10 +103,11 @@ public static class ArchiveExtractor {
         if (string.IsNullOrWhiteSpace(info.Path)) {
             return;
         }
+        IReadOnlyList<string> protectedPaths = DocumentAccess.GetProtectedPaths(info.Path);
         foreach (ExtractionItem item in plan.Items) {
-            if (ArchivePathSanitizer.AreSamePath(item.FullOutputPath, info.Path)) {
+            if (protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(item.FullOutputPath, path))) {
                 throw new InvalidOperationException(
-                    $"The extraction output path '{item.FullOutputPath}' matches the source archive. "
+                    $"The extraction output path '{item.FullOutputPath}' matches the source archive or one of its components. "
                     + "Choose a different destination or output name.");
             }
         }
@@ -182,12 +184,42 @@ public static class ArchiveExtractor {
         var converter = new DjVuToTiffConverter(options);
         foreach (ExtractionItem item in plan.Items) {
             cancellationToken.ThrowIfCancellationRequested();
+            int itemIndex = count;
+            IProgress<DjVuToTiffProgress>? pageProgress = progress == null
+                ? null
+                : new SynchronousProgress<DjVuToTiffProgress>(value => {
+                    if (value.Stage == DjVuToTiffStage.Completed) {
+                        progress.Report(new ArchiveProgress(
+                            "extract",
+                            itemIndex + 1,
+                            plan.Items.Count,
+                            item.RelativeOutputPath));
+                    }
+                });
             AtomicFile.Write(item.FullOutputPath, stream => {
-                converter.ConvertPage(document, item.Page.PageIndex, stream, options);
+                converter.ConvertPage(
+                    document,
+                    item.Page.PageIndex,
+                    stream,
+                    options,
+                    cancellationToken,
+                    pageProgress);
             });
             count++;
-            progress?.Report(new ArchiveProgress("extract", count, plan.Items.Count, item.RelativeOutputPath));
         }
         return new ArchiveExtractionResult(count, warnings);
+    }
+
+    private sealed class SynchronousProgress<T> : IProgress<T> {
+
+        private readonly Action<T> _report;
+
+        public SynchronousProgress(Action<T> report) {
+            this._report = report;
+        }
+
+        public void Report(T value) {
+            this._report(value);
+        }
     }
 }

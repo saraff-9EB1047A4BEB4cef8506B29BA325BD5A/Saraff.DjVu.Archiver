@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -15,6 +16,8 @@ using Saraff.DjVu.Archiver.Scanning.Twain;
 #endif
 
 namespace Saraff.DjVu.Archiver.App.ViewModels;
+
+public sealed record ScanPageSizeOption(ScanPageSize Value, string DisplayName);
 
 public sealed partial class ScanViewModel : ObservableObject {
 
@@ -31,10 +34,19 @@ public sealed partial class ScanViewModel : ObservableObject {
     private bool _adfPreference;
     private bool _maxPagesRestricted;
     private int _maxPagesPreference;
+    private bool _pageSizeRestricted;
+    private string _pageSizePreference = "auto";
+    private bool _brightnessRestricted;
+    private double _brightnessPreference;
+    private bool _brightnessPreferenceSet;
+    private bool _contrastRestricted;
+    private double _contrastPreference;
+    private bool _contrastPreferenceSet;
+    private bool _suppressPreferenceTracking;
 
-    public ScanViewModel(AppSettings? appSettings = null) {
+    public ScanViewModel(AppSettings? appSettings = null, IScannerProvider? provider = null) {
         this._appSettings = appSettings;
-        this._provider = CreateProvider();
+        this._provider = provider ?? CreateProvider();
         if (appSettings != null) {
             this.Dpi = appSettings.ScanDpi;
             this.PixelType = appSettings.ScanPixelType;
@@ -42,7 +54,22 @@ public sealed partial class ScanViewModel : ObservableObject {
             this.Duplex = appSettings.ScanDuplex;
             this.UseAdf = appSettings.ScanUseAdf;
             this.MaxPages = appSettings.ScanMaxPages;
+            this._pageSizePreference = string.IsNullOrWhiteSpace(appSettings.ScanPageSize)
+                ? "auto"
+                : appSettings.ScanPageSize;
+            this._suppressPreferenceTracking = true;
+            try {
+                this.Brightness = appSettings.ScanBrightness ?? 0;
+                this.Contrast = appSettings.ScanContrast ?? 0;
+            } finally {
+                this._suppressPreferenceTracking = false;
+            }
+            this._brightnessPreferenceSet = appSettings.ScanBrightness.HasValue;
+            this._contrastPreferenceSet = appSettings.ScanContrast.HasValue;
+            this._brightnessPreference = this.Brightness;
+            this._contrastPreference = this.Contrast;
         }
+        this.SupportedPageSizes.Add(new ScanPageSizeOption(ScanPageSize.Auto, Loc.T("Scan.PageSizeAuto")));
         this.Status = Loc.F("Scan.Status.Initial", this._provider.Id);
     }
 
@@ -53,6 +80,15 @@ public sealed partial class ScanViewModel : ObservableObject {
         settings.ScanDuplex = this._duplexRestricted ? this._duplexPreference : this.Duplex;
         settings.ScanUseAdf = this._adfRestricted ? this._adfPreference : this.UseAdf;
         settings.ScanMaxPages = this._maxPagesRestricted ? this._maxPagesPreference : this.MaxPages;
+        settings.ScanPageSize = this._pageSizeRestricted
+            ? this._pageSizePreference
+            : this.SelectedPageSize?.Value.ToString().ToLowerInvariant() ?? "auto";
+        settings.ScanBrightness = this._brightnessPreferenceSet
+            ? (this._brightnessRestricted ? this._brightnessPreference : this.Brightness)
+            : null;
+        settings.ScanContrast = this._contrastPreferenceSet
+            ? (this._contrastRestricted ? this._contrastPreference : this.Contrast)
+            : null;
     }
 
     public void CancelPendingOperations() {
@@ -77,6 +113,8 @@ public sealed partial class ScanViewModel : ObservableObject {
 
     public ObservableCollection<string> SupportedPixelTypes { get; } = new();
 
+    public ObservableCollection<ScanPageSizeOption> SupportedPageSizes { get; } = new();
+
     [ObservableProperty]
     private ScannerDevice? selectedDevice;
 
@@ -85,6 +123,45 @@ public sealed partial class ScanViewModel : ObservableObject {
 
     [ObservableProperty]
     private string pixelType = "color";
+
+    [ObservableProperty]
+    private ScanPageSizeOption? selectedPageSize;
+
+    [ObservableProperty]
+    private double brightness;
+
+    [ObservableProperty]
+    private double contrast;
+
+    partial void OnBrightnessChanged(double value) {
+        if (!this._suppressPreferenceTracking) {
+            this._brightnessPreferenceSet = true;
+        }
+    }
+
+    partial void OnContrastChanged(double value) {
+        if (!this._suppressPreferenceTracking) {
+            this._contrastPreferenceSet = true;
+        }
+    }
+
+    [ObservableProperty]
+    private double brightnessMinimum = -1000;
+
+    [ObservableProperty]
+    private double brightnessMaximum = 1000;
+
+    [ObservableProperty]
+    private double brightnessStep = 10;
+
+    [ObservableProperty]
+    private double contrastMinimum = -1000;
+
+    [ObservableProperty]
+    private double contrastMaximum = 1000;
+
+    [ObservableProperty]
+    private double contrastStep = 10;
 
     [ObservableProperty]
     private bool showUi = true;
@@ -112,6 +189,15 @@ public sealed partial class ScanViewModel : ObservableObject {
 
     [ObservableProperty]
     private bool isPixelTypeEnabled;
+
+    [ObservableProperty]
+    private bool isPageSizeEnabled;
+
+    [ObservableProperty]
+    private bool isBrightnessEnabled;
+
+    [ObservableProperty]
+    private bool isContrastEnabled;
 
     [ObservableProperty]
     private bool isShowUiEnabled;
@@ -222,6 +308,9 @@ public sealed partial class ScanViewModel : ObservableObject {
     private void SetCapabilityControlsEnabled(bool enabled) {
         this.IsDpiEnabled = enabled;
         this.IsPixelTypeEnabled = enabled;
+        this.IsPageSizeEnabled = enabled;
+        this.IsBrightnessEnabled = enabled;
+        this.IsContrastEnabled = enabled;
         this.IsShowUiEnabled = enabled;
         this.IsDuplexEnabled = enabled;
         this.IsAdfEnabled = enabled;
@@ -253,7 +342,52 @@ public sealed partial class ScanViewModel : ObservableObject {
         }
         this.PixelType = previousPixelType;
         this.OnPropertyChanged(nameof(this.PixelType));
+
+        this.ApplyDefaultPageSizeOptions();
+        this.BrightnessMinimum = -1000;
+        this.BrightnessMaximum = 1000;
+        this.BrightnessStep = 10;
+        this.ContrastMinimum = -1000;
+        this.ContrastMaximum = 1000;
+        this.ContrastStep = 10;
+        this._suppressPreferenceTracking = true;
+        try {
+            this.Brightness = Clamp(this.Brightness, -1000, 1000);
+            this.Contrast = Clamp(this.Contrast, -1000, 1000);
+        } finally {
+            this._suppressPreferenceTracking = false;
+        }
         this.SetCapabilityControlsEnabled(enabled);
+    }
+
+    private void ApplyDefaultPageSizeOptions() {
+        this.SupportedPageSizes.Clear();
+        AddPageSizeOption(ScanPageSize.Auto);
+        foreach (ScanPageSize size in new[] {
+            ScanPageSize.A4,
+            ScanPageSize.A5,
+            ScanPageSize.A3,
+            ScanPageSize.USLetter,
+            ScanPageSize.USLegal,
+        }) {
+            AddPageSizeOption(size);
+        }
+        ScanPageSize desired = ScanPageSize.Auto;
+        if (ScannerCapabilityNormalizer.TryParsePageSize(this._pageSizePreference, out ScanPageSize parsed)
+            && this.SupportedPageSizes.Any(option => option.Value == parsed)) {
+            desired = parsed;
+        }
+        this.SelectedPageSize = this.SupportedPageSizes.First(option => option.Value == desired);
+    }
+
+    private void AddPageSizeOption(ScanPageSize size) {
+        if (this.SupportedPageSizes.Any(option => option.Value == size)) {
+            return;
+        }
+        string key = "Scan.PageSize." + size;
+        string localized = Loc.T(key);
+        string display = string.Equals(localized, key, StringComparison.Ordinal) ? size.ToString() : localized;
+        this.SupportedPageSizes.Add(new ScanPageSizeOption(size, display));
     }
 
     private void RestoreRestrictedSettings() {
@@ -272,6 +406,22 @@ public sealed partial class ScanViewModel : ObservableObject {
         if (this._maxPagesRestricted) {
             this._maxPagesRestricted = false;
             this.MaxPages = this._maxPagesPreference;
+        }
+        if (this._pageSizeRestricted) {
+            this._pageSizeRestricted = false;
+        }
+        this._suppressPreferenceTracking = true;
+        try {
+            if (this._brightnessRestricted) {
+                this._brightnessRestricted = false;
+                this.Brightness = this._brightnessPreference;
+            }
+            if (this._contrastRestricted) {
+                this._contrastRestricted = false;
+                this.Contrast = this._contrastPreference;
+            }
+        } finally {
+            this._suppressPreferenceTracking = false;
         }
     }
 
@@ -311,6 +461,39 @@ public sealed partial class ScanViewModel : ObservableObject {
             this.OnPropertyChanged(nameof(this.PixelType));
         }
         this.IsPixelTypeEnabled = capabilities.SupportsPixelType;
+
+        this.ApplyPageSizeCapabilities(capabilities);
+        this._suppressPreferenceTracking = true;
+        try {
+            this.ApplyRangeCapabilities(
+                capabilities.Brightness,
+                ref this._brightnessRestricted,
+                ref this._brightnessPreference,
+                this.Brightness,
+                value => this.Brightness = value,
+                this.BrightnessMinimum,
+                this.BrightnessMaximum,
+                this.BrightnessStep,
+                value => this.BrightnessMinimum = value,
+                value => this.BrightnessMaximum = value,
+                value => this.BrightnessStep = value);
+            this.IsBrightnessEnabled = capabilities.SupportsBrightness;
+            this.ApplyRangeCapabilities(
+                capabilities.Contrast,
+                ref this._contrastRestricted,
+                ref this._contrastPreference,
+                this.Contrast,
+                value => this.Contrast = value,
+                this.ContrastMinimum,
+                this.ContrastMaximum,
+                this.ContrastStep,
+                value => this.ContrastMinimum = value,
+                value => this.ContrastMaximum = value,
+                value => this.ContrastStep = value);
+            this.IsContrastEnabled = capabilities.SupportsContrast;
+        } finally {
+            this._suppressPreferenceTracking = false;
+        }
 
         this.IsShowUiEnabled = capabilities.SupportsHideUi;
         if (capabilities.SupportsHideUi) {
@@ -367,6 +550,81 @@ public sealed partial class ScanViewModel : ObservableObject {
             }
             this.MaxPages = 0;
         }
+    }
+
+    private void ApplyPageSizeCapabilities(ScannerCapabilities capabilities) {
+        this.SupportedPageSizes.Clear();
+        AddPageSizeOption(ScanPageSize.Auto);
+        foreach (ScanPageSize size in capabilities.SupportedPageSizes) {
+            AddPageSizeOption(size);
+        }
+        if (!capabilities.SupportsPageSize) {
+            if (!this._pageSizeRestricted) {
+                if (this.SelectedPageSize != null) {
+                    this._pageSizePreference = this.SelectedPageSize.Value.ToString().ToLowerInvariant();
+                }
+                this._pageSizeRestricted = true;
+            }
+            this.SelectedPageSize = this.SupportedPageSizes[0];
+            this.IsPageSizeEnabled = false;
+            return;
+        }
+        this._pageSizeRestricted = false;
+        ScanPageSize desired = ScanPageSize.Auto;
+        if (ScannerCapabilityNormalizer.TryParsePageSize(this._pageSizePreference, out ScanPageSize parsed)
+            && (parsed == ScanPageSize.Auto || capabilities.SupportedPageSizes.Contains(parsed))) {
+            desired = parsed;
+        } else if (capabilities.DefaultPageSize.HasValue
+            && capabilities.SupportedPageSizes.Contains(capabilities.DefaultPageSize.Value)) {
+            desired = capabilities.DefaultPageSize.Value;
+        } else if (capabilities.CurrentPageSize.HasValue
+            && capabilities.SupportedPageSizes.Contains(capabilities.CurrentPageSize.Value)) {
+            desired = capabilities.CurrentPageSize.Value;
+        }
+        this.SelectedPageSize = this.SupportedPageSizes.First(option => option.Value == desired);
+        this.IsPageSizeEnabled = true;
+    }
+
+    private void ApplyRangeCapabilities(
+        ScanValueRange? range,
+        ref bool restricted,
+        ref double preference,
+        double currentValue,
+        Action<double> setValue,
+        double oldMinimum,
+        double oldMaximum,
+        double oldStep,
+        Action<double> setMinimum,
+        Action<double> setMaximum,
+        Action<double> setStep) {
+
+        if (range != null) {
+            setMinimum(range.Minimum);
+            setMaximum(range.Maximum);
+            setStep(range.Step > 0 ? range.Step : 1);
+            if (restricted) {
+                restricted = false;
+                setValue(range.Clamp(preference));
+            } else {
+                setValue(range.Clamp(currentValue));
+            }
+            return;
+        }
+        if (!restricted) {
+            preference = currentValue;
+            restricted = true;
+        }
+        setMinimum(oldMinimum);
+        setMaximum(oldMaximum);
+        setStep(oldStep);
+        setValue(0);
+    }
+
+    private static double Clamp(double value, double minimum, double maximum) {
+        if (double.IsNaN(value) || double.IsInfinity(value)) {
+            return 0;
+        }
+        return Math.Min(maximum, Math.Max(minimum, value));
     }
 
     private static int ResolveDpi(ScannerCapabilities capabilities, int desired) {
@@ -488,6 +746,9 @@ public sealed partial class ScanViewModel : ObservableObject {
                 Duplex = this.Duplex,
                 UseAdf = this.UseAdf,
                 MaxPages = this.MaxPages,
+                PageSize = this.SelectedPageSize?.Value ?? ScanPageSize.Auto,
+                Brightness = this.IsBrightnessEnabled && this._brightnessPreferenceSet ? this.Brightness : null,
+                Contrast = this.IsContrastEnabled && this._contrastPreferenceSet ? this.Contrast : null,
             };
 
             this.IsBusy = true;
@@ -503,20 +764,39 @@ public sealed partial class ScanViewModel : ObservableObject {
                             : Loc.F("Scan.Status.ScanningCount", report.Current);
                     }
                 });
-                IReadOnlyList<ScannedFile> files = await ScanAcquisitionService.CaptureAsync(
+                ScanAcquisitionResult result = await ScanAcquisitionService.CaptureAsync(
                     this._provider,
                     device,
                     settings,
                     directory,
                     cancellationToken,
                     progress);
-                if (files.Count == 0) {
+                if (result.Files.Count == 0) {
+                    TryDelete(directory);
+                    if (result.IsCanceled) {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+                    if (result.Error != null) {
+                        throw result.Error;
+                    }
                     throw new InvalidOperationException(Loc.T("Scan.Status.NoPages"));
                 }
-                this.Status = Loc.F("Scan.Status.Received", files.Count);
-                return new ScanCapture(directory, files);
-            } catch {
+                if (result.IsCanceled) {
+                    this.Status = Loc.F("Scan.Status.CanceledPartial", result.Files.Count);
+                } else if (result.Error != null) {
+                    this.Status = Loc.F("Scan.Status.PartialError", result.Files.Count, result.Error.Message);
+                } else {
+                    this.Status = Loc.F("Scan.Status.Received", result.Files.Count);
+                }
+                return new ScanCapture(directory, result.Files, result.IsCanceled, result.Error);
+            } catch (OperationCanceledException) {
                 TryDelete(directory);
+                this.Status = Loc.T("Scan.Status.Canceled");
+                throw;
+            } catch (Exception) {
+                if (!Directory.Exists(directory) || Directory.GetFiles(directory).Length == 0) {
+                    TryDelete(directory);
+                }
                 this.Status = Loc.T("Scan.Status.Failed");
                 throw;
             } finally {
@@ -540,14 +820,29 @@ public sealed partial class ScanViewModel : ObservableObject {
 
 public sealed class ScanCapture : IDisposable {
 
-    public ScanCapture(string directory, IReadOnlyList<ScannedFile> files) {
+    public ScanCapture(
+        string directory,
+        IReadOnlyList<ScannedFile> files,
+        bool isCanceled = false,
+        Exception? error = null) {
+
         this.TemporaryDirectory = directory;
         this.Files = files;
+        this.IsCanceled = isCanceled;
+        this.Error = error;
     }
 
     public string TemporaryDirectory { get; }
 
-    public IReadOnlyList<ScannedFile> Files { get; }
+    public IReadOnlyList<ScannedFile> Files { get; private set; }
+
+    public bool IsCanceled { get; }
+
+    public Exception? Error { get; }
+
+    public void ReplaceFiles(IReadOnlyList<ScannedFile> files) {
+        this.Files = files ?? throw new ArgumentNullException(nameof(files));
+    }
 
     public void Dispose() {
         try {

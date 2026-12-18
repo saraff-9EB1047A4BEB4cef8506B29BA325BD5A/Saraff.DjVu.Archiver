@@ -53,6 +53,48 @@ public static class ArchiveEditor {
         return SaveContext(context, archivePath, options, cancellationToken, progress);
     }
 
+    /// <summary>
+    /// Adds pages and returns the resulting page index for each source file.
+    /// </summary>
+    public static (ArchiveEditResult Result, IReadOnlyDictionary<string, int> PageIndices) AddPagesWithPageIndices(
+        string archivePath,
+        IReadOnlyList<string> sources,
+        string? folderPath,
+        ArchiveCreationOptions? options,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (sources == null || sources.Count == 0) {
+            throw new ArgumentException("At least one source is required.", nameof(sources));
+        }
+        options ??= new ArchiveCreationOptions();
+        EditContext context = LoadContext(archivePath, options, cancellationToken, progress);
+        var imported = new Dictionary<string, ArchivePage>(StringComparer.OrdinalIgnoreCase);
+        AddPagesCore(
+            context,
+            sources,
+            folderPath,
+            null,
+            null,
+            options,
+            cancellationToken,
+            imported);
+        ArchiveEditResult result = SaveContext(
+            context,
+            archivePath,
+            options,
+            cancellationToken,
+            progress);
+        var indices = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var current = context.Tree.EnumeratePages().ToDictionary(page => page, page => page.PageIndex);
+        foreach (KeyValuePair<string, ArchivePage> pair in imported) {
+            if (current.TryGetValue(pair.Value, out int index)) {
+                indices[pair.Key] = index;
+            }
+        }
+        return (result, indices);
+    }
+
     internal static void AddPagesCore(
         EditContext context,
         IReadOnlyList<string> sources,
@@ -60,7 +102,9 @@ public static class ArchiveEditor {
         string? beforePagePath,
         string? afterPagePath,
         ArchiveCreationOptions options,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken,
+        IDictionary<string, ArchivePage>? importedPageMap = null,
+        IProgress<ArchiveProgress>? progress = null) {
 
         if (sources == null || sources.Count == 0) {
             throw new ArgumentException("At least one source is required.", nameof(sources));
@@ -111,7 +155,8 @@ public static class ArchiveEditor {
                 options,
                 tempDirectory,
                 encoder,
-                cancellationToken);
+                cancellationToken,
+                progress);
             int targetIndex = insertionIndex;
             foreach (ArchiveNode child in importPlan.Tree.Root.Children) {
                 CloneNode(
@@ -120,7 +165,8 @@ public static class ArchiveEditor {
                     child,
                     importedPages,
                     context.Pages,
-                    options.MergePolicy);
+                    options.MergePolicy,
+                    importedPageMap);
             }
         } finally {
             DeleteDirectory(tempDirectory);
@@ -444,13 +490,21 @@ public static class ArchiveEditor {
         ArchiveCreationOptions options,
         string tempDirectory,
         DjVuEncoder encoder,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress = null) {
 
         var pageMap = new Dictionary<ArchivePage, byte[]>();
         var claimed = new HashSet<ArchivePage>();
         int index = 0;
+        int processed = 0;
         foreach (SourceFile file in plan.Files) {
             cancellationToken.ThrowIfCancellationRequested();
+            processed++;
+            progress?.Report(new ArchiveProgress(
+                "encode",
+                processed,
+                plan.Files.Count,
+                Path.GetFileName(file.FullPath)));
             string expected = ArchivePage.NormalizePath(file.RelativePath);
             ArchivePage? page = plan.Tree.EnumeratePages().FirstOrDefault(
                 item => !claimed.Contains(item)
@@ -553,14 +607,35 @@ public static class ArchiveEditor {
 
         var expanded = new ArchivePage[pageCount];
         for (int i = 0; i < pageCount; i++) {
-            string name = i == 0
-                ? page.Name
-                : baseName + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + extension;
-            string original = i == 0
-                ? page.OriginalPath
-                : (string.IsNullOrEmpty(originalDirectory)
-                    ? originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension
-                    : originalDirectory + "/" + originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension);
+            string name;
+            string original;
+            if (i == 0) {
+                name = page.Name;
+                original = page.OriginalPath;
+            } else {
+                int suffix = i + 1;
+                while (true) {
+                    string suffixText = " (" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+                    string candidateName = baseName + suffixText + extension;
+                    string candidateOriginal = string.IsNullOrEmpty(originalDirectory)
+                        ? originalBase + suffixText + originalExtension
+                        : originalDirectory + "/" + originalBase + suffixText + originalExtension;
+                    bool nameUsed = parent.Children.Any(
+                        child => string.Equals(child.Name, candidateName, StringComparison.Ordinal));
+                    bool originalUsed = parent.Children
+                        .OfType<ArchivePage>()
+                        .Any(child => string.Equals(
+                            ArchivePage.NormalizePath(child.OriginalPath),
+                            ArchivePage.NormalizePath(candidateOriginal),
+                            StringComparison.Ordinal));
+                    if (!nameUsed && !originalUsed) {
+                        name = candidateName;
+                        original = candidateOriginal;
+                        break;
+                    }
+                    suffix++;
+                }
+            }
             var item = new ArchivePage(name, original) {
                 SourceSize = file.Length,
                 SourceModifiedUtc = file.LastWriteTimeUtc,
@@ -577,12 +652,14 @@ public static class ArchiveEditor {
         ArchiveNode source,
         IReadOnlyDictionary<ArchivePage, byte[]> sourcePages,
         Dictionary<ArchivePage, byte[]> destinationPages,
-        ArchiveMergePolicy policy) {
+        ArchiveMergePolicy policy,
+        IDictionary<string, ArchivePage>? importedPageMap) {
 
         if (source is ArchivePage page) {
             if (!sourcePages.TryGetValue(page, out byte[]? bytes)) {
                 throw new InvalidOperationException("Missing encoded page data for: " + page.Path);
             }
+            string sourceOriginalPath = ArchivePage.NormalizePath(page.OriginalPath);
             if (policy == ArchiveMergePolicy.Replace) {
                 ArchivePage? existingPage = destination.Children
                     .OfType<ArchivePage>()
@@ -598,6 +675,7 @@ public static class ArchiveEditor {
                     destination.Insert(position, replacement);
                     replacement.OriginalPath = replacement.Path;
                     destinationPages[replacement] = bytes;
+                    importedPageMap?[sourceOriginalPath] = replacement;
                     if (position >= index) {
                         index = position + 1;
                     }
@@ -612,6 +690,7 @@ public static class ArchiveEditor {
             destination.Insert(index++, clone);
             clone.OriginalPath = clone.Path;
             destinationPages[clone] = bytes;
+            importedPageMap?[sourceOriginalPath] = clone;
             return;
         }
 
@@ -630,7 +709,8 @@ public static class ArchiveEditor {
                     child,
                     sourcePages,
                     destinationPages,
-                    policy);
+                    policy,
+                    importedPageMap);
             }
             return;
         }
@@ -648,7 +728,8 @@ public static class ArchiveEditor {
                     child,
                     sourcePages,
                     destinationPages,
-                    policy);
+                    policy,
+                    importedPageMap);
             }
             if (position >= index) {
                 index = position + 1;
@@ -661,7 +742,7 @@ public static class ArchiveEditor {
         destination.Insert(index++, folderClone);
         int childIndex = folderClone.Children.Count;
         foreach (ArchiveNode child in folder.Children) {
-            CloneNode(folderClone, ref childIndex, child, sourcePages, destinationPages, policy);
+            CloneNode(folderClone, ref childIndex, child, sourcePages, destinationPages, policy, importedPageMap);
         }
     }
 
@@ -790,9 +871,16 @@ public static class ArchiveEditor {
                 continue;
             }
             if (!overwriteExisting
-                && merged.TryGetValue(item.Key, out string? existing)
-                && !string.IsNullOrWhiteSpace(existing)) {
+                && merged.Any(pair => string.Equals(pair.Key, item.Key, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(pair.Value))) {
                 continue;
+            }
+            if (overwriteExisting) {
+                foreach (string existingKey in merged.Keys
+                    .Where(key => string.Equals(key, item.Key, StringComparison.OrdinalIgnoreCase))
+                    .ToArray()) {
+                    merged.Remove(existingKey);
+                }
             }
             merged[item.Key] = item.Value;
         }
@@ -1143,6 +1231,26 @@ public static class ArchiveEditor {
         IProgress<ArchiveProgress>? progress = null) {
 
         string fullTarget = Path.GetFullPath(targetPath);
+        var protectedPaths = new HashSet<string>(StringComparer.Ordinal);
+        protectedPaths.Add(Path.GetFullPath(context.Info.Path));
+        if (context.IndirectLayout != null) {
+            foreach (DjVuIndirectEntry entry in context.IndirectLayout.AllEntries) {
+                protectedPaths.Add(Path.GetFullPath(entry.FilePath));
+            }
+        } else if (context.Info.IsIndirect) {
+            foreach (string dependency in DocumentAccess.GetIndirectDependencyPaths(context.Info.Path)) {
+                protectedPaths.Add(Path.GetFullPath(dependency));
+            }
+        }
+        StringComparison pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        foreach (string protectedPath in protectedPaths) {
+            if (string.Equals(protectedPath, fullTarget, pathComparison)) {
+                throw new InvalidOperationException(
+                    "The copy target matches a source archive component: " + fullTarget);
+            }
+        }
         if (File.Exists(fullTarget) && !options.AllowOverwrite) {
             throw new IOException("The target file already exists: " + fullTarget);
         }
@@ -1175,6 +1283,16 @@ public static class ArchiveEditor {
                         new DjVuEncodeOptions { CancellationToken = cancellationToken });
                 } else {
                     throw new InvalidOperationException("Missing page data for: " + page.Path);
+                }
+                if (DjVuIff.ContainsInclude(standalone)) {
+                    Func<string, byte[]?> resolver = context.IndirectLayout != null
+                        ? context.IndirectLayout.ResolveComponent
+                        : _ => null;
+                    if (!DjVuIff.TryMaterializePage(standalone, resolver, out byte[] materialized)) {
+                        throw new InvalidDataException(
+                            "A page dependency could not be resolved for: " + page.Path);
+                    }
+                    standalone = materialized;
                 }
                 pages.Add(standalone);
                 loaded++;
@@ -1565,8 +1683,8 @@ public static class ArchiveEditor {
                 ordered[index].Path));
         bool preserveStructure = HasOriginalPageOrder(context, ordered)
             && ordered.Count == layout.PageCount;
-        if (preserveStructure) {
-            if (!DjVuIndirectUpdater.TryWritePreservingStructure(
+        bool written = preserveStructure
+            && DjVuIndirectUpdater.TryWritePreservingStructure(
                 layout,
                 pages,
                 changedIndices,
@@ -1578,10 +1696,8 @@ public static class ArchiveEditor {
                     warnings,
                     targetNameMap: null),
                 cancellationToken,
-                pageWritten)) {
-                return null;
-            }
-        } else if (!DjVuIndirectUpdater.TryWriteFresh(
+                pageWritten);
+        if (!written && !DjVuIndirectUpdater.TryWriteFresh(
             layout,
             pages,
             newNames => TryBuildOutlineData(
@@ -1781,10 +1897,29 @@ public static class ArchiveEditor {
                 pageMap[i + 1] = newIndex + 1;
             }
         }
+        IReadOnlyDictionary<string, int>? targetMap = ArchiveBookmarkMapper.CreateTargetPageMap(context.Info);
+        if (targetMap == null
+            && context.Layout != null
+            && DjVuShim.TryDecodeDirm(context.Layout.DirmData, out IReadOnlyList<DjVuDirmEntry> entries, out _)) {
+            var bundledNames = new Dictionary<string, int>(StringComparer.Ordinal);
+            int pageNumber = 0;
+            foreach (DjVuDirmEntry entry in entries) {
+                if (entry.Type != 1) {
+                    continue;
+                }
+                pageNumber++;
+                if (!string.IsNullOrWhiteSpace(entry.Name)) {
+                    bundledNames[entry.Name] = pageNumber;
+                }
+            }
+            if (bundledNames.Count != 0) {
+                targetMap = bundledNames;
+            }
+        }
         return ArchiveBookmarkMapper.RemapBookmarks(
             context.Info.ExternalBookmarks,
             pageMap,
-            ArchiveBookmarkMapper.CreateTargetPageMap(context.Info));
+            targetMap);
     }
 
     private static List<ArchiveNode> OrderNodes(ArchiveFolder folder, HashSet<ArchiveNode> selected) {

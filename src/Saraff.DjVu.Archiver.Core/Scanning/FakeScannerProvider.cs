@@ -35,12 +35,28 @@ public sealed class FakeScannerProvider : IScannerProvider {
             SupportedPixelTypes = new[] { ScanPixelType.Color, ScanPixelType.Gray, ScanPixelType.Bilevel },
             CurrentPixelType = ScanPixelType.Color,
             DefaultPixelType = ScanPixelType.Color,
+            SupportedPageSizes = new[] {
+                ScanPageSize.A4,
+                ScanPageSize.A5,
+                ScanPageSize.A3,
+                ScanPageSize.USLetter,
+                ScanPageSize.USLegal,
+            },
+            CurrentPageSize = ScanPageSize.A4,
+            DefaultPageSize = ScanPageSize.A4,
+            Brightness = new ScanValueRange(-1000, 1000, 10, 0, 0),
+            Contrast = new ScanValueRange(-1000, 1000, 10, 0, 0),
             SupportsDuplex = true,
             SupportsAdf = true,
             SupportsMaxPages = true,
             SupportsHideUi = true,
         };
     }
+
+    /// <summary>
+    /// Gets the settings passed to the most recent OpenAsync call.
+    /// </summary>
+    public ScanSettings? LastSettings { get; private set; }
 
     /// <inheritdoc/>
     public string Id => "fake";
@@ -76,6 +92,7 @@ public sealed class FakeScannerProvider : IScannerProvider {
             throw new ArgumentNullException(nameof(device));
         }
         cancellationToken.ThrowIfCancellationRequested();
+        this.LastSettings = settings;
         return Task.FromResult<IScanSession>(new FakeScanSession(this._pages));
     }
 

@@ -243,6 +243,37 @@ public sealed class TwainXScannerProvider : IScannerProvider {
             defaultPixelType = ExtractPixelType(pixelTypeDefault);
         }
 
+        TwQC pageSizeSupport = GetCapabilitySupport(twain, TwCap.SupportedSizes);
+        IReadOnlyList<ScanPageSize> supportedPageSizes = Array.Empty<ScanPageSize>();
+        ScanPageSize? currentPageSize = null;
+        ScanPageSize? defaultPageSize = null;
+        if (HasCapabilityOperations(pageSizeSupport, TwQC.Get, TwQC.Set)) {
+            object? pageSizeValues = GetCapabilityValue(twain, TwCap.SupportedSizes, CapabilityReadMode.Get);
+            supportedPageSizes = ExtractPageSizes(pageSizeValues);
+            object? pageSizeCurrent = GetCapabilityValue(twain, TwCap.SupportedSizes, CapabilityReadMode.GetCurrent);
+            object? pageSizeDefault = GetCapabilityValue(twain, TwCap.SupportedSizes, CapabilityReadMode.GetDefault);
+            currentPageSize = ExtractPageSize(pageSizeCurrent);
+            defaultPageSize = ExtractPageSize(pageSizeDefault);
+        }
+
+        TwQC brightnessSupport = GetCapabilitySupport(twain, TwCap.Brightness);
+        ScanValueRange? brightness = null;
+        if (HasCapabilityOperations(brightnessSupport, TwQC.Get, TwQC.Set)) {
+            object? values = GetCapabilityValue(twain, TwCap.Brightness, CapabilityReadMode.Get);
+            object? current = GetCapabilityValue(twain, TwCap.Brightness, CapabilityReadMode.GetCurrent);
+            object? defaultValue = GetCapabilityValue(twain, TwCap.Brightness, CapabilityReadMode.GetDefault);
+            brightness = ExtractValueRange(values, current, defaultValue);
+        }
+
+        TwQC contrastSupport = GetCapabilitySupport(twain, TwCap.Contrast);
+        ScanValueRange? contrast = null;
+        if (HasCapabilityOperations(contrastSupport, TwQC.Get, TwQC.Set)) {
+            object? values = GetCapabilityValue(twain, TwCap.Contrast, CapabilityReadMode.Get);
+            object? current = GetCapabilityValue(twain, TwCap.Contrast, CapabilityReadMode.GetCurrent);
+            object? defaultValue = GetCapabilityValue(twain, TwCap.Contrast, CapabilityReadMode.GetDefault);
+            contrast = ExtractValueRange(values, current, defaultValue);
+        }
+
         TwQC feederSupport = GetCapabilitySupport(twain, TwCap.FeederEnabled);
         bool supportsAdf = HasCapabilityOperations(feederSupport, TwQC.Get, TwQC.Set);
 
@@ -262,6 +293,11 @@ public sealed class TwainXScannerProvider : IScannerProvider {
             SupportedPixelTypes = supportedPixelTypes,
             CurrentPixelType = currentPixelType,
             DefaultPixelType = defaultPixelType,
+            SupportedPageSizes = supportedPageSizes,
+            CurrentPageSize = currentPageSize,
+            DefaultPageSize = defaultPageSize,
+            Brightness = brightness,
+            Contrast = contrast,
             SupportsDuplex = supportsDuplex,
             SupportsAdf = supportsAdf,
             SupportsMaxPages = supportsMaxPages,
@@ -419,6 +455,137 @@ public sealed class TwainXScannerProvider : IScannerProvider {
             return pixelType;
         }
         return null;
+    }
+
+    private static IReadOnlyList<ScanPageSize> ExtractPageSizes(object? value) {
+        if (value == null) {
+            return Array.Empty<ScanPageSize>();
+        }
+        var result = new List<ScanPageSize>();
+        if (value is TwainXType.Enumeration enumeration) {
+            for (int index = 0; index < enumeration.Count; index++) {
+                if (TryConvertToInt64(enumeration[index], out long item)
+                    && ScannerCapabilityNormalizer.TryMapPageSize(item, out ScanPageSize pageSize)) {
+                    result.Add(pageSize);
+                }
+            }
+        } else if (value is object[] array) {
+            foreach (object? item in array) {
+                if (TryConvertToInt64(item, out long number)
+                    && ScannerCapabilityNormalizer.TryMapPageSize(number, out ScanPageSize pageSize)) {
+                    result.Add(pageSize);
+                }
+            }
+        } else if (TryConvertToInt64(value, out long single)
+            && ScannerCapabilityNormalizer.TryMapPageSize(single, out ScanPageSize mapped)) {
+            result.Add(mapped);
+        } else if (value is string text
+            && ScannerCapabilityNormalizer.TryParsePageSize(text, out ScanPageSize parsed)
+            && parsed != ScanPageSize.Auto) {
+            result.Add(parsed);
+        }
+        return ScannerCapabilityNormalizer.NormalizePageSizes(result);
+    }
+
+    private static ScanPageSize? ExtractPageSize(object? value) {
+        if (value is TwainXType.Enumeration enumeration && enumeration.Count > 0) {
+            value = enumeration[0];
+        }
+        if (value != null
+            && TryConvertToInt64(value, out long number)
+            && number > 0
+            && ScannerCapabilityNormalizer.TryMapPageSize(number, out ScanPageSize pageSize)) {
+            return pageSize;
+        }
+        if (value is string text
+            && ScannerCapabilityNormalizer.TryParsePageSize(text, out ScanPageSize parsed)
+            && parsed != ScanPageSize.Auto) {
+            return parsed;
+        }
+        return null;
+    }
+
+    private static ScanValueRange? ExtractValueRange(
+        object? values,
+        object? current,
+        object? defaultValue) {
+
+        double? minimum = null;
+        double? maximum = null;
+        double? step = null;
+        double? currentValue = null;
+        double? defaultNumber = null;
+        if (values is TwainXType.Range range) {
+            minimum = ConvertToDouble(range.MinValue);
+            maximum = ConvertToDouble(range.MaxValue);
+            step = ConvertToDouble(range.StepSize);
+            currentValue = ConvertToDouble(range.CurrentValue);
+            defaultNumber = ConvertToDouble(range.DefaultValue);
+        } else if (values is TwainXType.Enumeration enumeration) {
+            var numbers = new List<double>(enumeration.Count);
+            for (int index = 0; index < enumeration.Count; index++) {
+                numbers.Add(ConvertToDouble(enumeration[index]));
+            }
+            SetMinMax(numbers, ref minimum, ref maximum, ref currentValue);
+        } else if (values is object[] array) {
+            var numbers = new List<double>(array.Length);
+            foreach (object? item in array) {
+                numbers.Add(ConvertToDouble(item));
+            }
+            SetMinMax(numbers, ref minimum, ref maximum, ref currentValue);
+        } else {
+            double? single = ExtractSingleNumber(values);
+            if (single.HasValue) {
+                minimum = single.Value;
+                maximum = single.Value;
+                currentValue = single.Value;
+            }
+        }
+        double? currentOverride = ExtractSingleNumber(current);
+        if (currentOverride.HasValue) {
+            currentValue = currentOverride.Value;
+        }
+        double? defaultOverride = ExtractSingleNumber(defaultValue);
+        if (defaultOverride.HasValue) {
+            defaultNumber = defaultOverride.Value;
+        }
+        return ScannerCapabilityNormalizer.NormalizeRange(
+            minimum,
+            maximum,
+            step,
+            currentValue,
+            defaultNumber);
+    }
+
+    private static void SetMinMax(
+        IReadOnlyList<double> numbers,
+        ref double? minimum,
+        ref double? maximum,
+        ref double? current) {
+
+        if (numbers.Count == 0) {
+            return;
+        }
+        double min = double.PositiveInfinity;
+        double max = double.NegativeInfinity;
+        for (int index = 0; index < numbers.Count; index++) {
+            double number = numbers[index];
+            if (double.IsNaN(number) || double.IsInfinity(number)) {
+                continue;
+            }
+            if (number < min) {
+                min = number;
+            }
+            if (number > max) {
+                max = number;
+            }
+        }
+        if (double.IsPositiveInfinity(min)) {
+            return;
+        }
+        minimum = min;
+        maximum = max;
+        current = numbers[0];
     }
 
     private static double? ExtractSingleNumber(object? value) {
@@ -579,6 +746,19 @@ public sealed class TwainXScannerProvider : IScannerProvider {
             if (this._settings.MaxPages > 0 && this._settings.MaxPages <= short.MaxValue) {
                 TrySet(twain.Capabilities.XferCount, (short)this._settings.MaxPages);
             }
+            if (this._settings.PageSize != ScanPageSize.Auto) {
+                TrySet(twain.Capabilities.SupportedSizes, (TwSS)(ushort)this._settings.PageSize);
+            }
+            if (this._settings.Brightness.HasValue && IsFinite(this._settings.Brightness.Value)) {
+                TrySet(twain.Capabilities.Brightness, (float)this._settings.Brightness.Value);
+            }
+            if (this._settings.Contrast.HasValue && IsFinite(this._settings.Contrast.Value)) {
+                TrySet(twain.Capabilities.Contrast, (float)this._settings.Contrast.Value);
+            }
+        }
+
+        private static bool IsFinite(double value) {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         private static void TrySet<T>(ICapability<T> capability, T value) {

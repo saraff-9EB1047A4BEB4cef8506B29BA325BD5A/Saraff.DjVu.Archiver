@@ -385,6 +385,76 @@ public sealed class TwainAuxScannerProvider : IScannerProvider {
             defaultPixelType = ExtractPixelType(pixelTypeDefault);
         }
 
+        int pageSizeSupport = await GetCapabilitySupportAsync(client, "SupportedSizes", cancellationToken)
+            .ConfigureAwait(false);
+        IReadOnlyList<ScanPageSize> supportedPageSizes = Array.Empty<ScanPageSize>();
+        ScanPageSize? currentPageSize = null;
+        ScanPageSize? defaultPageSize = null;
+        if (HasCapabilityOperations(pageSizeSupport, qcGet, qcSet)) {
+            CapabilityValue? pageSizeValues = await GetCapabilityValueAsync(
+                client,
+                "SupportedSizes",
+                CapabilityOperation.Get,
+                cancellationToken).ConfigureAwait(false);
+            supportedPageSizes = ExtractPageSizes(pageSizeValues);
+            CapabilityValue? pageSizeCurrent = await GetCapabilityValueAsync(
+                client,
+                "SupportedSizes",
+                CapabilityOperation.GetCurrent,
+                cancellationToken).ConfigureAwait(false);
+            CapabilityValue? pageSizeDefault = await GetCapabilityValueAsync(
+                client,
+                "SupportedSizes",
+                CapabilityOperation.GetDefault,
+                cancellationToken).ConfigureAwait(false);
+            currentPageSize = ExtractPageSize(pageSizeCurrent);
+            defaultPageSize = ExtractPageSize(pageSizeDefault);
+        }
+
+        int brightnessSupport = await GetCapabilitySupportAsync(client, "Brightness", cancellationToken)
+            .ConfigureAwait(false);
+        ScanValueRange? brightness = null;
+        if (HasCapabilityOperations(brightnessSupport, qcGet, qcSet)) {
+            CapabilityValue? values = await GetCapabilityValueAsync(
+                client,
+                "Brightness",
+                CapabilityOperation.Get,
+                cancellationToken).ConfigureAwait(false);
+            CapabilityValue? current = await GetCapabilityValueAsync(
+                client,
+                "Brightness",
+                CapabilityOperation.GetCurrent,
+                cancellationToken).ConfigureAwait(false);
+            CapabilityValue? defaultValue = await GetCapabilityValueAsync(
+                client,
+                "Brightness",
+                CapabilityOperation.GetDefault,
+                cancellationToken).ConfigureAwait(false);
+            brightness = ExtractValueRange(values, current, defaultValue);
+        }
+
+        int contrastSupport = await GetCapabilitySupportAsync(client, "Contrast", cancellationToken)
+            .ConfigureAwait(false);
+        ScanValueRange? contrast = null;
+        if (HasCapabilityOperations(contrastSupport, qcGet, qcSet)) {
+            CapabilityValue? values = await GetCapabilityValueAsync(
+                client,
+                "Contrast",
+                CapabilityOperation.Get,
+                cancellationToken).ConfigureAwait(false);
+            CapabilityValue? current = await GetCapabilityValueAsync(
+                client,
+                "Contrast",
+                CapabilityOperation.GetCurrent,
+                cancellationToken).ConfigureAwait(false);
+            CapabilityValue? defaultValue = await GetCapabilityValueAsync(
+                client,
+                "Contrast",
+                CapabilityOperation.GetDefault,
+                cancellationToken).ConfigureAwait(false);
+            contrast = ExtractValueRange(values, current, defaultValue);
+        }
+
         int feederSupport = await GetCapabilitySupportAsync(client, "FeederEnabled", cancellationToken)
             .ConfigureAwait(false);
         bool supportsAdf = HasCapabilityOperations(feederSupport, qcGet, qcSet);
@@ -407,6 +477,11 @@ public sealed class TwainAuxScannerProvider : IScannerProvider {
             SupportedPixelTypes = supportedPixelTypes,
             CurrentPixelType = currentPixelType,
             DefaultPixelType = defaultPixelType,
+            SupportedPageSizes = supportedPageSizes,
+            CurrentPageSize = currentPageSize,
+            DefaultPageSize = defaultPageSize,
+            Brightness = brightness,
+            Contrast = contrast,
             SupportsDuplex = supportsDuplex,
             SupportsAdf = supportsAdf,
             SupportsMaxPages = supportsMaxPages,
@@ -584,6 +659,110 @@ public sealed class TwainAuxScannerProvider : IScannerProvider {
         return ScannerCapabilityNormalizer.TryMapPixelType(value.IntValue.Value, out ScanPixelType pixelType)
             ? pixelType
             : null;
+    }
+
+    private static IReadOnlyList<ScanPageSize> ExtractPageSizes(CapabilityValue? value) {
+        if (value == null) {
+            return Array.Empty<ScanPageSize>();
+        }
+        var result = new List<ScanPageSize>();
+        if (value.ArrayValues != null) {
+            foreach (long item in value.ArrayValues) {
+                if (ScannerCapabilityNormalizer.TryMapPageSize(item, out ScanPageSize pageSize)) {
+                    result.Add(pageSize);
+                }
+            }
+        } else if (value.IntValue.HasValue) {
+            if (ScannerCapabilityNormalizer.TryMapPageSize(value.IntValue.Value, out ScanPageSize pageSize)) {
+                result.Add(pageSize);
+            }
+        } else if (!string.IsNullOrWhiteSpace(value.StringValue)
+            && ScannerCapabilityNormalizer.TryParsePageSize(value.StringValue, out ScanPageSize parsed)
+            && parsed != ScanPageSize.Auto) {
+            result.Add(parsed);
+        }
+        return ScannerCapabilityNormalizer.NormalizePageSizes(result);
+    }
+
+    private static ScanPageSize? ExtractPageSize(CapabilityValue? value) {
+        if (value == null) {
+            return null;
+        }
+        if (value.IntValue.HasValue
+            && value.IntValue.Value > 0
+            && ScannerCapabilityNormalizer.TryMapPageSize(value.IntValue.Value, out ScanPageSize pageSize)) {
+            return pageSize;
+        }
+        if (!string.IsNullOrWhiteSpace(value.StringValue)
+            && ScannerCapabilityNormalizer.TryParsePageSize(value.StringValue, out ScanPageSize parsed)
+            && parsed != ScanPageSize.Auto) {
+            return parsed;
+        }
+        return null;
+    }
+
+    private static ScanValueRange? ExtractValueRange(
+        CapabilityValue? values,
+        CapabilityValue? current,
+        CapabilityValue? defaultValue) {
+
+        double? minimum = null;
+        double? maximum = null;
+        double? step = null;
+        double? currentValue = null;
+        double? defaultNumber = null;
+        if (values != null) {
+            if (values.Kind == CapabilityValueKind.Range && values.Range != null) {
+                minimum = values.Range.Minimum;
+                maximum = values.Range.Maximum;
+                step = values.Range.Step;
+                currentValue = values.Range.Current;
+                defaultNumber = values.Range.Default;
+            } else {
+                var numbers = new List<double>();
+                if (values.FloatArrayValues != null) {
+                    numbers.AddRange(values.FloatArrayValues);
+                }
+                if (values.ArrayValues != null) {
+                    foreach (long item in values.ArrayValues) {
+                        numbers.Add(item);
+                    }
+                }
+                if (numbers.Count == 0) {
+                    double? single = ExtractSingleNumber(values);
+                    if (single.HasValue) {
+                        numbers.Add(single.Value);
+                    }
+                }
+                if (numbers.Count != 0) {
+                    minimum = numbers[0];
+                    maximum = numbers[0];
+                    foreach (double number in numbers) {
+                        if (number < minimum.Value) {
+                            minimum = number;
+                        }
+                        if (number > maximum.Value) {
+                            maximum = number;
+                        }
+                    }
+                    currentValue = numbers[0];
+                }
+            }
+        }
+        double? currentOverride = ExtractSingleNumber(current);
+        if (currentOverride.HasValue) {
+            currentValue = currentOverride.Value;
+        }
+        double? defaultOverride = ExtractSingleNumber(defaultValue);
+        if (defaultOverride.HasValue) {
+            defaultNumber = defaultOverride.Value;
+        }
+        return ScannerCapabilityNormalizer.NormalizeRange(
+            minimum,
+            maximum,
+            step,
+            currentValue,
+            defaultNumber);
     }
 
     private static double? ExtractSingleNumber(CapabilityValue? value) {
@@ -764,6 +943,25 @@ public sealed class TwainAuxScannerProvider : IScannerProvider {
         if (settings.MaxPages > 0 && settings.MaxPages <= short.MaxValue) {
             await SetIntIfSupportedAsync(client, "XferCount", settings.MaxPages, cancellationToken).ConfigureAwait(false);
         }
+        if (settings.PageSize != ScanPageSize.Auto) {
+            await SetIntIfSupportedAsync(
+                client,
+                "SupportedSizes",
+                (int)settings.PageSize,
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (settings.Brightness.HasValue && IsFinite(settings.Brightness.Value)) {
+            await SetFloatIfSupportedAsync(client, "Brightness", settings.Brightness.Value, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        if (settings.Contrast.HasValue && IsFinite(settings.Contrast.Value)) {
+            await SetFloatIfSupportedAsync(client, "Contrast", settings.Contrast.Value, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsFinite(double value) {
+        return !double.IsNaN(value) && !double.IsInfinity(value);
     }
 
     private static Task SetFloatIfSupportedAsync(

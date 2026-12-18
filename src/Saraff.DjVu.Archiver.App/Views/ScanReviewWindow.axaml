@@ -1,0 +1,73 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.ScanReviewWindow"
+        x:CompileBindings="False"
+        Title="{DynamicResource Loc_ScanReview_Title}"
+        Width="920"
+        Height="640"
+        MinWidth="700"
+        MinHeight="480"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="*,Auto" Margin="16">
+    <Grid Grid.Row="0" ColumnDefinitions="240,12,*">
+      <Border Grid.Column="0" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top"
+                     Text="{DynamicResource Loc_ScanReview_Pages}"
+                     FontWeight="SemiBold"
+                     Margin="4,4,4,8" />
+          <ListBox x:Name="PagesList"
+                   ItemsSource="{Binding Pages}"
+                   SelectedItem="{Binding SelectedPage, Mode=TwoWay}"
+                   HorizontalAlignment="Stretch"
+                   VerticalAlignment="Stretch">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+      <Border Grid.Column="2" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+          <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+            <Button Content="{DynamicResource Loc_ScanReview_RotateLeft}" Click="RotateLeft_Click" />
+            <Button Content="{DynamicResource Loc_ScanReview_RotateRight}" Click="RotateRight_Click" />
+            <Button Content="{DynamicResource Loc_ScanReview_MoveUp}" Click="MoveUp_Click" />
+            <Button Content="{DynamicResource Loc_ScanReview_MoveDown}" Click="MoveDown_Click" />
+            <Button Content="{DynamicResource Loc_ScanReview_Reset}" Click="Reset_Click" />
+            <Button Content="{DynamicResource Loc_ScanReview_Delete}" Click="Delete_Click" />
+          </StackPanel>
+          <Border Grid.Row="1" Background="{DynamicResource FolioSurfaceBrush}" CornerRadius="4">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <Image x:Name="PreviewImage"
+                     Stretch="Uniform"
+                     RenderOptions.BitmapInterpolationMode="HighQuality"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center"
+                     Margin="8" />
+            </ScrollViewer>
+          </Border>
+          <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,130" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="4">
+            <TextBlock Text="{DynamicResource Loc_ScanReview_Brightness}" VerticalAlignment="Center" />
+            <Slider Grid.Column="1" Minimum="-100" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                    Value="{Binding SelectedPage.Brightness, Mode=TwoWay}" />
+            <TextBlock Grid.Row="1" Text="{DynamicResource Loc_ScanReview_Contrast}" VerticalAlignment="Center" />
+            <Slider Grid.Row="1" Grid.Column="1" Minimum="-100" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                    Value="{Binding SelectedPage.Contrast, Mode=TwoWay}" />
+            <TextBlock x:Name="StatusText" Grid.Column="3" Grid.RowSpan="2" VerticalAlignment="Center"
+                       TextWrapping="Wrap" Foreground="{DynamicResource FolioSecondaryTextBrush}" />
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
+      <Button x:Name="CancelButton" Content="{DynamicResource Loc_ScanReview_Cancel}" IsCancel="True"
+              IsEnabled="{Binding CanCancel}" Click="Cancel_Click" />
+      <Button x:Name="ConfirmButton" Content="{DynamicResource Loc_ScanReview_Confirm}"
+              IsEnabled="{Binding CanConfirm}" Click="Confirm_Click" />
+    </StackPanel>
+  </Grid>
+</Window>

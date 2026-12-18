@@ -40,6 +40,13 @@ public partial class SettingsWindow : Window {
         this.Recursive.IsChecked = settings.Recursive;
         this.PreserveHierarchy.IsChecked = settings.PreserveHierarchy;
         this.ScanDpiBox.Value = settings.ScanDpi;
+        this.ScanPageSizeBox.Text = settings.ScanPageSize;
+        this.ScanBrightnessBox.Value = settings.ScanBrightness.HasValue
+            ? (decimal)settings.ScanBrightness.Value
+            : null;
+        this.ScanContrastBox.Value = settings.ScanContrast.HasValue
+            ? (decimal)settings.ScanContrast.Value
+            : null;
         this.ScanPixelTypeBox.SelectedIndex = settings.ScanPixelType switch {
             "gray" => 1,
             "bilevel" => 2,
@@ -188,6 +195,15 @@ public partial class SettingsWindow : Window {
             _ => "color",
         };
         this._settings.ScanMaxPages = (int)(this.ScanMaxPagesBox.Value ?? 0);
+        this._settings.ScanPageSize = string.IsNullOrWhiteSpace(this.ScanPageSizeBox.Text)
+            ? "auto"
+            : this.ScanPageSizeBox.Text!.Trim();
+        this._settings.ScanBrightness = this.ScanBrightnessBox.Value.HasValue
+            ? (double)this.ScanBrightnessBox.Value!.Value
+            : null;
+        this._settings.ScanContrast = this.ScanContrastBox.Value.HasValue
+            ? (double)this.ScanContrastBox.Value!.Value
+            : null;
         this._settings.ScanShowUi = this.ScanShowUi.IsChecked == true;
         this._settings.ScanDuplex = this.ScanDuplex.IsChecked == true;
         this._settings.ScanUseAdf = this.ScanUseAdf.IsChecked == true;

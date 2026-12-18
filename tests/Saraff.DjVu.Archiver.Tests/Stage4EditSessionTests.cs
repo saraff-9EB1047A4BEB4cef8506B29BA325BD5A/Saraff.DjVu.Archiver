@@ -499,6 +499,25 @@ public sealed class Stage4EditSessionTests {
     }
 
     [SkippableFact]
+    public async Task ArchiveSession_SaveAsOverSourceComponentIsRejected() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = CreateIndirectArchive(temp, 2);
+        Assert.True(DjVuIndirectLayout.TryRead(archive, 2, out DjVuIndirectLayout? layout));
+        string component = layout!.Entries[0].FilePath;
+        var session = new ArchiveSession();
+        session.Load(archive);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.SaveAsAsync(component));
+
+        Assert.Equal(2, ArchiveInspector.Read(archive).PageCount);
+        Assert.Equal(2, RenderAllPages(archive).Length);
+    }
+
+    [SkippableFact]
     public async Task ArchiveSession_FailedLoadPreservesEditsAndSupportsDiscard() {
         EnvironmentReport environment = DjVuEnvironment.Probe();
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");

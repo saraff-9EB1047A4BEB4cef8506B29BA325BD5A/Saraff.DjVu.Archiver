@@ -93,6 +93,67 @@ public static class DocumentAccess {
     }
 
     /// <summary>
+    /// Gets all component files referenced by an indirect document, including shared components.
+    /// </summary>
+    public static IReadOnlyList<string> GetIndirectDependencyPaths(string path) {
+        if (path == null) {
+            throw new ArgumentNullException(nameof(path));
+        }
+        string fullPath = Path.GetFullPath(path);
+        try {
+            int pageCount;
+            using (DjVuDocument document = Open(fullPath)) {
+                if (!document.IsIndirect) {
+                    return Array.Empty<string>();
+                }
+                pageCount = document.PageCount;
+            }
+            StringComparer comparer = OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+            if (DjVuIndirectLayout.TryRead(fullPath, pageCount, out DjVuIndirectLayout? layout)
+                && layout != null) {
+                return layout.AllEntries
+                    .Select(entry => entry.FilePath)
+                    .Distinct(comparer)
+                    .ToArray();
+            }
+            if (DjVuIndirectLayout.TryReadReferencedPaths(fullPath, out HashSet<string> referenced)) {
+                return referenced
+                    .Where(File.Exists)
+                    .ToArray();
+            }
+            string directory = Path.GetDirectoryName(fullPath) ?? "";
+            return GetIndirectPageIds(fullPath)
+                .Select(name => Path.GetFullPath(Path.Combine(directory, name.Replace('/', Path.DirectorySeparatorChar))))
+                .Where(File.Exists)
+                .ToArray();
+        } catch (Exception exception) when (
+            exception is IOException
+            || exception is UnauthorizedAccessException
+            || exception is DjVuException) {
+            return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>
+    /// Gets the source archive path and all files that belong to it and must not be overwritten.
+    /// </summary>
+    public static IReadOnlyList<string> GetProtectedPaths(string path) {
+        if (path == null) {
+            throw new ArgumentNullException(nameof(path));
+        }
+        StringComparer comparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+        var paths = new HashSet<string>(comparer) { Path.GetFullPath(path) };
+        foreach (string dependency in GetIndirectDependencyPaths(path)) {
+            paths.Add(Path.GetFullPath(dependency));
+        }
+        return paths.ToArray();
+    }
+
+    /// <summary>
     /// Reads the ordered page identifiers of an indirect document.
     /// </summary>
     public static IReadOnlyList<string> GetIndirectPageIds(string path) {

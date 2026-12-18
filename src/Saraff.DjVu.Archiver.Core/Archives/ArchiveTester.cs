@@ -61,6 +61,28 @@ public static class ArchiveTester {
                     "Число страниц документа не совпадает с деревом: "
                     + document.PageCount + " и " + info.PageCount + ".");
             }
+            try {
+                IReadOnlyDictionary<string, string> metadata = document.GetDocumentMetadata();
+                if (metadata.TryGetValue(ArchiveManifestSerializer.TreeMetadataKey, out string? manifest)
+                    && !string.IsNullOrWhiteSpace(manifest)) {
+                    try {
+                        ArchiveTree? parsed = ArchiveManifestSerializer.TryReadFromMetadata(
+                            metadata,
+                            document.PageCount);
+                        if (parsed == null) {
+                            errors.Add("Манифест дерева архива не удалось прочитать.");
+                        }
+                    } catch (Exception exception) when (
+                        exception is ArchiveManifestException
+                        || exception is ArchiveValidationException
+                        || exception is ArgumentException
+                        || exception is InvalidOperationException) {
+                        errors.Add("Манифест дерева архива повреждён: " + exception.Message);
+                    }
+                }
+            } catch (Exception exception) when (exception is not OutOfMemoryException) {
+                errors.Add("Не удалось прочитать метаданные архива: " + exception.Message);
+            }
             for (int index = 0; index < info.PageCount; index++) {
                 cancellationToken.ThrowIfCancellationRequested();
                 try {

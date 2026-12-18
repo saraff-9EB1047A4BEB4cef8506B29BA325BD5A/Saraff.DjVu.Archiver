@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Saraff.DjVu;
@@ -63,10 +64,6 @@ internal sealed class DjVuIndirectLayout {
 
     public int PageCount => this.Entries.Count;
 
-    internal const string TransactionBackupSuffix = ".dvfolio.bak";
-
-    internal static string GetTransactionBackupPath(string path) => path + TransactionBackupSuffix;
-
     public static bool TryRead(
         string path,
         int expectedPageCount,
@@ -109,6 +106,7 @@ internal sealed class DjVuIndirectLayout {
                 return false;
             }
             string directory = Path.GetDirectoryName(mainPath) ?? "";
+            string mainHash = ComputeHash(mainBytes);
             var allEntries = new List<DjVuIndirectEntry>(decoded.Count);
             var pageEntries = new List<DjVuIndirectEntry>();
             foreach (DjVuDirmEntry item in decoded) {
@@ -122,7 +120,7 @@ internal sealed class DjVuIndirectLayout {
                     out string filePath)) {
                     return false;
                 }
-                TryRecoverTransactionBackup(filePath, item.Size);
+                TryRecoverTransactionBackup(filePath, mainHash);
                 bool hasForm = TryReadFormFileInfo(filePath, out int actualSize, out string formTypeName);
                 if (!hasForm && item.Type == 1) {
                     return false;
@@ -403,50 +401,38 @@ internal sealed class DjVuIndirectLayout {
             && string.Equals(formType, DjVuChunkIds.FormDjVu, StringComparison.Ordinal);
     }
 
-    internal static void TryRecoverTransactionBackup(string filePath, int storedSize) {
-        string backup = GetTransactionBackupPath(filePath);
-        if (!File.Exists(backup)) {
+    internal const string TransactionBackupSuffix = ".dvfolio.bak";
+
+    internal const string TransactionPendingSuffix = ".dvfolio.pending";
+
+    internal static string ComputeHash(byte[] data) {
+        return Convert.ToHexString(SHA256.HashData(data));
+    }
+
+    internal static void TryRecoverTransactionBackup(string filePath, string committedMainHash) {
+        string backup = filePath + TransactionBackupSuffix;
+        string pending = filePath + TransactionPendingSuffix;
+        if (!File.Exists(pending)) {
             return;
         }
         try {
-            if (!File.Exists(filePath)) {
-                File.Move(backup, filePath);
-                return;
+            string expectedHash = File.ReadAllText(pending).Trim();
+            bool committed = string.Equals(expectedHash, committedMainHash, StringComparison.OrdinalIgnoreCase);
+            bool restored = committed;
+            if (!committed && File.Exists(backup)) {
+                if (File.Exists(filePath)) {
+                    File.Copy(backup, filePath, overwrite: true);
+                } else {
+                    File.Move(backup, filePath);
+                }
+                restored = true;
             }
-            bool currentKnown = TryGetEntrySize(filePath, out int currentSize);
-            bool backupKnown = TryGetEntrySize(backup, out int backupSize);
-            if (currentKnown && currentSize == storedSize) {
-                File.Delete(backup);
-                return;
-            }
-            if (backupKnown && backupSize == storedSize) {
-                File.Move(backup, filePath, overwrite: true);
-                return;
-            }
-            if (!currentKnown && backupKnown) {
-                File.Move(backup, filePath, overwrite: true);
+            if (restored || File.Exists(filePath)) {
+                StagedFile.TryDelete(backup);
+                StagedFile.TryDelete(pending);
             }
         } catch (IOException) {
         } catch (UnauthorizedAccessException) {
-        }
-    }
-
-    private static bool TryGetEntrySize(string path, out int size) {
-        if (TryReadFormFileInfo(path, out size, out _)) {
-            return true;
-        }
-        size = 0;
-        try {
-            long length = new FileInfo(path).Length;
-            if (length > int.MaxValue) {
-                return false;
-            }
-            size = (int)length;
-            return true;
-        } catch (IOException) {
-            return false;
-        } catch (UnauthorizedAccessException) {
-            return false;
         }
     }
 
@@ -644,20 +630,25 @@ internal static class DjVuIndirectUpdater {
             dirmData = updated;
         }
         byte[] main = DjVuIndirectLayout.BuildMain(layout.MainBytes, dirmData, navmData);
-        var changes = new List<FileChange>(changed.Length);
-        try {
+        cancellationToken.ThrowIfCancellationRequested();
+        var writes = new List<(int Index, string Path, byte[] Data)>(changed.Length);
+        if (changed.Length != 0) {
+            StringComparer comparer = OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+            HashSet<string> referenced = CollectReferencedByOtherDocuments(
+                layout,
+                Array.Empty<string>(),
+                comparer);
             foreach (int index in changed) {
-                cancellationToken.ThrowIfCancellationRequested();
                 string path = layout.Entries[index].FilePath;
-                changes.Add(ReplaceFile(path, orderedPages[index]));
-                pageWritten?.Invoke(index);
+                if (referenced.Contains(path)) {
+                    return false;
+                }
+                writes.Add((index, path, orderedPages[index]));
             }
-            AtomicFile.WriteAllBytesAllowLocked(layout.MainPath, main);
-        } catch {
-            RollbackChanges(changes);
-            throw;
         }
-        CommitChanges(changes);
+        WriteReplacementsInPlace(layout.MainPath, main, writes, cancellationToken, pageWritten);
         return true;
     }
 
@@ -722,17 +713,31 @@ internal static class DjVuIndirectUpdater {
                 if (pageNames.Length != pageCount) {
                     return false;
                 }
-                return WriteFreshWithNames(
-                    layout,
-                    orderedPages,
-                    sharedDirm,
-                    buildOutline,
-                    pageNames,
-                    sharedName,
-                    extraComponentData,
-                    retainComponents: true,
-                    cancellationToken,
-                    pageWritten);
+                var pagePaths = new string[pageCount];
+                bool canUpdateInPlace = true;
+                for (int i = 0; i < pageCount; i++) {
+                    if (!layout.TryResolveRelativePath(pageNames[i], out pagePaths[i])) {
+                        return false;
+                    }
+                }
+                StringComparer comparer = OperatingSystem.IsWindows()
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal;
+                var referenced = CollectReferencedByOtherDocuments(layout, pagePaths, comparer);
+                if (pagePaths.Any(referenced.Contains)) {
+                    canUpdateInPlace = false;
+                }
+                if (canUpdateInPlace) {
+                    return WriteSharedInPlace(
+                        layout,
+                        orderedPages,
+                        sharedDirm,
+                        pageNames,
+                        sharedName,
+                        buildOutline,
+                        cancellationToken,
+                        pageWritten);
+                }
             }
             var materializedPages = new byte[pageCount][];
             for (int i = 0; i < pageCount; i++) {
@@ -787,6 +792,115 @@ internal static class DjVuIndirectUpdater {
             pageWritten);
     }
 
+    private static bool WriteSharedInPlace(
+        DjVuIndirectLayout layout,
+        IReadOnlyList<byte[]> orderedPages,
+        byte[] sharedDirm,
+        IReadOnlyList<string> pageNames,
+        string sharedName,
+        Func<IReadOnlyList<string>, byte[]?> buildOutline,
+        CancellationToken cancellationToken,
+        Action<int>? pageWritten) {
+
+        if (!layout.TryResolveRelativePath(sharedName, out string sharedPath)
+            || !File.Exists(sharedPath)) {
+            return false;
+        }
+        byte[]? navmData = buildOutline(pageNames);
+        byte[] main = DjVuIndirectLayout.BuildMain(layout.MainBytes, sharedDirm, navmData);
+        var writes = new List<(int Index, string Path, byte[] Data)>(orderedPages.Count);
+        for (int i = 0; i < orderedPages.Count; i++) {
+            if (!layout.TryResolveRelativePath(pageNames[i], out string path)) {
+                throw new InvalidOperationException(
+                    "The page component path could not be resolved: " + pageNames[i]);
+            }
+            writes.Add((i, path, orderedPages[i]));
+        }
+        WriteReplacementsInPlace(layout.MainPath, main, writes, cancellationToken, pageWritten);
+        return true;
+    }
+
+    private static void WriteReplacementsInPlace(
+        string mainPath,
+        byte[] main,
+        IReadOnlyList<(int Index, string Path, byte[] Data)> writes,
+        CancellationToken cancellationToken,
+        Action<int>? pageWritten) {
+
+        string mainHash = DjVuIndirectLayout.ComputeHash(main);
+        var replacements = new List<(string Path, string? Backup, string? Pending, bool Created)>();
+        try {
+            foreach ((int index, string path, byte[] data) in writes) {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(data)) {
+                    pageWritten?.Invoke(index);
+                    continue;
+                }
+                string staged = StagedFile.WriteBeside(path, data);
+                if (File.Exists(path)) {
+                    string backup = path + DjVuIndirectLayout.TransactionBackupSuffix;
+                    string pending = path + DjVuIndirectLayout.TransactionPendingSuffix;
+                    File.Copy(path, backup, overwrite: true);
+                    File.WriteAllText(pending, mainHash);
+                    var replacement = (path, (string?)backup, (string?)pending, false);
+                    try {
+                        try {
+                            File.Replace(staged, path, null, ignoreMetadataErrors: true);
+                        } catch (PlatformNotSupportedException) {
+                            File.Copy(staged, path, overwrite: true);
+                            StagedFile.TryDelete(staged);
+                        } catch (IOException) {
+                            File.Copy(staged, path, overwrite: true);
+                            StagedFile.TryDelete(staged);
+                        }
+                    } catch {
+                        StagedFile.TryDelete(staged);
+                        replacements.Add(replacement);
+                        throw;
+                    }
+                    replacements.Add(replacement);
+                } else {
+                    try {
+                        File.Move(staged, path);
+                    } catch {
+                        StagedFile.TryDelete(staged);
+                        throw;
+                    }
+                    replacements.Add((path, null, null, true));
+                }
+                pageWritten?.Invoke(index);
+            }
+            AtomicFile.WriteAllBytesAllowLocked(mainPath, main);
+        } catch {
+            for (int i = replacements.Count - 1; i >= 0; i--) {
+                (string path, string? backup, string? pending, bool created) = replacements[i];
+                bool restored = false;
+                try {
+                    if (created) {
+                        StagedFile.TryDelete(path);
+                        restored = !File.Exists(path);
+                    } else if (backup != null && File.Exists(backup)) {
+                        File.Copy(backup, path, overwrite: true);
+                        restored = true;
+                    } else {
+                        restored = true;
+                    }
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+                if (restored) {
+                    StagedFile.TryDelete(backup);
+                    StagedFile.TryDelete(pending);
+                }
+            }
+            throw;
+        }
+        foreach ((string _, string? backup, string? pending, bool _) in replacements) {
+            StagedFile.TryDelete(backup);
+            StagedFile.TryDelete(pending);
+        }
+    }
+
     private static bool WriteFreshWithNames(
         DjVuIndirectLayout layout,
         IReadOnlyList<byte[]> orderedPages,
@@ -836,6 +950,11 @@ internal static class DjVuIndirectUpdater {
             if (File.Exists(sharedPath) && !owned.Contains(sharedPath)) {
                 return false;
             }
+            if (File.Exists(sharedPath)
+                && sharedComponentData.Length != 0
+                && !File.ReadAllBytes(sharedPath).AsSpan().SequenceEqual(sharedComponentData)) {
+                return false;
+            }
         }
         byte[]? navmData = buildOutline(names);
         byte[] main = DjVuIndirectLayout.BuildMain(layout.MainBytes, dirmData, navmData);
@@ -843,86 +962,46 @@ internal static class DjVuIndirectUpdater {
         try {
             for (int i = 0; i < pageCount; i++) {
                 cancellationToken.ThrowIfCancellationRequested();
-                changes.Add(ReplaceFile(paths[i], orderedPages[i]));
+                changes.Add(WriteCreatedFile(paths[i], orderedPages[i]));
                 pageWritten?.Invoke(i);
             }
-            if (sharedPath != null && sharedComponentData.Length != 0) {
-                bool same = File.Exists(sharedPath)
-                    && File.ReadAllBytes(sharedPath).AsSpan().SequenceEqual(sharedComponentData);
-                if (!same) {
-                    changes.Add(ReplaceFile(sharedPath, sharedComponentData));
-                }
+            if (sharedPath != null
+                && sharedComponentData.Length != 0
+                && !File.Exists(sharedPath)) {
+                changes.Add(WriteCreatedFile(sharedPath, sharedComponentData));
             }
             AtomicFile.WriteAllBytesAllowLocked(layout.MainPath, main);
         } catch {
             RollbackChanges(changes);
             throw;
         }
-        CommitChanges(changes);
         DeleteOldComponents(layout, paths, retainComponents);
         return true;
     }
 
-    private readonly record struct FileChange(string Path, string? Backup, bool Created);
+    private readonly record struct FileChange(string Path, bool Created);
 
-    private static FileChange ReplaceFile(string path, byte[] data) {
+    private static FileChange WriteCreatedFile(string path, byte[] data) {
+        if (File.Exists(path)) {
+            throw new IOException("Refusing to overwrite an existing component: " + path);
+        }
         string staged = StagedFile.WriteBeside(path, data);
-        string? backup = null;
         try {
-            if (!File.Exists(path)) {
-                File.Move(staged, path);
-                return new FileChange(path, null, Created: true);
-            }
-            backup = DjVuIndirectLayout.GetTransactionBackupPath(path);
-            StagedFile.TryDelete(backup);
-            try {
-                File.Replace(staged, path, backup, ignoreMetadataErrors: true);
-            } catch (PlatformNotSupportedException) {
-                ReplaceByCopy(staged, path, backup);
-            } catch (IOException) {
-                ReplaceByCopy(staged, path, backup);
-            }
-            return new FileChange(path, backup, Created: false);
+            File.Move(staged, path);
+            return new FileChange(path, Created: true);
         } catch {
             StagedFile.TryDelete(staged);
-            if (backup != null && File.Exists(backup)) {
-                try {
-                    File.Move(backup, path, overwrite: true);
-                } catch (IOException) {
-                } catch (UnauthorizedAccessException) {
-                }
-            }
             throw;
         }
-    }
-
-    private static void ReplaceByCopy(string staged, string path, string backup) {
-        File.Copy(path, backup, overwrite: true);
-        File.Move(staged, path, overwrite: true);
     }
 
     private static void RollbackChanges(List<FileChange> changes) {
         for (int i = changes.Count - 1; i >= 0; i--) {
             FileChange change = changes[i];
-            try {
-                if (change.Backup != null) {
-                    if (File.Exists(change.Backup)) {
-                        File.Move(change.Backup, change.Path, overwrite: true);
-                    }
-                } else if (change.Created) {
-                    StagedFile.TryDelete(change.Path);
-                }
-            } catch (IOException) {
-            } catch (UnauthorizedAccessException) {
+            if (!change.Created) {
+                continue;
             }
-        }
-    }
-
-    private static void CommitChanges(List<FileChange> changes) {
-        foreach (FileChange change in changes) {
-            if (change.Backup != null) {
-                StagedFile.TryDelete(change.Backup);
-            }
+            StagedFile.TryDelete(change.Path);
         }
     }
 
@@ -948,32 +1027,62 @@ internal static class DjVuIndirectUpdater {
         if (oldPaths.Count == 0) {
             return;
         }
+        var referenced = CollectReferencedByOtherDocuments(layout, newPaths, comparer);
+        foreach (string oldPath in oldPaths) {
+            if (!referenced.Contains(oldPath)) {
+                StagedFile.TryDelete(oldPath);
+            }
+        }
+    }
+
+    private static HashSet<string> CollectReferencedByOtherDocuments(
+        DjVuIndirectLayout layout,
+        IReadOnlyList<string> newPaths,
+        StringComparer comparer) {
+
         var referenced = new HashSet<string>(comparer);
         string directory = layout.Directory;
         if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) {
-            foreach (string oldPath in oldPaths) {
-                StagedFile.TryDelete(oldPath);
-            }
-            return;
+            return referenced;
         }
         var skip = new HashSet<string>(comparer) { layout.MainPath };
-        skip.UnionWith(oldPaths);
         skip.UnionWith(newPaths);
-        var candidates = new List<string>();
+        skip.UnionWith(layout.AllEntries.Select(entry => entry.FilePath));
+        var candidates = new HashSet<string>(comparer);
+        CollectCandidates(directory, recursive: true, skip, candidates);
+        string? parent = Path.GetDirectoryName(directory);
+        while (!string.IsNullOrEmpty(parent) && Directory.Exists(parent)) {
+            CollectCandidates(parent, recursive: false, skip, candidates);
+            string? next = Path.GetDirectoryName(parent);
+            if (string.Equals(next, parent, StringComparison.Ordinal)) {
+                break;
+            }
+            parent = next;
+        }
+        foreach (string candidate in candidates) {
+            if (!LooksLikeIndirectDocument(candidate)) {
+                continue;
+            }
+            if (DjVuIndirectLayout.TryReadReferencedPaths(candidate, out HashSet<string> refs)) {
+                referenced.UnionWith(refs);
+            }
+        }
+        return referenced;
+    }
+
+    private static void CollectCandidates(
+        string directory,
+        bool recursive,
+        HashSet<string> skip,
+        HashSet<string> candidates) {
+
         try {
-            foreach (string candidate in Directory.EnumerateFiles(
-                directory,
-                "*",
-                new EnumerationOptions {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    AttributesToSkip = 0,
-                })) {
-                string extension = Path.GetExtension(candidate);
-                if (!string.Equals(extension, ".djvu", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(extension, ".djv", StringComparison.OrdinalIgnoreCase)) {
-                    continue;
-                }
+            var options = new EnumerationOptions {
+                RecurseSubdirectories = recursive,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            foreach (string candidate in Directory.EnumerateFiles(directory, "*", options)) {
                 if (!skip.Contains(candidate)) {
                     candidates.Add(candidate);
                 }
@@ -981,15 +1090,37 @@ internal static class DjVuIndirectUpdater {
         } catch (IOException) {
         } catch (UnauthorizedAccessException) {
         }
-        foreach (string candidate in candidates) {
-            if (DjVuIndirectLayout.TryReadReferencedPaths(candidate, out HashSet<string> refs)) {
-                referenced.UnionWith(refs);
+    }
+
+    private static bool LooksLikeIndirectDocument(string path) {
+        try {
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            Span<byte> header = stackalloc byte[16];
+            int read = stream.Read(header);
+            if (read < 16) {
+                return false;
             }
-        }
-        foreach (string oldPath in oldPaths) {
-            if (!referenced.Contains(oldPath)) {
-                StagedFile.TryDelete(oldPath);
-            }
+            bool magic = header[0] == 0x41
+                && header[1] == 0x54
+                && header[2] == 0x26
+                && header[3] == 0x54;
+            int offset = magic ? 4 : 0;
+            return header[offset] == (byte)'F'
+                && header[offset + 1] == (byte)'O'
+                && header[offset + 2] == (byte)'R'
+                && header[offset + 3] == (byte)'M'
+                && header[offset + 8] == (byte)'D'
+                && header[offset + 9] == (byte)'J'
+                && header[offset + 10] == (byte)'V'
+                && header[offset + 11] == (byte)'M';
+        } catch (IOException) {
+            return false;
+        } catch (UnauthorizedAccessException) {
+            return false;
         }
     }
 }

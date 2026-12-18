@@ -81,14 +81,63 @@ public sealed class Stage6DjVuEditingTests {
         Assert.True(DjVuIndirectLayout.TryRead(archive, 2, out DjVuIndirectLayout? layout));
         string pagePath = layout!.Entries[0].FilePath;
         byte[] original = File.ReadAllBytes(pagePath);
-        string backup = pagePath + ".dvfolio.bak";
+        string backup = pagePath + DjVuIndirectLayout.TransactionBackupSuffix;
+        string pending = pagePath + DjVuIndirectLayout.TransactionPendingSuffix;
         File.WriteAllBytes(backup, original);
+        File.WriteAllText(pending, "0000000000000000000000000000000000000000000000000000000000000000");
         File.WriteAllBytes(pagePath, new byte[] { 0x01, 0x02, 0x03 });
 
         Assert.True(DjVuIndirectLayout.TryRead(archive, 2, out DjVuIndirectLayout? recovered));
         Assert.NotNull(recovered);
         Assert.Equal(original, File.ReadAllBytes(pagePath));
         Assert.False(File.Exists(backup));
+        Assert.False(File.Exists(pending));
+    }
+
+    [SkippableFact]
+    public void Editor_EditsCopiedSharedIndirectDocument_DoesNotMutateOriginal() {
+        RequireEnvironment();
+        using var temp = new TempDirectory();
+        string archive = CreateSharedIndirectArchive(temp, 2);
+        string directory = Path.GetDirectoryName(archive)!;
+        string copy = Path.Combine(directory, "copy.djvu");
+        File.Copy(archive, copy);
+        Assert.True(DjVuIndirectLayout.TryRead(archive, 2, out DjVuIndirectLayout? originalLayout));
+        string originalPagePath = originalLayout!.Entries[0].FilePath;
+        string originalPage2Path = originalLayout.Entries[1].FilePath;
+        byte[] originalPage = File.ReadAllBytes(originalPagePath);
+        byte[] originalPage2 = File.ReadAllBytes(originalPage2Path);
+
+        ArchiveEditor.SetPageRotation(copy, "page-0001", DjVuRotation.Rotate90, CreateOptions());
+
+        Assert.Equal(originalPage, File.ReadAllBytes(originalPagePath));
+        Assert.Equal(originalPage2, File.ReadAllBytes(originalPage2Path));
+        using DjVuDocument originalDocument = DocumentAccess.Open(archive);
+        Assert.Equal(DjVuRotation.None, originalDocument.ReadPageInfo(0).Rotation);
+        using DjVuDocument copyDocument = DocumentAccess.Open(copy);
+        Assert.Equal(DjVuRotation.Rotate90, copyDocument.ReadPageInfo(0).Rotation);
+        Assert.True(copyDocument.RenderPage(0, new DjVuRenderOptions()).Width > 0);
+    }
+
+    [SkippableFact]
+    public void SaveCopy_FromSharedIndirectDocument_MaterializesDependencies() {
+        RequireEnvironment();
+        using var temp = new TempDirectory();
+        string archive = CreateSharedIndirectArchive(temp, 2);
+        var session = ArchiveEditSession.Open(archive, CreateOptions());
+        string target = Path.Combine(temp.Root, "copies", "saved.djvu");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+        session.SaveCopyTo(target, CreateOptions());
+
+        ArchiveInfo info = ArchiveInspector.Read(target);
+        Assert.Equal(2, info.PageCount);
+        Assert.False(info.IsIndirect);
+        using DjVuDocument document = DocumentAccess.Open(target);
+        for (int i = 0; i < document.PageCount; i++) {
+            Assert.True(document.RenderPage(i, new DjVuRenderOptions()).Width > 0);
+            Assert.Contains("background", document.GetPageAnnotations(i) ?? "", StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [SkippableFact]

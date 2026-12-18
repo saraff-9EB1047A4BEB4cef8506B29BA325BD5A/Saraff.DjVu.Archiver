@@ -51,8 +51,8 @@ docs/
 - for scanning: TWAIN DSM and a scanner driver; the TWAIN Aux host is
   shipped for `net10`/`net8`/`net48` in `x64` and `x86` variants.
 
-The `Saraff.DjVu` and `Saraff.DjVu.Tiff` libraries are referenced as NuGet
-packages (`0.2.0`); source code lives in the `Saraff.DjVu.NET` repository.
+The `Saraff.DjVu` (`0.2.0`) and `Saraff.DjVu.Tiff` (`0.3.0`) libraries are
+referenced as NuGet packages; source code lives in the `Saraff.DjVu.NET` repository.
 
 ## Build and tests
 
@@ -219,7 +219,10 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   extended page properties (DPI/rotation) are not yet in the UI; the job queue
   runs operations sequentially with cooperative pause (takes effect at the next
   progress report);
-- cancelling a scan deletes already acquired temporary pages;
+- cancelling a scan preserves already acquired pages and opens a preview
+  with rotation, deletion, reordering, brightness and contrast adjustments;
+- scanning supports page size, brightness and contrast through TWAIN driver
+  capabilities (`--page-size`, `--brightness`, `--contrast`);
 - the direct bundled/indirect container editor copies unchanged pages without
   a rebuild; a full rebuild is used only for nonstandard documents (shared
   `FORM:DJVI`, missing native shim);

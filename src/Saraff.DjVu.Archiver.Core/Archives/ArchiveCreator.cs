@@ -189,7 +189,11 @@ public static class ArchiveCreator {
         }
 
         options ??= new ArchiveCreationOptions();
-        if (!allowOverwrite && File.Exists(Path.GetFullPath(outputPath))) {
+        string fullOutputPath = Path.GetFullPath(outputPath);
+        if (plan.Files.Any(source => ArchivePathSanitizer.AreSamePath(source.FullPath, fullOutputPath))) {
+            throw new IOException("The output path matches an input source file: " + fullOutputPath);
+        }
+        if (!allowOverwrite && File.Exists(fullOutputPath)) {
             throw new IOException("Файл уже существует. Перезапись не разрешена: " + outputPath);
         }
         var warnings = new List<string>();
@@ -384,6 +388,23 @@ public static class ArchiveCreator {
 
         options ??= new ArchiveCreationOptions();
         string fullOutputDirectory = Path.GetFullPath(outputDirectory);
+        var plannedOutputs = batch.Documents
+            .Select(document => batch.ResolveOutputPath(fullOutputDirectory, document))
+            .ToArray();
+        var inputPaths = batch.Documents
+            .SelectMany(document => document.Plan.Files)
+            .Select(file => file.FullPath)
+            .ToArray();
+        for (int i = 0; i < plannedOutputs.Length; i++) {
+            if (inputPaths.Any(input => ArchivePathSanitizer.AreSamePath(input, plannedOutputs[i]))) {
+                throw new IOException("The output path matches an input source file: " + plannedOutputs[i]);
+            }
+            for (int j = 0; j < i; j++) {
+                if (ArchivePathSanitizer.AreSamePath(plannedOutputs[j], plannedOutputs[i])) {
+                    throw new IOException("Duplicate batch output path: " + plannedOutputs[i]);
+                }
+            }
+        }
         Directory.CreateDirectory(fullOutputDirectory);
         var results = new ArchiveBatchItemResult?[batch.Documents.Count];
         var warningsByDocument = new List<string>?[batch.Documents.Count];
@@ -559,14 +580,16 @@ public static class ArchiveCreator {
         string originalExtension = Path.GetExtension(page.OriginalPath);
 
         for (int i = 0; i < conversion.PageCount; i++) {
-            string name = i == 0
-                ? page.Name
-                : baseName + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + extension;
-            string original = i == 0
-                ? page.OriginalPath
-                : (string.IsNullOrEmpty(originalDirectory)
-                    ? originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension
-                    : originalDirectory + "/" + originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension);
+            (string name, string original) = i == 0
+                ? (page.Name, page.OriginalPath)
+                : GetExpandedIdentity(
+                    parent,
+                    baseName,
+                    extension,
+                    originalDirectory,
+                    originalBase,
+                    originalExtension,
+                    i + 1);
             var expanded = new ArchivePage(name, original) {
                 SourceSize = page.SourceSize,
                 SourceModifiedUtc = page.SourceModifiedUtc,
@@ -596,20 +619,52 @@ public static class ArchiveCreator {
         string originalExtension = Path.GetExtension(page.OriginalPath);
 
         for (int i = 0; i < conversion.DirectPages!.Count; i++) {
-            string name = i == 0
-                ? page.Name
-                : baseName + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + extension;
-            string original = i == 0
-                ? page.OriginalPath
-                : (string.IsNullOrEmpty(originalDirectory)
-                    ? originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension
-                    : originalDirectory + "/" + originalBase + " (" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" + originalExtension);
+            (string name, string original) = i == 0
+                ? (page.Name, page.OriginalPath)
+                : GetExpandedIdentity(
+                    parent,
+                    baseName,
+                    extension,
+                    originalDirectory,
+                    originalBase,
+                    originalExtension,
+                    i + 1);
             var expanded = new ArchivePage(name, original) {
                 SourceSize = page.SourceSize,
                 SourceModifiedUtc = page.SourceModifiedUtc,
             };
             parent.Insert(index + i, expanded);
             pageMap[expanded] = new SourcePageLink(null, i, conversion.DirectPages[i]) { PageCount = conversion.DirectPages.Count };
+        }
+    }
+
+    private static (string Name, string OriginalPath) GetExpandedIdentity(
+        ArchiveFolder parent,
+        string baseName,
+        string extension,
+        string originalDirectory,
+        string originalBase,
+        string originalExtension,
+        int initialSuffix) {
+
+        int suffix = initialSuffix;
+        while (true) {
+            string suffixText = " (" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+            string candidateName = baseName + suffixText + extension;
+            string candidateOriginal = string.IsNullOrEmpty(originalDirectory)
+                ? originalBase + suffixText + originalExtension
+                : originalDirectory + "/" + originalBase + suffixText + originalExtension;
+            bool nameUsed = parent.Children.Any(child => string.Equals(child.Name, candidateName, StringComparison.Ordinal));
+            bool originalUsed = parent.Children
+                .OfType<ArchivePage>()
+                .Any(page => string.Equals(
+                    ArchivePage.NormalizePath(page.OriginalPath),
+                    ArchivePage.NormalizePath(candidateOriginal),
+                    StringComparison.Ordinal));
+            if (!nameUsed && !originalUsed) {
+                return (candidateName, candidateOriginal);
+            }
+            suffix++;
         }
     }
 

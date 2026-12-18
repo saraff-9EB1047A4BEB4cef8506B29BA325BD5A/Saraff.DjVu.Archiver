@@ -211,33 +211,22 @@ public static class PdfArchiveService {
         bool needsMetadata = importedMetadata != null && !importedMetadata.IsEmpty;
         string tempDirectory = CreateTempDirectory();
         string targetPath = Path.GetFullPath(archivePath);
-        bool needsBackup = renderOptions.TextMode == PdfTextMode.PdfText
-            || renderOptions.Ocr
-            || needsMetadata;
-        string? backupPath = needsBackup
-            ? CreateSiblingTempPath(targetPath)
-            : null;
+        ArchiveFileSnapshot snapshot = ArchiveFileSnapshot.Capture(targetPath);
         try {
-            HashSet<string> existingPaths = ArchiveInspector.Read(archivePath).Tree
-                .EnumeratePages()
-                .Select(page => page.Path)
-                .ToHashSet(StringComparer.Ordinal);
             IReadOnlyList<string> pages = RenderPagesToFiles(
                 pdfPath,
                 tempDirectory,
                 renderOptions,
                 cancellationToken,
                 progress);
-            if (backupPath != null) {
-                File.Copy(targetPath, backupPath);
-            }
-            ArchiveEditResult editResult = ArchiveEditor.AddPages(
-                archivePath,
-                pages,
-                folderPath,
-                options: creationOptions,
-                cancellationToken: cancellationToken,
-                progress: progress);
+            (ArchiveEditResult editResult, IReadOnlyDictionary<string, int> pageIndices) =
+                ArchiveEditor.AddPagesWithPageIndices(
+                    archivePath,
+                    pages,
+                    folderPath,
+                    creationOptions,
+                    cancellationToken,
+                    progress);
             if (needsMetadata) {
                 ArchiveEditor.SetDocumentMetadata(
                     archivePath,
@@ -251,13 +240,7 @@ public static class PdfArchiveService {
                 IReadOnlyList<int> pageNumbers = ResolvePageNumbers(
                     PdfiumRasterizer.GetPageCount(pdfPath, renderOptions.Password),
                     renderOptions);
-                ArchiveInfo after = ArchiveInspector.Read(archivePath);
-                int[] targetPages = ResolveAddedPageIndices(
-                    after.Tree,
-                    folderPath,
-                    pages,
-                    creationOptions.MergePolicy,
-                    existingPaths);
+                int[] targetPages = ResolveAddedPageIndices(pages, pageIndices);
                 int count = Math.Min(targetPages.Length, pageNumbers.Count);
                 if (renderOptions.TextMode == PdfTextMode.PdfText) {
                     var texts = new Dictionary<int, DjVuPageText>();
@@ -295,15 +278,11 @@ public static class PdfArchiveService {
             }
             return editResult;
         } catch {
-            if (backupPath != null) {
-                RestoreArchive(backupPath, targetPath);
-            }
+            snapshot.Restore();
             throw;
         } finally {
+            snapshot.Dispose();
             DeleteDirectory(tempDirectory);
-            if (backupPath != null) {
-                DeleteFile(backupPath);
-            }
         }
     }
 
@@ -342,32 +321,18 @@ public static class PdfArchiveService {
     }
 
     private static int[] ResolveAddedPageIndices(
-        ArchiveTree tree,
-        string? folderPath,
         IReadOnlyList<string> sourceFiles,
-        ArchiveMergePolicy mergePolicy,
-        IReadOnlySet<string> existingPaths) {
+        IReadOnlyDictionary<string, int> pageIndices) {
 
-        ArchiveFolder folder = string.IsNullOrWhiteSpace(folderPath)
-            ? tree.Root
-            : tree.FindFolder(folderPath!)
-                ?? throw new InvalidOperationException("The target folder was not found: " + folderPath);
-        if (mergePolicy == ArchiveMergePolicy.Replace) {
-            var result = new int[sourceFiles.Count];
-            for (int i = 0; i < sourceFiles.Count; i++) {
-                string fileName = Path.GetFileName(sourceFiles[i]);
-                string pagePath = folder.IsRoot ? fileName : folder.Path + "/" + fileName;
-                ArchivePage page = tree.FindPage(pagePath)
-                    ?? throw new InvalidOperationException("The added page was not found: " + pagePath);
-                result[i] = page.PageIndex;
+        var result = new int[sourceFiles.Count];
+        for (int i = 0; i < sourceFiles.Count; i++) {
+            string key = ArchivePage.NormalizePath(Path.GetFileName(sourceFiles[i]));
+            if (!pageIndices.TryGetValue(key, out int index)) {
+                throw new InvalidOperationException("The added page was not found: " + key);
             }
-            return result;
+            result[i] = index;
         }
-        return folder.Children
-            .OfType<ArchivePage>()
-            .Where(page => !existingPaths.Contains(page.Path))
-            .Select(page => page.PageIndex)
-            .ToArray();
+        return result;
     }
 
     private static IReadOnlyList<int> ResolvePageNumbers(int pageCount, PdfRenderOptions options) {
@@ -478,13 +443,64 @@ public static class PdfArchiveService {
         }
     }
 
-    private static void RestoreArchive(string backupPath, string targetPath) {
-        try {
-            if (File.Exists(backupPath)) {
-                File.Copy(backupPath, targetPath, overwrite: true);
+    private sealed class ArchiveFileSnapshot : IDisposable {
+
+        private readonly string directory;
+        private readonly List<(string OriginalPath, string BackupPath)> files;
+
+        private ArchiveFileSnapshot(
+            string directory,
+            List<(string OriginalPath, string BackupPath)> files) {
+
+            this.directory = directory;
+            this.files = files;
+        }
+
+        public static ArchiveFileSnapshot Capture(string targetPath) {
+            string tempDirectory = CreateTempDirectory();
+            var files = new List<(string OriginalPath, string BackupPath)>();
+            try {
+                var paths = new List<string> { targetPath };
+                paths.AddRange(DocumentAccess.GetIndirectDependencyPaths(targetPath));
+                StringComparer comparer = OperatingSystem.IsWindows()
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal;
+                int index = 0;
+                foreach (string path in paths.Distinct(comparer)) {
+                    if (!File.Exists(path)) {
+                        continue;
+                    }
+                    string backup = Path.Combine(
+                        tempDirectory,
+                        (index++).ToString("D8", System.Globalization.CultureInfo.InvariantCulture) + ".bin");
+                    File.Copy(path, backup, overwrite: false);
+                    files.Add((path, backup));
+                }
+            } catch {
+                DeleteDirectory(tempDirectory);
+                throw;
             }
-        } catch (IOException) {
-        } catch (UnauthorizedAccessException) {
+            return new ArchiveFileSnapshot(tempDirectory, files);
+        }
+
+        public void Restore() {
+            foreach ((string originalPath, string backupPath) in this.files) {
+                try {
+                    if (File.Exists(backupPath)) {
+                        string? parent = Path.GetDirectoryName(originalPath);
+                        if (!string.IsNullOrEmpty(parent)) {
+                            Directory.CreateDirectory(parent);
+                        }
+                        File.Copy(backupPath, originalPath, overwrite: true);
+                    }
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+            }
+        }
+
+        public void Dispose() {
+            DeleteDirectory(this.directory);
         }
     }
 

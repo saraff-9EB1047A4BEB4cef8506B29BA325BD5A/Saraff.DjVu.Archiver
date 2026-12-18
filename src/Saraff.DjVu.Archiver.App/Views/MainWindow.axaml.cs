@@ -248,6 +248,7 @@ public partial class MainWindow : Window {
         }
         this._confirmingClose = true;
         try {
+            this.ViewModel.ResumeQueueForClose();
             if (await this.PrepareForArchiveChangeAsync()) {
                 this._allowClose = true;
                 this.Close();
@@ -750,9 +751,7 @@ public partial class MainWindow : Window {
         if (!confirmed) {
             return;
         }
-        foreach (string path in targets) {
-            await this.ViewModel.RemoveAsync(path, keepPages: false);
-        }
+        await this.ViewModel.RemoveManyAsync(targets, keepPages: false);
     }
 
     private async Task OpenFullscreenAsync() {
@@ -2105,7 +2104,8 @@ public partial class MainWindow : Window {
             (query, options, cancellationToken) => this.ViewModel.SearchTextAsync(
                 query,
                 options,
-                cancellationToken)).ShowDialog<TextSearchMatch?>(this);
+                cancellationToken,
+                archivePath)).ShowDialog<TextSearchMatch?>(this);
         if (match == null
             || !string.Equals(this.ViewModel.ArchivePath, archivePath, StringComparison.Ordinal)) {
             return;

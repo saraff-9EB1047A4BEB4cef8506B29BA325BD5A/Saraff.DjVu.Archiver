@@ -107,7 +107,8 @@ public sealed class ArchiveEditSession {
         string? beforePagePath = null,
         string? afterPagePath = null,
         ArchiveCreationOptions? options = null,
-        CancellationToken cancellationToken = default) {
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
 
         lock (this.syncRoot) {
             SessionSnapshot before = this.CaptureSnapshot();
@@ -119,7 +120,9 @@ public sealed class ArchiveEditSession {
                     beforePagePath,
                     afterPagePath,
                     options ?? this.defaultOptions,
-                    cancellationToken);
+                    cancellationToken,
+                    importedPageMap: null,
+                    progress: progress);
             } catch {
                 this.RestoreSnapshot(before);
                 throw;
@@ -227,6 +230,42 @@ public sealed class ArchiveEditSession {
             SessionSnapshot before = this.CaptureSnapshot();
             try {
                 ArchiveEditor.RemoveCore(this.context, path, keepPages);
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
+    }
+
+    /// <summary>
+    /// Removes multiple nodes atomically as one undoable mutation.
+    /// </summary>
+    public void RemoveMany(IReadOnlyList<string> paths, bool keepPages = false) {
+        if (paths == null || paths.Count == 0) {
+            throw new ArgumentException("At least one path is required.", nameof(paths));
+        }
+        lock (this.syncRoot) {
+            var ordered = paths
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(path => path.Count(ch => ch == '/'))
+                .ToList();
+            var effective = new List<string>(ordered.Count);
+            foreach (string path in ordered) {
+                bool covered = effective.Any(parent => path.StartsWith(parent + "/", StringComparison.Ordinal));
+                if (!covered) {
+                    effective.Add(path);
+                }
+            }
+            if (effective.Count == 0) {
+                throw new ArgumentException("At least one path is required.", nameof(paths));
+            }
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                foreach (string path in effective) {
+                    ArchiveEditor.RemoveCore(this.context, path, keepPages);
+                }
             } catch {
                 this.RestoreSnapshot(before);
                 throw;

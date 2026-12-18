@@ -472,7 +472,6 @@ public sealed class JobQueue : IDisposable {
         try {
             var context = new JobContext(job, cancellation.Token, this._uiContext);
             JobResult? result = await job.Work!(context).ConfigureAwait(true);
-            cancellation.Token.ThrowIfCancellationRequested();
             job.Result = result?.Summary ?? Loc.T("JobState.Completed");
             job.OutputPath = result?.OutputPath;
             job.ProgressValue = job.ProgressMaximum;

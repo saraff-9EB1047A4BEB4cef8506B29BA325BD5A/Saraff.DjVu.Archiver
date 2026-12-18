@@ -72,7 +72,8 @@ internal sealed class ArchiveSession {
 
     private async Task<ArchiveEditResult> RunEditAsync(
         Func<ArchiveEditSession, ArchiveCreationOptions, CancellationToken, ArchiveEditResult> operation,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress = null) {
 
         ArchiveInfo info = this.Info
             ?? throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
@@ -144,58 +145,14 @@ internal sealed class ArchiveSession {
             await this.SaveAsync(cancellationToken, progress).ConfigureAwait(false);
             return;
         }
-        bool missingIndirectComponents = false;
-        if (info.IsIndirect) {
-            if (info.IndirectPageIds is not { Count: > 0 }) {
-                missingIndirectComponents = true;
-            } else {
-                string sourceDirectory = Path.GetDirectoryName(info.Path) ?? "";
-                missingIndirectComponents = info.IndirectPageIds.Any(
-                    name => !File.Exists(Path.Combine(sourceDirectory, name)));
-            }
-        }
-        if (this.HasUnsavedChanges || missingIndirectComponents) {
-            await Task.Run(() => {
-                cancellationToken.ThrowIfCancellationRequested();
-                ArchiveEditSession session = this.GetEditSession(cancellationToken);
-                session.SaveCopyTo(
-                    fullTarget,
-                    CreateOptions(this.CreationSettings, cancellationToken, allowOverwrite: true),
-                    cancellationToken,
-                    progress);
-            }, cancellationToken).ConfigureAwait(false);
-            this.Load(fullTarget);
-            return;
-        }
         await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
-            string? directory = Path.GetDirectoryName(fullTarget);
-            if (!string.IsNullOrEmpty(directory)) {
-                Directory.CreateDirectory(directory);
-            }
-            string? sourceDirectory = Path.GetDirectoryName(info.Path) ?? "";
-            bool sameDirectory = string.Equals(
-                Path.GetFullPath(sourceDirectory),
-                Path.GetFullPath(directory ?? ""),
-                comparison);
-            if (info.IsIndirect && !sameDirectory && info.IndirectPageIds is { Count: > 0 }) {
-                foreach (string name in info.IndirectPageIds) {
-                    string source = Path.Combine(sourceDirectory, name);
-                    string destination = Path.Combine(directory ?? "", name);
-                    if (!File.Exists(source)) {
-                        continue;
-                    }
-                    if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(destination), comparison)) {
-                        continue;
-                    }
-                    string? destinationDirectory = Path.GetDirectoryName(destination);
-                    if (!string.IsNullOrEmpty(destinationDirectory)) {
-                        Directory.CreateDirectory(destinationDirectory);
-                    }
-                    File.Copy(source, destination, overwrite: true);
-                }
-            }
-            File.Copy(info.Path, fullTarget, overwrite: true);
+            ArchiveEditSession session = this.GetEditSession(cancellationToken);
+            session.SaveCopyTo(
+                fullTarget,
+                CreateOptions(this.CreationSettings, cancellationToken, allowOverwrite: true),
+                cancellationToken,
+                progress);
         }, cancellationToken).ConfigureAwait(false);
         this.Load(fullTarget);
     }
@@ -380,6 +337,11 @@ internal sealed class ArchiveSession {
         return await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
             string fullOutput = Path.GetFullPath(outputPath);
+            if (DocumentAccess.GetProtectedPaths(archivePath)
+                .Any(path => ArchivePathSanitizer.AreSamePath(fullOutput, path))) {
+                throw new InvalidOperationException(
+                    "The text export path matches the source archive or one of its components: " + fullOutput);
+            }
             string? directory = Path.GetDirectoryName(fullOutput);
             if (!string.IsNullOrEmpty(directory)) {
                 Directory.CreateDirectory(directory);
@@ -546,9 +508,10 @@ internal sealed class ArchiveSession {
                 sources,
                 folderPath,
                 options: options,
-                cancellationToken: token);
+                cancellationToken: token,
+                progress: progress);
             return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
-        }, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, progress).ConfigureAwait(false);
     }
 
     public async Task CreateFolderAsync(string folderPath, CancellationToken cancellationToken = default) {
@@ -600,6 +563,17 @@ internal sealed class ArchiveSession {
 
         await this.RunEditAsync((session, options, token) => {
             session.Remove(path, keepPages);
+            return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RemoveManyAsync(
+        IReadOnlyList<string> paths,
+        bool keepPages,
+        CancellationToken cancellationToken = default) {
+
+        await this.RunEditAsync((session, options, token) => {
+            session.RemoveMany(paths, keepPages);
             return new ArchiveEditResult(session.ArchivePath, session.Info.PageCount, Array.Empty<string>());
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -661,11 +635,22 @@ internal sealed class ArchiveSession {
                 ResolveConflict = resolver,
             };
             ExtractionPlan plan = ExtractionPlanner.Create(request);
+            IReadOnlyList<string> protectedPaths = DocumentAccess.GetProtectedPaths(info.Path);
+            foreach (ExtractionItem item in plan.Items) {
+                if (protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(item.FullOutputPath, path))) {
+                    throw new InvalidOperationException(
+                        "The extraction output path matches the source archive or one of its components: "
+                        + item.FullOutputPath);
+                }
+            }
             plan = ExtractionConflictResolver.ResolveExistingFiles(
                 plan,
                 overwrite,
                 request.ResolveConflict,
                 cancellationToken);
+            StringComparer pathComparer = OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
             string[] preexisting = plan.Items
                 .Select(item => item.FullOutputPath)
                 .Where(File.Exists)
@@ -681,8 +666,8 @@ internal sealed class ArchiveSession {
                 return result.FileCount;
             } catch {
                 foreach (ExtractionItem item in plan.Items) {
-                    if (!ArchivePathSanitizer.AreSamePath(item.FullOutputPath, info.Path)
-                        && !preexisting.Contains(item.FullOutputPath, StringComparer.OrdinalIgnoreCase)
+                    if (!protectedPaths.Any(path => ArchivePathSanitizer.AreSamePath(item.FullOutputPath, path))
+                        && !preexisting.Contains(item.FullOutputPath, pathComparer)
                         && File.Exists(item.FullOutputPath)) {
                         try {
                             File.Delete(item.FullOutputPath);
