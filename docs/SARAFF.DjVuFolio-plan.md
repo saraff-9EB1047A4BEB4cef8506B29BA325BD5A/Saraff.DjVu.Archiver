@@ -241,7 +241,7 @@ Saraff.DjVu.Archiver.Ocr
 - `Saraff.DjVu.Archiver.Pdf.dll`
 - `Saraff.DjVu.Archiver.Ocr.dll`
 
-`Saraff.DjVu` (`0.2.0`) и `Saraff.DjVu.Tiff` (`0.3.0`) подключаются
+`Saraff.DjVu` (`0.3.0`) и `Saraff.DjVu.Tiff` (`0.3.0`) подключаются
 NuGet-пакетами (исходный код — в репозитории `Saraff.DjVu.NET`).
 
 ## 5. Функциональность

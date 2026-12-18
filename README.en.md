@@ -51,7 +51,7 @@ docs/
 - for scanning: TWAIN DSM and a scanner driver; the TWAIN Aux host is
   shipped for `net10`/`net8`/`net48` in `x64` and `x86` variants.
 
-The `Saraff.DjVu` (`0.2.0`) and `Saraff.DjVu.Tiff` (`0.3.0`) libraries are
+The `Saraff.DjVu` (`0.3.0`) and `Saraff.DjVu.Tiff` (`0.3.0`) libraries are
 referenced as NuGet packages; source code lives in the `Saraff.DjVu.NET` repository.
 
 ## Build and tests
