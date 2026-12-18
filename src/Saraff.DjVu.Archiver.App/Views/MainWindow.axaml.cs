@@ -453,14 +453,30 @@ public partial class MainWindow : Window {
     }
 
     private void SetCustomPreviewZoom(int percent) {
-        ComboBoxItem item = this._customPreviewZoomItem ??= new ComboBoxItem();
-        if (!this.PreviewZoom.Items.Contains(item)) {
-            this.PreviewZoom.Items.Add(item);
+        string tag = percent.ToString(CultureInfo.InvariantCulture);
+        ComboBoxItem? preset = null;
+        foreach (object? entry in this.PreviewZoom.Items) {
+            if (entry is ComboBoxItem candidate
+                && !ReferenceEquals(candidate, this._customPreviewZoomItem)
+                && string.Equals(candidate.Tag as string, tag, StringComparison.Ordinal)) {
+                preset = candidate;
+                break;
+            }
         }
-        item.Tag = percent.ToString(CultureInfo.InvariantCulture);
-        item.Content = percent.ToString(CultureInfo.InvariantCulture) + "%";
+
         this._updatingPreviewZoom = true;
         try {
+            this.RemoveCustomPreviewZoomItemCore();
+            if (preset != null) {
+                this.PreviewZoom.SelectedItem = preset;
+                return;
+            }
+            var item = new ComboBoxItem {
+                Tag = tag,
+                Content = tag + "%"
+            };
+            this._customPreviewZoomItem = item;
+            this.PreviewZoom.Items.Add(item);
             this.PreviewZoom.SelectedItem = item;
         } finally {
             this._updatingPreviewZoom = false;
@@ -468,16 +484,23 @@ public partial class MainWindow : Window {
     }
 
     private void RemoveCustomPreviewZoomItem() {
+        if (this._customPreviewZoomItem == null) {
+            return;
+        }
+        this._updatingPreviewZoom = true;
+        try {
+            this.RemoveCustomPreviewZoomItemCore();
+        } finally {
+            this._updatingPreviewZoom = false;
+        }
+    }
+
+    private void RemoveCustomPreviewZoomItemCore() {
         if (this._customPreviewZoomItem is not { } item) {
             return;
         }
         this._customPreviewZoomItem = null;
-        this._updatingPreviewZoom = true;
-        try {
-            this.PreviewZoom.Items.Remove(item);
-        } finally {
-            this._updatingPreviewZoom = false;
-        }
+        this.PreviewZoom.Items.Remove(item);
     }
 
     private async void PreviewScroll_DoubleTapped(object? sender, TappedEventArgs e) {
