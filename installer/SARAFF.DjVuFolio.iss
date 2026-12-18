@@ -5,7 +5,7 @@
 
 #define AppName "SARAFF DjVuFolio"
 #ifndef AppVersion
-  #define AppVersion "1.6.0"
+  #define AppVersion "1.7.0"
 #endif
 #define SourceRoot "..\artifacts\win-x64"
 
