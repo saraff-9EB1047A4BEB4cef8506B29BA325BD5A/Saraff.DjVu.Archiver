@@ -432,6 +432,60 @@ public sealed class Stage5UiInfrastructureTests {
         }
     }
 
+    [Fact]
+    public async Task JobQueue_StopsIndeterminateProgressOnTerminalStates() {
+        SynchronizationContext? previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try {
+            using var queue = new JobQueue();
+
+            JobItem noProgress = queue.Enqueue("NoProgress", "Other",
+                context => Task.FromResult<JobResult?>(new JobResult("done")));
+            await noProgress.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(JobState.Completed, noProgress.State);
+            Assert.False(noProgress.IsProgressIndeterminate);
+            Assert.Equal(noProgress.ProgressMaximum, noProgress.ProgressValue);
+
+            JobItem indeterminate = queue.Enqueue("Indeterminate", "Other", async context => {
+                IProgress<ArchiveProgress> progress = context.CreateProgress("Encoding");
+                await Task.Run(() => progress.Report(new ArchiveProgress("encode", 0, 0, "preparing"))).ConfigureAwait(false);
+                await Task.Delay(50).ConfigureAwait(false);
+                return new JobResult("done");
+            });
+            await indeterminate.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(JobState.Completed, indeterminate.State);
+            Assert.False(indeterminate.IsProgressIndeterminate);
+            Assert.Equal(indeterminate.ProgressMaximum, indeterminate.ProgressValue);
+
+            JobItem failed = queue.Enqueue("Failed", "Other", async context => {
+                await Task.Delay(20).ConfigureAwait(false);
+                throw new InvalidOperationException("boom");
+            });
+            await failed.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(JobState.Failed, failed.State);
+            Assert.False(failed.IsProgressIndeterminate);
+
+            JobItem canceled = queue.Enqueue("Canceled", "Other", async context => {
+                await Task.Delay(TimeSpan.FromSeconds(10), context.CancellationToken).ConfigureAwait(false);
+                return new JobResult("never");
+            });
+            await Task.Delay(100);
+            queue.CancelJob(canceled);
+            await canceled.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(JobState.Canceled, canceled.State);
+            Assert.False(canceled.IsProgressIndeterminate);
+
+            queue.PauseAll();
+            JobItem queuedCanceled = queue.Enqueue("QueuedCanceled", "Other",
+                context => Task.FromResult<JobResult?>(new JobResult("never")));
+            queue.CancelJob(queuedCanceled);
+            Assert.Equal(JobState.Canceled, queuedCanceled.State);
+            Assert.False(queuedCanceled.IsProgressIndeterminate);
+        } finally {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
     private static void WritePng(string path, string text) {
         using var bitmap = new SKBitmap(64, 48);
         using var canvas = new SKCanvas(bitmap);

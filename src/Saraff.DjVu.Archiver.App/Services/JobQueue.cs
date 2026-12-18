@@ -334,6 +334,8 @@ public sealed class JobQueue : IDisposable {
         if (job.State == JobState.Queued) {
             job.State = JobState.Canceled;
             job.Result = Loc.T("JobState.Canceled");
+            job.IsProgressIndeterminate = false;
+            job.ProgressText = Loc.T("JobState.Canceled");
             this.AddLog(job, Loc.T("JobLog.Canceled"), "Warning");
             job.CompletionSource.TrySetResult(null);
             this.QueueStateChanged?.Invoke();
@@ -474,6 +476,7 @@ public sealed class JobQueue : IDisposable {
             JobResult? result = await job.Work!(context).ConfigureAwait(true);
             job.Result = result?.Summary ?? Loc.T("JobState.Completed");
             job.OutputPath = result?.OutputPath;
+            job.IsProgressIndeterminate = false;
             job.ProgressValue = job.ProgressMaximum;
             job.ProgressText = Loc.T("JobState.Completed");
             job.State = JobState.Completed;
@@ -482,12 +485,14 @@ public sealed class JobQueue : IDisposable {
         } catch (OperationCanceledException) {
             job.State = JobState.Canceled;
             job.Result = Loc.T("JobState.Canceled");
+            job.IsProgressIndeterminate = false;
             job.ProgressText = Loc.T("JobState.Canceled");
             this.AddLog(job, Loc.T("JobLog.Canceled"), "Warning");
             job.CompletionSource.TrySetResult(null);
         } catch (Exception exception) {
             job.Error = exception.Message;
             job.Result = Loc.F("JobLog.Failed", exception.Message);
+            job.IsProgressIndeterminate = false;
             job.ProgressText = Loc.T("JobState.Failed");
             job.State = JobState.Failed;
             this.AddLog(job, Loc.F("JobLog.Failed", exception.Message), "Error");
