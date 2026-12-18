@@ -307,7 +307,9 @@ public static class DocumentAccess {
                 }
             }
         }
-        return DjVuDocument.Open(readPath);
+        return DjVuDocument.Open(
+            new MemoryStream(File.ReadAllBytes(readPath), writable: false),
+            new DjVuReaderOptions());
     }
 
     /// <summary>

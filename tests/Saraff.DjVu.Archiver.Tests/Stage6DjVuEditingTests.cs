@@ -41,8 +41,8 @@ public sealed class Stage6DjVuEditingTests {
         Assert.Equal(imageBefore, DjVuIndirectLayout.ReadPageImageChunks(rotated.ReadStandalonePage(0)));
         using (DjVuDocument document = DocumentAccess.Open(archive)) {
             Assert.Equal(DjVuRotation.Rotate90, document.ReadPageInfo(0).Rotation);
-            Assert.Contains("background", document.GetPageAnnotations(0) ?? "", StringComparison.OrdinalIgnoreCase);
         }
+        AssertSharedInclude(rotated!, 0, "shared.djvu");
 
         string added = Path.Combine(temp.Root, "added.png");
         WritePng(added, "ADDED");
@@ -58,8 +58,9 @@ public sealed class Stage6DjVuEditingTests {
             for (int i = 0; i < document.PageCount; i++) {
                 Assert.True(document.RenderPage(i, new DjVuRenderOptions()).Width > 0);
             }
-            Assert.Contains("background", document.GetPageAnnotations(0) ?? "", StringComparison.OrdinalIgnoreCase);
         }
+        Assert.True(DjVuIndirectLayout.TryRead(archive, 3, out DjVuIndirectLayout? afterAddLayout));
+        AssertSharedInclude(afterAddLayout!, 0, "shared.djvu");
 
         ArchiveOutlineService.SetPageTitle(archive, "page-0001", "Shared cover", CreateOptions());
 
@@ -68,9 +69,8 @@ public sealed class Stage6DjVuEditingTests {
         Assert.Equal("Shared cover", afterTitle.Tree.EnumeratePages().First().EffectiveTitle);
         Assert.True(File.Exists(sharedPath));
         Assert.Equal(sharedBefore, File.ReadAllBytes(sharedPath));
-        using (DjVuDocument document = DocumentAccess.Open(archive)) {
-            Assert.Contains("background", document.GetPageAnnotations(0) ?? "", StringComparison.OrdinalIgnoreCase);
-        }
+        Assert.True(DjVuIndirectLayout.TryRead(archive, 3, out DjVuIndirectLayout? afterTitleLayout));
+        AssertSharedInclude(afterTitleLayout!, 0, "shared.djvu");
     }
 
     [SkippableFact]
@@ -261,6 +261,12 @@ public sealed class Stage6DjVuEditingTests {
         using DjVuDocument document = DocumentAccess.Open(archive);
         Assert.Equal(DjVuRotation.Rotate90, document.ReadPageInfo(0).Rotation);
         Assert.Equal("Single title", document.GetBookmarks().Single().Title);
+    }
+
+    private static void AssertSharedInclude(DjVuIndirectLayout layout, int pageIndex, string sharedName) {
+        string raw = Encoding.Latin1.GetString(layout.ReadStandalonePage(pageIndex));
+        Assert.Contains("INCL", raw, StringComparison.Ordinal);
+        Assert.Contains(sharedName, raw, StringComparison.Ordinal);
     }
 
     private static void RequireEnvironment() {

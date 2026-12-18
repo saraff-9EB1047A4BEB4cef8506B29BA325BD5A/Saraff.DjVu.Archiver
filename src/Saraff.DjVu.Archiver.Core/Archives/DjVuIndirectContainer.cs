@@ -1083,7 +1083,7 @@ internal static class DjVuIndirectUpdater {
                 AttributesToSkip = FileAttributes.ReparsePoint,
             };
             foreach (string candidate in Directory.EnumerateFiles(directory, "*", options)) {
-                if (!skip.Contains(candidate)) {
+                if (!skip.Contains(candidate) && IsRegularCandidateFile(candidate)) {
                     candidates.Add(candidate);
                 }
             }
@@ -1092,7 +1092,21 @@ internal static class DjVuIndirectUpdater {
         }
     }
 
+    private static bool IsRegularCandidateFile(string path) {
+        try {
+            var info = new FileInfo(path);
+            return info.Exists && info.Length >= 16;
+        } catch (IOException) {
+            return false;
+        } catch (UnauthorizedAccessException) {
+            return false;
+        }
+    }
+
     private static bool LooksLikeIndirectDocument(string path) {
+        if (!IsRegularCandidateFile(path)) {
+            return false;
+        }
         try {
             using var stream = new FileStream(
                 path,
