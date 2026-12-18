@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -118,6 +119,28 @@ public partial class CreateArchiveWindow : Window {
         this.UpdateImportModeUi();
         this.UpdateSourceState();
         this.UpdateProfileDescription();
+    }
+
+    protected override void OnOpened(EventArgs e) {
+        var screen = this.Screens.ScreenFromWindow(this.Owner as Window ?? this) ?? this.Screens.Primary;
+        if (screen != null && screen.WorkingArea.Width > 0 && screen.WorkingArea.Height > 0) {
+            var area = screen.WorkingArea;
+            double scale = screen.Scaling;
+            // WorkingArea includes the frame; Width and Height describe only the client area.
+            double borderWidth = Math.Max(0, (this.FrameSize?.Width ?? this.ClientSize.Width) - this.ClientSize.Width);
+            double borderHeight = Math.Max(0, (this.FrameSize?.Height ?? this.ClientSize.Height) - this.ClientSize.Height);
+            this.Width = Math.Min(this.Width, Math.Max(1, Math.Floor(area.Width / scale - borderWidth)));
+            this.Height = Math.Min(this.Height, Math.Max(1, Math.Floor(area.Height / scale - borderHeight)));
+            this.MinWidth = Math.Min(420, this.Width);
+            this.MinHeight = Math.Min(240, this.Height);
+
+            int rightmost = area.Right - (int)Math.Ceiling((this.Width + borderWidth) * scale);
+            int bottommost = area.Bottom - (int)Math.Ceiling((this.Height + borderHeight) * scale);
+            this.Position = new PixelPoint(
+                Math.Max(area.X, Math.Min(this.Position.X, rightmost)),
+                Math.Max(area.Y, Math.Min(this.Position.Y, bottommost)));
+        }
+        base.OnOpened(e);
     }
 
     private async void AddFiles_Click(object? sender, RoutedEventArgs e) {
@@ -366,6 +389,7 @@ public partial class CreateArchiveWindow : Window {
         if (this.AutoDpi.IsChecked != true
             && (!int.TryParse(this.DpiBox.Text, out dpi) || dpi < 1 || dpi > 1200)) {
             this.ValidationText.Text = Loc.T("Create.Validation.Dpi");
+            this.AdvancedOptions.IsExpanded = true;
             this.DpiBox.Focus();
             return;
         }

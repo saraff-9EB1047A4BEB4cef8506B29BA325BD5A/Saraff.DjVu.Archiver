@@ -100,6 +100,8 @@ public sealed partial class JobItem : ObservableObject {
 
     public bool HasOutput => !string.IsNullOrWhiteSpace(this.OutputPath);
 
+    public bool IsPaused => this.State == JobState.Paused;
+
     public string PauseLabel => this.State == JobState.Paused
         ? Loc.T("Jobs.Resume")
         : Loc.T("Jobs.Pause");
@@ -120,6 +122,7 @@ public sealed partial class JobItem : ObservableObject {
         this.OnPropertyChanged(nameof(this.CanPause));
         this.OnPropertyChanged(nameof(this.CanCancel));
         this.OnPropertyChanged(nameof(this.CanRetry));
+        this.OnPropertyChanged(nameof(this.IsPaused));
         this.OnPropertyChanged(nameof(this.PauseLabel));
     }
 

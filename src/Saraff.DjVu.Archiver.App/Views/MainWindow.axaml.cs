@@ -102,6 +102,9 @@ public partial class MainWindow : Window {
             }
             if (e.PropertyName is nameof(MainWindowViewModel.SelectedPage) or nameof(MainWindowViewModel.PageCount)) {
                 this.UpdatePageNumber();
+                this.UpdateAdjacentPageButtons();
+            } else if (e.PropertyName is nameof(MainWindowViewModel.HasArchive) or nameof(MainWindowViewModel.IsBusy)) {
+                this.UpdateAdjacentPageButtons();
             }
             if (e.PropertyName == nameof(MainWindowViewModel.TargetFolderPath)) {
                 this.UpdateDestination();
@@ -118,6 +121,7 @@ public partial class MainWindow : Window {
         this.UpdateRecentArchives();
         this.UpdateDestination();
         this.UpdatePageNumber();
+        this.UpdateAdjacentPageButtons();
         this.UpdateWindowTitle();
         this.Workspace.SizeChanged += (_, e) => {
             if (e.WidthChanged) {
@@ -829,6 +833,18 @@ public partial class MainWindow : Window {
     }
 
     private void GoToPage_Click(object? sender, RoutedEventArgs e) => this.GoToPage();
+
+    private void PreviousPage_Click(object? sender, RoutedEventArgs e) => this.SelectAdjacentPage(-1);
+
+    private void NextPage_Click(object? sender, RoutedEventArgs e) => this.SelectAdjacentPage(1);
+
+    private void UpdateAdjacentPageButtons() {
+        int index = this.ViewModel.SelectedPage?.PageIndex ?? -1;
+        int count = this.ViewModel.PageCount;
+        bool canNavigate = this.ViewModel.HasArchive && !this.ViewModel.IsBusy && index >= 0 && index < count;
+        this.PreviousPageButton.IsEnabled = canNavigate && index > 0;
+        this.NextPageButton.IsEnabled = canNavigate && index < count - 1;
+    }
 
     private void PageNumber_KeyDown(object? sender, KeyEventArgs e) {
         if (e.Key == Key.Enter) {

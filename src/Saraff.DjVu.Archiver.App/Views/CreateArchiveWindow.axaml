@@ -4,7 +4,7 @@
         Title="{DynamicResource Loc_Create_Title}"
         Width="680"
         Height="620"
-        CanResize="False"
+        CanResize="True"
         WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="*,Auto" Margin="16">
     <ScrollViewer Grid.Row="0">
@@ -37,7 +37,7 @@
 
         <StackPanel Spacing="6">
           <TextBlock Text="{DynamicResource Loc_Create_ProfileHeader}" FontWeight="SemiBold" />
-          <ComboBox x:Name="ProfileBox" Width="320" HorizontalAlignment="Left"
+          <ComboBox x:Name="ProfileBox" MaxWidth="320" HorizontalAlignment="Stretch"
                     AutomationProperties.Name="{DynamicResource Loc_Create_ProfileAutomation}" SelectionChanged="Profile_Changed">
             <ComboBox.ItemTemplate>
               <DataTemplate>
@@ -55,42 +55,47 @@
             <Button x:Name="BrowseOutputButton" Grid.Column="1" Content="{DynamicResource Loc_Common_Browse}" Click="BrowseOutput_Click" />
           </Grid>
           <CheckBox x:Name="Overwrite" Content="{DynamicResource Loc_Create_Overwrite}" />
+          <TextBlock Text="{DynamicResource Loc_Create_SingleResult}" IsVisible="{Binding !#FolderOptions.IsVisible}"
+                     FontSize="12" TextWrapping="Wrap" />
         </StackPanel>
 
-        <StackPanel Spacing="6">
-          <TextBlock Text="{DynamicResource Loc_Create_Advanced}" FontWeight="SemiBold" />
-          <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="10" MinHeight="32">
-            <TextBlock Text="DPI" VerticalAlignment="Center" />
-            <CheckBox x:Name="AutoDpi" Grid.Column="1" Content="{DynamicResource Loc_Create_AutoDpi}" AutomationProperties.Name="{DynamicResource Loc_Create_AutoDpiAutomation}" />
-            <TextBox x:Name="DpiBox" Grid.Column="2" Width="105" Watermark="{DynamicResource Loc_Create_DpiWatermark}"
-                     AutomationProperties.Name="{DynamicResource Loc_Create_DpiAutomation}" IsVisible="{Binding !#AutoDpi.IsChecked}" />
+        <StackPanel x:Name="FolderOptions" IsVisible="False" Spacing="4">
+          <TextBlock Text="{DynamicResource Loc_Create_FolderImport}" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+            <TextBlock Text="{DynamicResource Loc_Create_Mode}" VerticalAlignment="Center" />
+            <ComboBox x:Name="ImportModeBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="{DynamicResource Loc_Create_ModeAutomation}"
+                      SelectionChanged="ImportMode_Changed">
+              <ComboBoxItem Content="{DynamicResource Loc_Create_ModeOne}" Tag="OneDocument" />
+              <ComboBoxItem Content="{DynamicResource Loc_Create_ModePerFile}" Tag="PerFile" />
+              <ComboBoxItem Content="{DynamicResource Loc_Create_ModeMirror}" Tag="Mirror" />
+              <ComboBoxItem Content="{DynamicResource Loc_Create_ModePerFolder}" Tag="PerFolder" />
+            </ComboBox>
           </Grid>
-          <StackPanel x:Name="PdfOptionsPanel" Spacing="4">
-            <TextBlock Text="{DynamicResource Loc_Create_PdfOptionsHeader}" FontWeight="SemiBold" />
-            <CheckBox x:Name="ImportPdfMetadataBox" Content="{DynamicResource Loc_Create_PdfMetadata}" />
-            <CheckBox x:Name="OcrOnImportBox" Content="{DynamicResource Loc_Create_PdfOcr}" />
-          </StackPanel>
-          <StackPanel x:Name="FolderOptions" IsVisible="False" Spacing="4">
-            <TextBlock Text="{DynamicResource Loc_Create_FolderImport}" FontWeight="SemiBold" />
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-              <TextBlock Text="{DynamicResource Loc_Create_Mode}" VerticalAlignment="Center" />
-              <ComboBox x:Name="ImportModeBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                        AutomationProperties.Name="{DynamicResource Loc_Create_ModeAutomation}"
-                        SelectionChanged="ImportMode_Changed">
-                <ComboBoxItem Content="{DynamicResource Loc_Create_ModeOne}" Tag="OneDocument" />
-                <ComboBoxItem Content="{DynamicResource Loc_Create_ModePerFile}" Tag="PerFile" />
-                <ComboBoxItem Content="{DynamicResource Loc_Create_ModeMirror}" Tag="Mirror" />
-                <ComboBoxItem Content="{DynamicResource Loc_Create_ModePerFolder}" Tag="PerFolder" />
-              </ComboBox>
+          <TextBlock x:Name="ImportModeDescription" FontSize="12" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <Expander x:Name="AdvancedOptions" Header="{DynamicResource Loc_Create_Advanced}" IsExpanded="False"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="10" MinHeight="32">
+              <TextBlock Text="DPI" VerticalAlignment="Center" />
+              <CheckBox x:Name="AutoDpi" Grid.Column="1" Content="{DynamicResource Loc_Create_AutoDpi}" AutomationProperties.Name="{DynamicResource Loc_Create_AutoDpiAutomation}" />
+              <TextBox x:Name="DpiBox" Grid.Column="2" Width="105" Watermark="{DynamicResource Loc_Create_DpiWatermark}"
+                       AutomationProperties.Name="{DynamicResource Loc_Create_DpiAutomation}" IsVisible="{Binding !#AutoDpi.IsChecked}" />
             </Grid>
-            <TextBlock x:Name="ImportModeDescription" FontSize="12" TextWrapping="Wrap" />
-            <WrapPanel>
+            <StackPanel x:Name="PdfOptionsPanel" Spacing="4">
+              <TextBlock Text="{DynamicResource Loc_Create_PdfOptionsHeader}" FontWeight="SemiBold" />
+              <CheckBox x:Name="ImportPdfMetadataBox" Content="{DynamicResource Loc_Create_PdfMetadata}" />
+              <CheckBox x:Name="OcrOnImportBox" Content="{DynamicResource Loc_Create_PdfOcr}" />
+            </StackPanel>
+            <WrapPanel IsVisible="{Binding #FolderOptions.IsVisible}">
               <CheckBox x:Name="IncludeRootFolder" Content="{DynamicResource Loc_Create_IncludeRoot}" Margin="0,0,14,0" />
               <CheckBox x:Name="Recursive" Content="{DynamicResource Loc_Create_Recursive}" Margin="0,0,14,0" />
               <CheckBox x:Name="PreserveHierarchy" Content="{DynamicResource Loc_Create_PreserveHierarchy}" />
             </WrapPanel>
           </StackPanel>
-        </StackPanel>
+        </Expander>
       </StackPanel>
     </ScrollViewer>
 
