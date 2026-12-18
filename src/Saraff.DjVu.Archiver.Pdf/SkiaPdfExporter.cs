@@ -72,6 +72,7 @@ public static class SkiaPdfExporter {
         IReadOnlyList<int> pageIndexes = ResolvePages(
             archive.Tree,
             options.NodePath,
+            options.NodePaths,
             options.PageIndices);
         if (pageIndexes.Count == 0) {
             throw new InvalidOperationException("Не выбрано ни одной страницы для экспорта в PDF.");
@@ -564,6 +565,7 @@ public static class SkiaPdfExporter {
     private static IReadOnlyList<int> ResolvePages(
         ArchiveTree tree,
         string? nodePath,
+        IReadOnlyList<string>? nodePaths,
         IReadOnlyList<int>? pageIndices) {
 
         tree.RefreshPageIndices();
@@ -576,16 +578,21 @@ public static class SkiaPdfExporter {
             }
             return pageIndices.Distinct().OrderBy(index => index).ToArray();
         }
+        if (nodePaths is { Count: > 0 }) {
+            return ArchivePageResolver.ResolvePages(
+                    tree,
+                    nodePaths,
+                    path => new InvalidOperationException("Узел архива не найден: " + path))
+                .Select(page => page.PageIndex)
+                .ToArray();
+        }
         if (!string.IsNullOrWhiteSpace(nodePath)) {
-            ArchiveNode? node = tree.FindNode(nodePath!);
-            if (node == null) {
-                throw new InvalidOperationException("Узел архива не найден: " + nodePath);
-            }
-            return node switch {
-                ArchivePage page => new[] { page.PageIndex },
-                ArchiveFolder folder => tree.EnumeratePages(folder).Select(page => page.PageIndex).ToArray(),
-                _ => Array.Empty<int>(),
-            };
+            return ArchivePageResolver.ResolvePages(
+                    tree,
+                    new[] { nodePath! },
+                    path => new InvalidOperationException("Узел архива не найден: " + path))
+                .Select(page => page.PageIndex)
+                .ToArray();
         }
         return tree.EnumeratePages().Select(page => page.PageIndex).ToArray();
     }

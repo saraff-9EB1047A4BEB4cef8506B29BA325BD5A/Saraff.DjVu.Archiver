@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Exporting;
@@ -46,6 +47,26 @@ public sealed class MultiPageTiffExportTests {
             new DjVuEncodeOptions { Lossless = true });
         using DjVuDocument document = DjVuDocument.Open(new MemoryStream(djvu));
         Assert.Equal(2, document.PageCount);
+    }
+
+    [SkippableFact]
+    public void Tiff_Export_SelectedNodePaths_WritesMatchingPages() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string archive = CreateArchive(temp, 4);
+        ArchivePage[] pages = ArchiveInspector.Read(archive).Tree.EnumeratePages().ToArray();
+        string exported = Path.Combine(temp.Root, "selected.tif");
+
+        int count;
+        using (FileStream stream = File.Create(exported)) {
+            count = MultiPageTiffExporter.Export(
+                archive,
+                stream,
+                nodePaths: new[] { pages[0].Path, pages[2].Path });
+        }
+
+        Assert.Equal(2, count);
+        Assert.Equal(2, ReadTiffPages(exported).Count);
     }
 
     [SkippableFact]

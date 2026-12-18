@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Archiver.Paths;
 
 namespace Saraff.DjVu.Archiver.Tests;
 
@@ -119,6 +120,112 @@ public sealed class ExtractionPlannerTests {
 
         string expected = Path.GetFullPath(Path.Combine(temp.Root, "2024", "empty"));
         Assert.Contains(expected, plan.Directories, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Create_SelectsMultipleNodePathsWithoutDuplicates() {
+        using var temp = new TempDirectory();
+        var request = new ExtractionRequest {
+            Tree = CreateTree(),
+            DestinationRoot = temp.Root,
+            NodePaths = new[] { "2024", "cover.tif", "2024/01/page-001.tif" },
+        };
+
+        ExtractionPlan plan = ExtractionPlanner.Create(request);
+
+        Assert.Equal(
+            new[] { "page-001.tif", "cover.tif" },
+            plan.Items.Select(item => item.Page.Name));
+    }
+
+    [Fact]
+    public void Create_AddsEmptyFolderForSelectedEmptyFolder() {
+        using var temp = new TempDirectory();
+        ArchiveTree tree = CreateTree();
+        tree.FindFolder("2024")!.AddFolder("empty");
+        var request = new ExtractionRequest {
+            Tree = tree,
+            DestinationRoot = temp.Root,
+            NodePaths = new[] { "2024/empty", "cover.tif" },
+            RestoreOriginalPaths = true,
+        };
+
+        ExtractionPlan plan = ExtractionPlanner.Create(request);
+
+        Assert.Equal("cover.tif", Assert.Single(plan.Items).Page.Name);
+        string expected = Path.GetFullPath(Path.Combine(temp.Root, "2024", "empty"));
+        Assert.Contains(expected, plan.Directories, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Create_RenamesNestedEmptyFoldersUnderRenamedFolder() {
+        using var temp = new TempDirectory();
+        var tree = new ArchiveTree();
+        ArchivePage page = tree.Root.AddPage("scan.tif", "scan.tif");
+        page.PageIndex = 0;
+        ArchiveFolder folder = tree.Root.AddFolder("scan.png");
+        folder.AddFolder("sub");
+        var request = new ExtractionRequest {
+            Tree = tree,
+            DestinationRoot = temp.Root,
+            NodePaths = new[] { "scan.png", "scan.tif" },
+            RestoreOriginalPaths = true,
+            OutputExtension = ".png",
+        };
+
+        ExtractionPlan plan = ExtractionPlanner.Create(request);
+
+        ExtractionItem item = Assert.Single(plan.Items);
+        Assert.Equal("scan.png", item.RelativeOutputPath);
+        string renamed = Path.GetFullPath(Path.Combine(temp.Root, "scan (2).png"));
+        string nested = Path.GetFullPath(Path.Combine(temp.Root, "scan (2).png", "sub"));
+        Assert.Equal(new[] { renamed, nested }, plan.Directories);
+        Assert.DoesNotContain(
+            Path.GetFullPath(Path.Combine(temp.Root, "scan.png", "sub")),
+            plan.Directories,
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Create_EmptyNodePathsFallsBackToNodePath() {
+        using var temp = new TempDirectory();
+        var request = new ExtractionRequest {
+            Tree = CreateTree(),
+            DestinationRoot = temp.Root,
+            NodePath = "cover.tif",
+            NodePaths = Array.Empty<string>(),
+        };
+
+        ExtractionPlan plan = ExtractionPlanner.Create(request);
+
+        Assert.Equal("cover.tif", Assert.Single(plan.Items).Page.Name);
+    }
+
+    [Fact]
+    public void Create_RenamesEmptyFolderCollidingWithOutputFile() {
+        using var temp = new TempDirectory();
+        var tree = new ArchiveTree();
+        ArchivePage page = tree.Root.AddPage("scan.tif", "scan.tif");
+        page.PageIndex = 0;
+        tree.Root.AddFolder("scan.png");
+        var request = new ExtractionRequest {
+            Tree = tree,
+            DestinationRoot = temp.Root,
+            NodePaths = new[] { "scan.png", "scan.tif" },
+            RestoreOriginalPaths = true,
+            OutputExtension = ".png",
+        };
+
+        ExtractionPlan plan = ExtractionPlanner.Create(request);
+
+        ExtractionItem item = Assert.Single(plan.Items);
+        Assert.Equal("scan.png", item.RelativeOutputPath);
+        string directory = Assert.Single(plan.Directories);
+        Assert.False(ArchivePathSanitizer.AreSamePath(directory, item.FullOutputPath));
+        Assert.Equal(
+            Path.GetFullPath(Path.Combine(temp.Root, "scan (2).png")),
+            directory);
+        Assert.NotEmpty(plan.Warnings);
     }
 
     [Fact]

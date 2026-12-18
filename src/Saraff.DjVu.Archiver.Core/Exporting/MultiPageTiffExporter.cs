@@ -18,7 +18,8 @@ public static class MultiPageTiffExporter {
         IReadOnlyList<int>? pageIndices = null,
         DjVuToTiffOptions? options = null,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        IReadOnlyList<string>? nodePaths = null) {
 
         if (archivePath == null) {
             throw new ArgumentNullException(nameof(archivePath));
@@ -36,7 +37,7 @@ public static class MultiPageTiffExporter {
         }
 
         ArchiveInfo archive = ArchiveInspector.Read(archivePath);
-        IReadOnlyList<int> pageIndexes = ResolvePages(archive.Tree, nodePath, pageIndices);
+        IReadOnlyList<int> pageIndexes = ResolvePages(archive.Tree, nodePath, pageIndices, nodePaths);
         if (pageIndexes.Count == 0) {
             throw new InvalidOperationException("Не выбрано ни одной страницы для экспорта в TIFF.");
         }
@@ -75,7 +76,8 @@ public static class MultiPageTiffExporter {
     private static IReadOnlyList<int> ResolvePages(
         ArchiveTree tree,
         string? nodePath,
-        IReadOnlyList<int>? pageIndices) {
+        IReadOnlyList<int>? pageIndices,
+        IReadOnlyList<string>? nodePaths) {
 
         tree.RefreshPageIndices();
         if (pageIndices != null) {
@@ -87,16 +89,21 @@ public static class MultiPageTiffExporter {
             }
             return pageIndices.Distinct().ToArray();
         }
+        if (nodePaths is { Count: > 0 }) {
+            return ArchivePageResolver.ResolvePages(
+                    tree,
+                    nodePaths,
+                    path => new InvalidOperationException("Узел архива не найден: " + path))
+                .Select(page => page.PageIndex)
+                .ToArray();
+        }
         if (!string.IsNullOrWhiteSpace(nodePath)) {
-            ArchiveNode? node = tree.FindNode(nodePath!);
-            if (node == null) {
-                throw new InvalidOperationException("Узел архива не найден: " + nodePath);
-            }
-            return node switch {
-                ArchivePage page => new[] { page.PageIndex },
-                ArchiveFolder folder => tree.EnumeratePages(folder).Select(page => page.PageIndex).ToArray(),
-                _ => Array.Empty<int>(),
-            };
+            return ArchivePageResolver.ResolvePages(
+                    tree,
+                    new[] { nodePath! },
+                    path => new InvalidOperationException("Узел архива не найден: " + path))
+                .Select(page => page.PageIndex)
+                .ToArray();
         }
         return tree.EnumeratePages().Select(page => page.PageIndex).ToArray();
     }

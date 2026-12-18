@@ -110,22 +110,21 @@ public static class ArchiveEditor {
             throw new ArgumentException("At least one source is required.", nameof(sources));
         }
         ArchiveFolder parent;
-        int insertionIndex;
+        int anchorInsertionIndex = -1;
         if (!string.IsNullOrWhiteSpace(beforePagePath) || !string.IsNullOrWhiteSpace(afterPagePath)) {
             string path = !string.IsNullOrWhiteSpace(beforePagePath) ? beforePagePath! : afterPagePath!;
             ArchivePage page = context.Tree.FindPage(path)
                 ?? throw new InvalidOperationException("The target page was not found: " + path);
             parent = page.Parent ?? throw new InvalidOperationException("The target page has no parent folder.");
-            insertionIndex = parent.Children.ToList().IndexOf(page);
+            anchorInsertionIndex = parent.Children.ToList().IndexOf(page);
             if (!string.IsNullOrWhiteSpace(afterPagePath)) {
-                insertionIndex++;
+                anchorInsertionIndex++;
             }
         } else {
             parent = string.IsNullOrWhiteSpace(folderPath)
                 ? context.Tree.Root
                 : context.Tree.FindFolder(folderPath!)
                     ?? throw new InvalidOperationException("The target folder was not found: " + folderPath);
-            insertionIndex = parent.Children.Count;
         }
 
         var request = new ImportRequest {
@@ -150,23 +149,65 @@ public static class ArchiveEditor {
         Directory.CreateDirectory(tempDirectory);
         try {
             var encoder = new DjVuEncoder(options.EncoderOptions);
-            Dictionary<ArchivePage, byte[]> importedPages = EncodeImportPlan(
+            Dictionary<ArchivePage, byte[]> importedPageData = EncodeImportPlan(
                 importPlan,
                 options,
                 tempDirectory,
                 encoder,
                 cancellationToken,
                 progress);
-            int targetIndex = insertionIndex;
-            foreach (ArchiveNode child in importPlan.Tree.Root.Children) {
-                CloneNode(
-                    parent,
-                    ref targetIndex,
-                    child,
-                    importedPages,
-                    context.Pages,
-                    options.MergePolicy,
-                    importedPageMap);
+            List<ArchiveNode> importedFolders = importPlan.Tree.Root.Children
+                .Where(child => child.Kind == ArchiveNodeKind.Folder)
+                .ToList();
+            List<ArchiveNode> importedPages = importPlan.Tree.Root.Children
+                .Where(child => child.Kind == ArchiveNodeKind.Page)
+                .ToList();
+            if (anchorInsertionIndex >= 0) {
+                int pageIndex = Math.Max(anchorInsertionIndex, GetFolderInsertionIndex(parent));
+                foreach (ArchiveNode child in importedPages) {
+                    CloneNode(
+                        parent,
+                        ref pageIndex,
+                        child,
+                        importedPageData,
+                        context.Pages,
+                        options.MergePolicy,
+                        importedPageMap);
+                }
+                int folderIndex = GetFolderInsertionIndex(parent);
+                foreach (ArchiveNode child in importedFolders) {
+                    CloneNode(
+                        parent,
+                        ref folderIndex,
+                        child,
+                        importedPageData,
+                        context.Pages,
+                        options.MergePolicy,
+                        importedPageMap);
+                }
+            } else {
+                int folderIndex = GetFolderInsertionIndex(parent);
+                foreach (ArchiveNode child in importedFolders) {
+                    CloneNode(
+                        parent,
+                        ref folderIndex,
+                        child,
+                        importedPageData,
+                        context.Pages,
+                        options.MergePolicy,
+                        importedPageMap);
+                }
+                int pageIndex = parent.Children.Count;
+                foreach (ArchiveNode child in importedPages) {
+                    CloneNode(
+                        parent,
+                        ref pageIndex,
+                        child,
+                        importedPageData,
+                        context.Pages,
+                        options.MergePolicy,
+                        importedPageMap);
+                }
             }
         } finally {
             DeleteDirectory(tempDirectory);
@@ -391,7 +432,9 @@ public static class ArchiveEditor {
             }
         }
 
-        int position = destinationChildren.Count;
+        int folderBoundary = GetFolderInsertionIndex(destinationChildren);
+        int folderInsertion = folderBoundary;
+        int pageInsertion = destinationChildren.Count;
         string? anchorPath = !string.IsNullOrWhiteSpace(beforePath) ? beforePath : afterPath;
         if (!string.IsNullOrWhiteSpace(anchorPath)) {
             ArchiveNode anchor = context.Tree.FindNode(anchorPath!)
@@ -406,24 +449,53 @@ public static class ArchiveEditor {
                 }
                 throw new InvalidOperationException("The anchor node cannot be moved.");
             }
-            position = destinationChildren.IndexOf(anchor);
+            int anchorPosition = destinationChildren.IndexOf(anchor);
             if (!string.IsNullOrWhiteSpace(afterPath)) {
-                position++;
+                anchorPosition++;
+            }
+            if (anchor.Kind == ArchiveNodeKind.Folder) {
+                folderInsertion = Math.Min(anchorPosition, folderBoundary);
+                pageInsertion = folderBoundary;
+            } else {
+                folderInsertion = folderBoundary;
+                pageInsertion = Math.Max(anchorPosition, folderBoundary);
             }
         }
+        folderInsertion = Math.Clamp(folderInsertion, 0, destinationChildren.Count);
+        pageInsertion = Math.Clamp(pageInsertion, folderBoundary, destinationChildren.Count);
 
-        int removedBefore = moving.Count(
-            node => ReferenceEquals(node.Parent, destination)
-                && destinationChildren.IndexOf(node) < position);
+        int folderRemovedBefore = CountMovingBefore(moving, destinationChildren, destination, folderInsertion);
+        int pageRemovedBefore = CountMovingBefore(moving, destinationChildren, destination, pageInsertion);
         foreach (ArchiveNode node in moving) {
             node.Parent!.Remove(node);
         }
-        position -= removedBefore;
-        if (position < 0 || position > destination.Children.Count) {
-            position = destination.Children.Count;
+        int folderPosition = Math.Clamp(folderInsertion - folderRemovedBefore, 0, destination.Children.Count);
+        int pagePosition = Math.Clamp(pageInsertion - pageRemovedBefore, 0, destination.Children.Count);
+
+        var movingFolders = moving.Where(node => node.Kind == ArchiveNodeKind.Folder).ToList();
+        var movingPages = moving.Where(node => node.Kind == ArchiveNodeKind.Page).ToList();
+        if (folderPosition <= pagePosition) {
+            foreach (ArchiveNode node in movingFolders) {
+                destination.Insert(folderPosition++, node);
+            }
+            pagePosition = Math.Min(
+                pagePosition + movingFolders.Count,
+                destination.Children.Count);
+            foreach (ArchiveNode node in movingPages) {
+                destination.Insert(pagePosition++, node);
+            }
+        } else {
+            foreach (ArchiveNode node in movingPages) {
+                destination.Insert(pagePosition++, node);
+            }
+            folderPosition = Math.Min(
+                folderPosition + movingPages.Count,
+                destination.Children.Count);
+            foreach (ArchiveNode node in movingFolders) {
+                destination.Insert(folderPosition++, node);
+            }
         }
         foreach (ArchiveNode node in moving) {
-            destination.Insert(position++, node);
             SyncOriginalPaths(node);
         }
         context.Tree.RefreshPageIndices();
@@ -1920,6 +1992,36 @@ public static class ArchiveEditor {
             context.Info.ExternalBookmarks,
             pageMap,
             targetMap);
+    }
+
+    private static int GetFolderInsertionIndex(ArchiveFolder folder) {
+        return GetFolderInsertionIndex(folder.Children);
+    }
+
+    private static int GetFolderInsertionIndex(IReadOnlyList<ArchiveNode> children) {
+        int index = 0;
+        while (index < children.Count && children[index].Kind == ArchiveNodeKind.Folder) {
+            index++;
+        }
+        return index;
+    }
+
+    private static int CountMovingBefore(
+        List<ArchiveNode> moving,
+        List<ArchiveNode> destinationChildren,
+        ArchiveFolder destination,
+        int position) {
+
+        int count = 0;
+        foreach (ArchiveNode node in moving) {
+            if (ReferenceEquals(node.Parent, destination)) {
+                int index = destinationChildren.IndexOf(node);
+                if (index >= 0 && index < position) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     private static List<ArchiveNode> OrderNodes(ArchiveFolder folder, HashSet<ArchiveNode> selected) {

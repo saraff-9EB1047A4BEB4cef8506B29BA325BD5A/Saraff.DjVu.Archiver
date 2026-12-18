@@ -569,7 +569,7 @@ public partial class MainWindow : Window {
                     }
                     e.Handled = true;
                     if (this.ViewModel.HasArchive) {
-                        await this.RunExtractAsync(this.ViewModel.SelectedNode);
+                        await this.RunExtractAsync(this.GetTreeSelection());
                     }
                     return;
                 case Key.F:
@@ -1059,7 +1059,7 @@ public partial class MainWindow : Window {
     }
 
     private async void Extract_Click(object? sender, RoutedEventArgs e) {
-        await this.RunExtractAsync(this.ViewModel.SelectedNode);
+        await this.RunExtractAsync(this.GetTreeSelection());
     }
 
     private async void Scan_Click(object? sender, RoutedEventArgs e) {
@@ -1633,9 +1633,69 @@ public partial class MainWindow : Window {
             if (item?.DataContext is ArchiveNodeViewModel node
                 && this.IsCurrentTreeNode(node)) {
                 this._contextNode = node;
+                if (!this.IsTreeNodeSelected(node)) {
+                    this.ArchiveTree.UnselectAll();
+                    this.ArchiveTree.SelectedItem = node;
+                }
                 item.IsSelected = true;
             }
         }
+    }
+
+    private bool IsTreeNodeSelected(ArchiveNodeViewModel node) {
+        if (ReferenceEquals(this.ArchiveTree.SelectedItem, node)) {
+            return true;
+        }
+        if (this.ArchiveTree.SelectedItems is System.Collections.IEnumerable selected) {
+            foreach (object? item in selected) {
+                if (ReferenceEquals(item, node)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private IReadOnlyList<ArchiveNodeViewModel> GetTreeSelection(ArchiveNodeViewModel? fallback = null) {
+        var selected = new List<ArchiveNodeViewModel>();
+        HashSet<ArchiveNodeViewModel>? currentNodes = null;
+        if (this.ArchiveTree.SelectedItems is System.Collections.IEnumerable items) {
+            foreach (object? item in items) {
+                if (item is ArchiveNodeViewModel node
+                    && (currentNodes ??= this.GetCurrentTreeNodes()).Contains(node)) {
+                    selected.Add(node);
+                }
+            }
+        }
+        if (selected.Count == 0) {
+            ArchiveNodeViewModel? node = fallback ?? this.ViewModel.SelectedNode;
+            if (node != null && (currentNodes ??= this.GetCurrentTreeNodes()).Contains(node)) {
+                selected.Add(node);
+            }
+        }
+        return selected
+            .GroupBy(node => node.Path, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .ToArray();
+    }
+
+    private IReadOnlyList<ArchiveNodeViewModel> GetContextSelection() {
+        ArchiveNodeViewModel? context = this.CurrentContextNode();
+        if (context == null) {
+            return Array.Empty<ArchiveNodeViewModel>();
+        }
+        IReadOnlyList<ArchiveNodeViewModel> selection = this.GetTreeSelection(context);
+        return selection.Any(node => ReferenceEquals(node, context))
+            ? selection
+            : new[] { context };
+    }
+
+    private bool AreCurrentTreeNodes(IReadOnlyList<ArchiveNodeViewModel> nodes) {
+        if (nodes.Count == 0) {
+            return false;
+        }
+        HashSet<ArchiveNodeViewModel> currentNodes = this.GetCurrentTreeNodes();
+        return nodes.All(currentNodes.Contains);
     }
 
     private void ArchiveTreeContextMenu_Opening(object? sender, CancelEventArgs e) {
@@ -1778,39 +1838,36 @@ public partial class MainWindow : Window {
     }
 
     private async void ExportText_Click(object? sender, RoutedEventArgs e) {
-        await this.RunExportTextAsync(this.ViewModel.SelectedNode);
+        await this.RunExportTextAsync(this.GetTreeSelection());
     }
 
     private async void ExportTextNode_Click(object? sender, RoutedEventArgs e) {
-        ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null) {
-            return;
+        IReadOnlyList<ArchiveNodeViewModel> selection = this.GetContextSelection();
+        if (selection.Count != 0) {
+            await this.RunExportTextAsync(selection);
         }
-        await this.RunExportTextAsync(node);
     }
 
     private async void ExportPdf_Click(object? sender, RoutedEventArgs e) {
-        await this.RunExportPdfAsync(this.ViewModel.SelectedNode);
+        await this.RunExportPdfAsync(this.GetTreeSelection());
     }
 
     private async void ExportPdfNode_Click(object? sender, RoutedEventArgs e) {
-        ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null) {
-            return;
+        IReadOnlyList<ArchiveNodeViewModel> selection = this.GetContextSelection();
+        if (selection.Count != 0) {
+            await this.RunExportPdfAsync(selection);
         }
-        await this.RunExportPdfAsync(node);
     }
 
     private async void ExportTiff_Click(object? sender, RoutedEventArgs e) {
-        await this.RunExportTiffAsync(this.ViewModel.SelectedNode);
+        await this.RunExportTiffAsync(this.GetTreeSelection());
     }
 
     private async void ExportTiffNode_Click(object? sender, RoutedEventArgs e) {
-        ArchiveNodeViewModel? node = this.CurrentContextNode();
-        if (node == null) {
-            return;
+        IReadOnlyList<ArchiveNodeViewModel> selection = this.GetContextSelection();
+        if (selection.Count != 0) {
+            await this.RunExportTiffAsync(selection);
         }
-        await this.RunExportTiffAsync(node);
     }
 
     private async void Rename_Click(object? sender, RoutedEventArgs e) {
@@ -1836,34 +1893,45 @@ public partial class MainWindow : Window {
     }
 
     private async void ExtractNode_Click(object? sender, RoutedEventArgs e) {
-        if (this.CurrentContextNode() is { } node) {
-            await this.RunExtractAsync(node);
+        IReadOnlyList<ArchiveNodeViewModel> selection = this.GetContextSelection();
+        if (selection.Count != 0) {
+            await this.RunExtractAsync(selection);
         }
     }
 
-    private async Task RunExtractAsync(ArchiveNodeViewModel? node) {
+    private async Task RunExtractAsync(IReadOnlyList<ArchiveNodeViewModel> targetNodes) {
         try {
-            ExtractDialogResult? options = await new ExtractOptionsWindow(DescribeScope(node))
+            if (!this.ViewModel.HasArchive) {
+                this.ViewModel.Status = Loc.T("Status.OpenFirst");
+                return;
+            }
+            if (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes)) {
+                return;
+            }
+            string[] targetPaths = targetNodes.Select(node => node.Path).ToArray();
+            ExtractDialogResult? options = await new ExtractOptionsWindow(DescribeScope(targetNodes))
                 .ShowDialog<ExtractDialogResult?>(this);
             if (options == null) {
                 return;
             }
             string? folder = await this.PickFolderAsync(Loc.T("Dialogs.Picker.ExtractFolder"));
-            if (folder == null || (node != null && !this.IsCurrentTreeNode(node))) {
+            if (folder == null || (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes))) {
                 return;
             }
             string archivePath = this.ViewModel.ArchivePath;
             bool overwrite = options.Options.Overwrite;
+            bool allPages = options.Options.AllPages;
             await this.ViewModel.ExtractAsync(
                 folder,
                 options.Format,
                 options.Options,
-                node?.Path,
+                allPages || targetPaths.Length != 1 ? null : targetPaths[0],
                 (conflict, cancellationToken) => this.ResolveExtractionConflict(
                     conflict,
                     cancellationToken,
                     archivePath,
-                    overwrite));
+                    overwrite),
+                allPages || targetPaths.Length <= 1 ? null : targetPaths);
         } catch (Exception exception) {
             this.ViewModel.Status = Loc.F("Status.Error", exception.Message);
         }
@@ -1990,6 +2058,37 @@ public partial class MainWindow : Window {
         _ => Loc.F("Dialogs.Scope.Page", node.PageIndex + 1, node.Name),
     };
 
+    private static string? DescribeScope(IReadOnlyList<ArchiveNodeViewModel> nodes) {
+        if (nodes.Count == 0) {
+            return null;
+        }
+        if (nodes.Count == 1) {
+            return DescribeScope(nodes[0]);
+        }
+        return Loc.F("Dialogs.Scope.Selection", nodes.Count, CountSelectedPages(nodes));
+    }
+
+    private static int CountSelectedPages(IReadOnlyList<ArchiveNodeViewModel> nodes) {
+        var pageIndices = new HashSet<int>();
+        foreach (ArchiveNodeViewModel node in nodes) {
+            CollectPageIndices(node.Node, pageIndices);
+        }
+        return pageIndices.Count;
+    }
+
+    private static void CollectPageIndices(ArchiveNode node, ISet<int> pageIndices) {
+        switch (node) {
+            case ArchivePage page:
+                pageIndices.Add(page.PageIndex);
+                break;
+            case ArchiveFolder folder:
+                foreach (ArchiveNode child in folder.Children) {
+                    CollectPageIndices(child, pageIndices);
+                }
+                break;
+        }
+    }
+
     private static int CountPages(ArchiveNodeViewModel node) => node.Node switch {
         ArchiveFolder folder => CountFolderPages(folder),
         _ => 1,
@@ -2011,6 +2110,21 @@ public partial class MainWindow : Window {
 
     private bool IsCurrentTreeNode(ArchiveNodeViewModel node) {
         return ContainsNode(this.ViewModel.Nodes, node);
+    }
+
+    private HashSet<ArchiveNodeViewModel> GetCurrentTreeNodes() {
+        var result = new HashSet<ArchiveNodeViewModel>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<ArchiveNodeViewModel>(this.ViewModel.Nodes);
+        while (pending.Count != 0) {
+            ArchiveNodeViewModel node = pending.Pop();
+            if (!result.Add(node)) {
+                continue;
+            }
+            foreach (ArchiveNodeViewModel child in node.Children) {
+                pending.Push(child);
+            }
+        }
+        return result;
     }
 
     private static bool ContainsNode(
@@ -2155,18 +2269,19 @@ public partial class MainWindow : Window {
         }
     }
 
-    private async Task RunExportTextAsync(ArchiveNodeViewModel? targetNode) {
+    private async Task RunExportTextAsync(IReadOnlyList<ArchiveNodeViewModel> targetNodes) {
         if (!this.ViewModel.HasArchive) {
             this.ViewModel.Status = Loc.T("Status.OpenFirst");
             return;
         }
-        if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
+        if (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes)) {
             return;
         }
-        ExportTextDialogResult? result = await new ExportTextWindow(DescribeScope(targetNode))
+        string[] targetPaths = targetNodes.Select(node => node.Path).ToArray();
+        ExportTextDialogResult? result = await new ExportTextWindow(DescribeScope(targetNodes))
             .ShowDialog<ExportTextDialogResult?>(this);
         if (result == null
-            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            || (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes))) {
             return;
         }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
@@ -2179,31 +2294,33 @@ public partial class MainWindow : Window {
                 },
             });
         if (file == null
-            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            || (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes))) {
             return;
         }
         await this.ViewModel.ExportTextAsync(
             file.Path.LocalPath,
-            result.AllPages ? null : targetNode?.Path,
-            result.IncludePageHeaders);
+            result.AllPages || targetPaths.Length != 1 ? null : targetPaths[0],
+            result.IncludePageHeaders,
+            result.AllPages || targetPaths.Length <= 1 ? null : targetPaths);
     }
 
-    private async Task RunExportPdfAsync(ArchiveNodeViewModel? targetNode) {
+    private async Task RunExportPdfAsync(IReadOnlyList<ArchiveNodeViewModel> targetNodes) {
 
         if (!this.ViewModel.HasArchive) {
             this.ViewModel.Status = Loc.T("Status.OpenFirst");
             return;
         }
-        if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
+        if (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes)) {
             return;
         }
+        string[] targetPaths = targetNodes.Select(node => node.Path).ToArray();
         ExportPdfDialogResult? result = await new ExportPdfWindow(
-            DescribeScope(targetNode),
+            DescribeScope(targetNodes),
             this._appSettings,
             this.ViewModel.ArchiveMetadata)
             .ShowDialog<ExportPdfDialogResult?>(this);
         if (result == null
-            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            || (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes))) {
             return;
         }
         this._appSettings.PdfExportCompression = result.Compression == PdfImageCompression.Jpeg
@@ -2223,7 +2340,7 @@ public partial class MainWindow : Window {
                 },
             });
         if (file == null
-            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            || (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes))) {
             return;
         }
         PdfMetadata currentMetadata = PdfMetadata.FromArchiveMetadata(this.ViewModel.ArchiveMetadata);
@@ -2235,8 +2352,12 @@ public partial class MainWindow : Window {
             || authorOverride != null
             || subjectOverride != null
             || keywordsOverride != null;
+        bool allPages = result.AllPages;
+        string? nodePath = allPages || targetPaths.Length != 1 ? null : targetPaths[0];
+        IReadOnlyList<string>? nodePaths = allPages || targetPaths.Length <= 1 ? null : targetPaths;
         var exportOptions = new PdfExportOptions {
-            NodePath = result.AllPages ? null : targetNode?.Path,
+            NodePath = nodePath,
+            NodePaths = nodePaths,
             IncludeTextLayer = result.IncludeTextLayer,
             IncludeOutline = result.IncludeOutline,
             ImageCompression = result.Compression,
@@ -2261,28 +2382,30 @@ public partial class MainWindow : Window {
         };
         if (await this.ViewModel.ExportPdfAsync(
             file.Path.LocalPath,
-            result.AllPages ? null : targetNode?.Path,
-            result.AllPages,
+            nodePath,
+            allPages,
             result.IncludeTextLayer,
             result.IncludeOutline,
-            exportOptions)) {
+            exportOptions,
+            nodePaths)) {
             this.SaveSettingsSafe();
         }
     }
 
-    private async Task RunExportTiffAsync(ArchiveNodeViewModel? targetNode) {
+    private async Task RunExportTiffAsync(IReadOnlyList<ArchiveNodeViewModel> targetNodes) {
 
         if (!this.ViewModel.HasArchive) {
             this.ViewModel.Status = Loc.T("Status.OpenFirst");
             return;
         }
-        if (targetNode != null && !this.IsCurrentTreeNode(targetNode)) {
+        if (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes)) {
             return;
         }
-        ExportTiffDialogResult? result = await new ExportTiffWindow(DescribeScope(targetNode))
+        string[] targetPaths = targetNodes.Select(node => node.Path).ToArray();
+        ExportTiffDialogResult? result = await new ExportTiffWindow(DescribeScope(targetNodes))
             .ShowDialog<ExportTiffDialogResult?>(this);
         if (result == null
-            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            || (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes))) {
             return;
         }
         IStorageFile? file = await this.StorageProvider.SaveFilePickerAsync(
@@ -2295,13 +2418,14 @@ public partial class MainWindow : Window {
                 },
             });
         if (file == null
-            || (targetNode != null && !this.IsCurrentTreeNode(targetNode))) {
+            || (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes))) {
             return;
         }
         await this.ViewModel.ExportTiffAsync(
             file.Path.LocalPath,
-            result.AllPages ? null : targetNode?.Path,
-            result.AllPages);
+            result.AllPages || targetPaths.Length != 1 ? null : targetPaths[0],
+            result.AllPages,
+            result.AllPages || targetPaths.Length <= 1 ? null : targetPaths);
     }
 
     private async Task<string?> PickPdfAsync(string title) {

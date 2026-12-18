@@ -114,15 +114,38 @@ public static class ExtractionPlanner {
 
         var directories = new List<string>();
         if (request.RestoreOriginalPaths && !request.Flat) {
-            ArchiveFolder? scope = request.Tree.Root;
+            var seenDirectories = new HashSet<string>(ArchivePathSanitizer.OutputPathComparer);
+            var renamedDirectories = new Dictionary<string, string>(StringComparer.Ordinal);
             if (request.PageIndices != null) {
-                scope = null;
-            } else if (!string.IsNullOrWhiteSpace(request.NodePath)) {
-                scope = request.Tree.FindNode(request.NodePath!) as ArchiveFolder;
-            }
-            if (scope != null) {
-                var usedDirectories = new HashSet<string>(ArchivePathSanitizer.OutputPathComparer);
-                AddEmptyFolders(request, scope, directories, usedDirectories);
+                // Explicit page indices do not carry folder information.
+            } else if (request.NodePaths is { Count: > 0 }) {
+                foreach (string path in request.NodePaths) {
+                    if (request.Tree.FindNode(path) is ArchiveFolder folder) {
+                        AddEmptyFoldersForScope(
+                            request,
+                            folder,
+                            directories,
+                            used,
+                            seenDirectories,
+                            warnings,
+                            renamedDirectories);
+                    }
+                }
+            } else {
+                ArchiveFolder? scope = request.Tree.Root;
+                if (!string.IsNullOrWhiteSpace(request.NodePath)) {
+                    scope = request.Tree.FindNode(request.NodePath!) as ArchiveFolder;
+                }
+                if (scope != null) {
+                    AddEmptyFoldersForScope(
+                        request,
+                        scope,
+                        directories,
+                        used,
+                        seenDirectories,
+                        warnings,
+                        renamedDirectories);
+                }
             }
         }
 
@@ -133,26 +156,113 @@ public static class ExtractionPlanner {
             directories);
     }
 
+    private static void AddEmptyFoldersForScope(
+        ExtractionRequest request,
+        ArchiveFolder folder,
+        List<string> directories,
+        HashSet<string> usedPaths,
+        HashSet<string> seenDirectories,
+        List<string> warnings,
+        Dictionary<string, string> renamedDirectories) {
+
+        if (!folder.IsRoot && !ContainsPages(folder)) {
+            AddEmptyFolder(
+                request,
+                folder,
+                directories,
+                usedPaths,
+                seenDirectories,
+                warnings,
+                renamedDirectories);
+        }
+        AddEmptyFolders(
+            request,
+            folder,
+            directories,
+            usedPaths,
+            seenDirectories,
+            warnings,
+            renamedDirectories);
+    }
+
     private static void AddEmptyFolders(
         ExtractionRequest request,
         ArchiveFolder folder,
         List<string> directories,
-        HashSet<string> used) {
+        HashSet<string> usedPaths,
+        HashSet<string> seenDirectories,
+        List<string> warnings,
+        Dictionary<string, string> renamedDirectories) {
 
         foreach (ArchiveNode node in folder.Children) {
             if (node is not ArchiveFolder child) {
                 continue;
             }
             if (!ContainsPages(child)) {
-                string relative = request.StripRoot ? StripRootSegment(child.Path) : child.Path;
-                string sanitized = ArchivePathSanitizer.SanitizeRelativePath(relative);
-                string fullPath = ArchivePathSanitizer.ResolveUnderRoot(request.DestinationRoot, sanitized);
-                if (used.Add(fullPath)) {
-                    directories.Add(fullPath);
+                AddEmptyFolder(
+                    request,
+                    child,
+                    directories,
+                    usedPaths,
+                    seenDirectories,
+                    warnings,
+                    renamedDirectories);
+            }
+            AddEmptyFolders(
+                request,
+                child,
+                directories,
+                usedPaths,
+                seenDirectories,
+                warnings,
+                renamedDirectories);
+        }
+    }
+
+    private static void AddEmptyFolder(
+        ExtractionRequest request,
+        ArchiveFolder folder,
+        List<string> directories,
+        HashSet<string> usedPaths,
+        HashSet<string> seenDirectories,
+        List<string> warnings,
+        Dictionary<string, string> renamedDirectories) {
+
+        string originalRelative = request.StripRoot ? StripRootSegment(folder.Path) : folder.Path;
+        string relative = ApplyRenamedDirectoryPrefix(originalRelative, renamedDirectories);
+        string sanitized = ArchivePathSanitizer.SanitizeRelativePath(relative);
+        if (!seenDirectories.Add(sanitized)) {
+            return;
+        }
+        string unique = ArchivePathSanitizer.MakeUniqueRelativePath(sanitized, usedPaths);
+        if (!string.Equals(unique, sanitized, StringComparison.Ordinal)) {
+            warnings.Add(
+                $"The output path '{sanitized}' was renamed to '{unique}' to avoid a collision.");
+            renamedDirectories[originalRelative] = unique;
+        }
+        directories.Add(ArchivePathSanitizer.ResolveUnderRoot(request.DestinationRoot, unique));
+    }
+
+    private static string ApplyRenamedDirectoryPrefix(
+        string relative,
+        Dictionary<string, string> renamedDirectories) {
+
+        if (renamedDirectories.Count == 0) {
+            return relative;
+        }
+        string normalized = relative.Replace('\\', '/');
+        string? matched = null;
+        foreach (string prefix in renamedDirectories.Keys) {
+            if (string.Equals(normalized, prefix, StringComparison.Ordinal)
+                || normalized.StartsWith(prefix + "/", StringComparison.Ordinal)) {
+                if (matched == null || prefix.Length > matched.Length) {
+                    matched = prefix;
                 }
             }
-            AddEmptyFolders(request, child, directories, used);
         }
+        return matched == null
+            ? relative
+            : renamedDirectories[matched] + normalized.Substring(matched.Length);
     }
 
     private static bool ContainsPages(ArchiveFolder folder) {
@@ -183,6 +293,14 @@ public static class ExtractionPlanner {
                 pages.Add(page);
             }
             return pages;
+        }
+
+        if (request.NodePaths is { Count: > 0 }) {
+            return ArchivePageResolver.ResolvePages(
+                request.Tree,
+                request.NodePaths,
+                path => new ExtractionPlanException($"The archive node '{path}' was not found."),
+                path => new ExtractionPlanException($"The archive node '{path}' has an unsupported kind."));
         }
 
         if (!string.IsNullOrWhiteSpace(request.NodePath)) {

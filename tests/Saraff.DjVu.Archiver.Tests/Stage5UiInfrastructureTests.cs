@@ -12,6 +12,7 @@ using Saraff.DjVu.Archiver.Runtime;
 using Saraff.DjVu.Native;
 using Saraff.DjVu.Archiver.Extraction;
 using Saraff.DjVu.Archiver.Import;
+using Saraff.DjVu.Archiver.Pdf;
 using SkiaSharp;
 
 namespace Saraff.DjVu.Archiver.Tests;
@@ -483,6 +484,97 @@ public sealed class Stage5UiInfrastructureTests {
             Assert.False(queuedCanceled.IsProgressIndeterminate);
         } finally {
             SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    [SkippableFact]
+    public async Task ViewModel_ExportPdfMultipleNodesExportsAllSelectedPages() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 3);
+        string output = Path.Combine(temp.Root, "selected.pdf");
+        var viewModel = new MainWindowViewModel();
+        try {
+            viewModel.ApplySettings(new AppSettings());
+            Assert.True(await viewModel.OpenAsync(archive));
+            bool exported = await viewModel.ExportPdfAsync(
+                output,
+                nodePath: null,
+                allPages: false,
+                includeTextLayer: false,
+                includeOutline: false,
+                nodePaths: new[] { "input/page-1.png", "input/page-3.png" });
+            Assert.True(exported);
+            Assert.Equal(2, PdfiumRasterizer.GetPageCount(output));
+        } finally {
+            viewModel.Dispose();
+        }
+    }
+
+    [SkippableFact]
+    public async Task ViewModel_ExportPdfAllPagesIgnoresSelectionFromExportOptions() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 3);
+        string output = Path.Combine(temp.Root, "all.pdf");
+        var exportOptions = new PdfExportOptions {
+            NodePath = "input/page-1.png",
+            NodePaths = new[] { "input/page-1.png" },
+            PageIndices = new[] { 0 },
+            IncludeTextLayer = false,
+            IncludeOutline = false,
+        };
+        var viewModel = new MainWindowViewModel();
+        try {
+            viewModel.ApplySettings(new AppSettings());
+            Assert.True(await viewModel.OpenAsync(archive));
+            bool exported = await viewModel.ExportPdfAsync(
+                output,
+                nodePath: "input/page-1.png",
+                allPages: true,
+                includeTextLayer: false,
+                includeOutline: false,
+                exportOptions: exportOptions);
+            Assert.True(exported);
+            Assert.Equal(3, PdfiumRasterizer.GetPageCount(output));
+            Assert.Equal(new[] { "input/page-1.png" }, exportOptions.NodePaths);
+        } finally {
+            viewModel.Dispose();
+        }
+    }
+
+    [SkippableFact]
+    public async Task ViewModel_ExtractMultipleNodesExportsAllSelectedFiles() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+
+        using var temp = new TempDirectory();
+        string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 3);
+        string output = Path.Combine(temp.Root, "out");
+        var viewModel = new MainWindowViewModel();
+        try {
+            viewModel.ApplySettings(new AppSettings());
+            Assert.True(await viewModel.OpenAsync(archive));
+            bool extracted = await viewModel.ExtractAsync(
+                output,
+                ArchiveExtractionFormat.PngImage,
+                new ExtractionOptions(false, true, false, false, false),
+                nodePath: null,
+                resolveConflict: null,
+                nodePaths: new[] { "input/page-1.png", "input/page-3.png" });
+            Assert.True(extracted);
+            Assert.True(File.Exists(Path.Combine(output, "input", "page-1.png")));
+            Assert.True(File.Exists(Path.Combine(output, "input", "page-3.png")));
+            Assert.False(File.Exists(Path.Combine(output, "input", "page-2.png")));
+        } finally {
+            viewModel.Dispose();
         }
     }
 

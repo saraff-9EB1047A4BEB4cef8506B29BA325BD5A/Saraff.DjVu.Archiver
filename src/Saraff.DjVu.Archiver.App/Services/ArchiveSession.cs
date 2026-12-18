@@ -387,7 +387,8 @@ internal sealed class ArchiveSession {
         bool includeOutline = true,
         CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null,
-        PdfExportOptions? exportOptions = null) {
+        PdfExportOptions? exportOptions = null,
+        IReadOnlyList<string>? nodePaths = null) {
 
         return await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -400,7 +401,7 @@ internal sealed class ArchiveSession {
             try {
                 int count;
                 using (FileStream stream = File.Create(temporary)) {
-                    if (exportOptions == null) {
+                    if (exportOptions == null && nodePaths == null) {
                         count = SkiaPdfExporter.Export(
                             archivePath,
                             stream,
@@ -411,22 +412,15 @@ internal sealed class ArchiveSession {
                             progress,
                             includeOutline);
                     } else {
-                        var options = new PdfExportOptions {
-                            NodePath = exportOptions.NodePath ?? nodePath,
-                            PageIndices = exportOptions.PageIndices ?? pageIndices,
-                            IncludeTextLayer = exportOptions.IncludeTextLayer,
-                            IncludeOutline = exportOptions.IncludeOutline,
-                            ImageCompression = exportOptions.ImageCompression,
-                            JpegQuality = exportOptions.JpegQuality,
-                            Rotation = exportOptions.Rotation,
-                            ApplyPageRotation = exportOptions.ApplyPageRotation,
-                            Metadata = exportOptions.Metadata,
-                            Ocr = exportOptions.Ocr,
-                            OcrLanguage = exportOptions.OcrLanguage,
-                            OcrTessdataPath = exportOptions.OcrTessdataPath,
-                            OcrMinConfidence = exportOptions.OcrMinConfidence,
-                            OcrReplaceExisting = exportOptions.OcrReplaceExisting,
+                        PdfExportOptions options = exportOptions?.Clone() ?? new PdfExportOptions {
+                            IncludeTextLayer = includeTextLayer,
+                            IncludeOutline = includeOutline,
                         };
+                        options.NodePath ??= nodePath;
+                        if (options.NodePaths is not { Count: > 0 }) {
+                            options.NodePaths = nodePaths is { Count: > 0 } ? nodePaths : null;
+                        }
+                        options.PageIndices ??= pageIndices;
                         count = SkiaPdfExporter.Export(
                             archivePath,
                             stream,
@@ -459,7 +453,8 @@ internal sealed class ArchiveSession {
         string? nodePath,
         IReadOnlyList<int>? pageIndices,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        IReadOnlyList<string>? nodePaths = null) {
 
         return await Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -478,7 +473,8 @@ internal sealed class ArchiveSession {
                         nodePath,
                         pageIndices,
                         cancellationToken: cancellationToken,
-                        progress: progress);
+                        progress: progress,
+                        nodePaths: nodePaths);
                 }
                 if (File.Exists(fullOutput)) {
                     File.Replace(temporary, fullOutput, null);
@@ -588,7 +584,8 @@ internal sealed class ArchiveSession {
         bool overwrite,
         Func<ExtractionConflict, CancellationToken, ExtractionConflictResolution>? resolveConflict = null,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null,
+        IReadOnlyList<string>? nodePaths = null) {
 
         ArchiveInfo info = this.Info
             ?? throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
@@ -620,6 +617,7 @@ internal sealed class ArchiveSession {
                 DestinationRoot = destinationRoot,
                 SourceArchivePath = info.Path,
                 NodePath = nodePath,
+                NodePaths = nodePaths,
                 RestoreOriginalPaths = restoreOriginalPaths,
                 StripRoot = stripRoot,
                 Flat = flat,

@@ -462,15 +462,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     public async Task<bool> ExportTextAsync(
         string outputPath,
         string? nodePath,
-        bool includePageHeaders) {
+        bool includePageHeaders,
+        IReadOnlyList<string>? nodePaths = null) {
 
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
             return false;
         }
         string archive = this._session.ArchivePath!;
+        bool hasMultipleNodes = nodePaths is { Count: > 0 };
         var options = new TextExportOptions {
-            NodePath = nodePath,
+            NodePath = hasMultipleNodes ? null : nodePath,
+            NodePaths = hasMultipleNodes ? nodePaths : null,
             IncludePageHeaders = includePageHeaders,
             HeaderFormat = Loc.T("ExportText.HeaderFormat"),
         };
@@ -493,13 +496,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         bool allPages,
         bool includeTextLayer,
         bool includeOutline = true,
-        PdfExportOptions? exportOptions = null) {
+        PdfExportOptions? exportOptions = null,
+        IReadOnlyList<string>? nodePaths = null) {
 
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
             return false;
         }
         string archive = this._session.ArchivePath!;
+        PdfExportOptions? effectiveExportOptions = allPages
+            ? WithoutNodeSelection(exportOptions)
+            : exportOptions;
         return await this.RunAsync(Loc.T("Status.ExportPdf"), "Export", async (cancellationToken, progress) => {
             await this.SavePendingIfDirtyAsync(cancellationToken, progress);
             this._pendingJobOutput = outputPath;
@@ -512,7 +519,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 includeOutline,
                 cancellationToken,
                 progress,
-                exportOptions);
+                effectiveExportOptions,
+                allPages ? null : nodePaths);
             this.Status = Loc.F("Status.ExportPdfDone", count);
         });
     }
@@ -520,7 +528,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     public async Task<bool> ExportTiffAsync(
         string outputPath,
         string? nodePath,
-        bool allPages) {
+        bool allPages,
+        IReadOnlyList<string>? nodePaths = null) {
 
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
@@ -536,7 +545,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 allPages ? null : nodePath,
                 null,
                 cancellationToken,
-                progress);
+                progress,
+                allPages ? null : nodePaths);
             this.Status = Loc.F("Status.ExportTiffDone", count);
         });
     }
@@ -667,13 +677,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         ArchiveExtractionFormat format,
         ExtractionOptions options,
         string? nodePath = null,
-        Func<ExtractionConflict, CancellationToken, ExtractionConflictResolution>? resolveConflict = null) {
+        Func<ExtractionConflict, CancellationToken, ExtractionConflictResolution>? resolveConflict = null,
+        IReadOnlyList<string>? nodePaths = null) {
 
         if (!this._session.HasArchive) {
             this.Status = Loc.T("Status.OpenFirst");
             return false;
         }
-        string? node = options.AllPages ? null : (nodePath ?? this.SelectedNode?.Path);
+        string? node = null;
+        IReadOnlyList<string>? nodes = null;
+        if (!options.AllPages) {
+            if (nodePaths is { Count: > 0 }) {
+                nodes = nodePaths;
+            } else {
+                node = nodePath ?? this.SelectedNode?.Path;
+            }
+        }
         return await this.RunAsync(Loc.T("Status.Extracting"), "Extract", async (cancellationToken, progress) => {
             await this.SavePendingIfDirtyAsync(cancellationToken, progress);
             this._pendingJobOutput = destinationRoot;
@@ -687,7 +706,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                 options.Overwrite,
                 resolveConflict,
                 cancellationToken,
-                progress);
+                progress,
+                nodes);
             this.Status = Loc.F("Status.Extracted", count);
         });
     }
@@ -1545,6 +1565,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this.AppendJournal(this.Status, "Info");
         }
         return job.State == JobState.Completed;
+    }
+
+    private static PdfExportOptions? WithoutNodeSelection(PdfExportOptions? options) {
+        if (options == null) {
+            return null;
+        }
+        PdfExportOptions copy = options.Clone();
+        copy.NodePath = null;
+        copy.NodePaths = null;
+        copy.PageIndices = null;
+        return copy;
     }
 
     private bool IsSamePath(string? left, string right) {

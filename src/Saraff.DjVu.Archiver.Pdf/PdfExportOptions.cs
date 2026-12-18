@@ -27,6 +27,8 @@ public sealed class PdfExportOptions {
 
     public string? NodePath { get; set; }
 
+    public IReadOnlyList<string>? NodePaths { get; set; }
+
     public IReadOnlyList<int>? PageIndices { get; set; }
 
     public bool IncludeTextLayer { get; set; } = true;
@@ -55,4 +57,27 @@ public sealed class PdfExportOptions {
     public double OcrMinConfidence { get; set; }
 
     public bool OcrReplaceExisting { get; set; }
+
+    /// <summary>
+    /// Creates a copy of these options.
+    /// </summary>
+    public PdfExportOptions Clone() {
+        return new PdfExportOptions {
+            NodePath = this.NodePath,
+            NodePaths = this.NodePaths,
+            PageIndices = this.PageIndices,
+            IncludeTextLayer = this.IncludeTextLayer,
+            IncludeOutline = this.IncludeOutline,
+            ImageCompression = this.ImageCompression,
+            JpegQuality = this.JpegQuality,
+            Rotation = this.Rotation,
+            ApplyPageRotation = this.ApplyPageRotation,
+            Metadata = this.Metadata,
+            Ocr = this.Ocr,
+            OcrLanguage = this.OcrLanguage,
+            OcrTessdataPath = this.OcrTessdataPath,
+            OcrMinConfidence = this.OcrMinConfidence,
+            OcrReplaceExisting = this.OcrReplaceExisting,
+        };
+    }
 }

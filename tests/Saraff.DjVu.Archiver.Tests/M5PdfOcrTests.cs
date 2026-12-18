@@ -641,6 +641,25 @@ public sealed class M5PdfOcrTests {
     }
 
     [SkippableFact]
+    public void Pdf_Export_SelectedNodePathsExportAllPagesOnce() {
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        using var temp = new TempDirectory();
+        string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 3);
+        string exported = Path.Combine(temp.Root, "selected-nodes.pdf");
+
+        int count;
+        using (FileStream stream = File.Create(exported)) {
+            count = SkiaPdfExporter.Export(archive, stream, new PdfExportOptions {
+                NodePaths = new[] { "input/page-3.png", "input/page-1.png", "input" },
+                IncludeTextLayer = false,
+            });
+        }
+
+        Assert.Equal(3, count);
+        Assert.Equal(3, PdfiumRasterizer.GetPageCount(exported));
+    }
+
+    [SkippableFact]
     public void Pdf_Export_OutlineMapsSelectedPagesAndCanBeDisabled() {
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
         using var temp = new TempDirectory();

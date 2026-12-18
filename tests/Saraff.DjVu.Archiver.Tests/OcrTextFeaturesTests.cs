@@ -197,6 +197,21 @@ public sealed class OcrTextFeaturesTests {
         Assert.DoesNotContain("Hello world", nodeWriter.ToString());
         Assert.Contains("HELLO beta", nodeWriter.ToString());
 
+        using var multiNodeWriter = new StringWriter();
+        TextExportResult multiNodeResult = ArchiveTextService.Export(
+            archive,
+            multiNodeWriter,
+            new TextExportOptions {
+                NodePaths = new[] { "input/page-2.png", "input/page-1.png" },
+            });
+        Assert.Equal(2, multiNodeResult.ExportedPageCount);
+        string multiNodeText = multiNodeWriter.ToString();
+        Assert.Contains("Hello world", multiNodeText);
+        Assert.Contains("HELLO beta", multiNodeText);
+        Assert.True(
+            multiNodeText.IndexOf("Hello world", StringComparison.Ordinal)
+            < multiNodeText.IndexOf("HELLO beta", StringComparison.Ordinal));
+
         string output = Path.Combine(temp.Root, "out", "text.txt");
         ArchiveTextService.ExportToFile(archive, output);
         Assert.True(File.Exists(output));

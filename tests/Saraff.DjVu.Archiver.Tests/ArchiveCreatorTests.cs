@@ -544,6 +544,136 @@ public sealed class ArchiveCreatorTests {
     }
 
     [SkippableFact]
+    public void Editor_MoveFolderIntoFolderWithPages_PlacesFolderBeforePages() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.CanExtractPages, "djvused is not available.");
+
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WriteBilevelTiff(Path.Combine(input, "page-1.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "page-2.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "page-3.tif"), 64, 48);
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false, PreserveHierarchy = false };
+        request.Sources.Add(Path.Combine(input, "page-1.tif"));
+        request.Sources.Add(Path.Combine(input, "page-2.tif"));
+        request.Sources.Add(Path.Combine(input, "page-3.tif"));
+        var options = new ArchiveCreationOptions {
+            EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+            EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+        };
+        ArchiveCreator.Create(ImportPlanner.Create(request), archive, options);
+
+        ArchiveEditor.CreateFolder(archive, "dest", options);
+        ArchiveEditor.CreateFolder(archive, "source", options);
+        ArchiveEditor.Move(archive, "page-1.tif", "dest", options);
+        ArchiveEditor.Move(archive, "source", "dest", options);
+
+        ArchiveInfo afterMove = ArchiveInspector.Read(archive);
+        ArchiveFolder dest = Assert.IsType<ArchiveFolder>(afterMove.Tree.FindFolder("dest"));
+        Assert.Equal(
+            new[] { "source", "page-1.tif" },
+            dest.Children.Select(child => child.Name));
+        Assert.Equal(ArchiveNodeKind.Folder, dest.Children[0].Kind);
+        Assert.Equal(ArchiveNodeKind.Page, dest.Children[1].Kind);
+
+        ArchiveEditor.MoveRelative(
+            archive,
+            "dest/source",
+            "",
+            beforePath: null,
+            afterPath: "page-2.tif",
+            options);
+        ArchiveInfo afterRootMove = ArchiveInspector.Read(archive);
+        Assert.Equal(
+            new[] { "dest", "source", "page-2.tif", "page-3.tif" },
+            afterRootMove.Tree.Root.Children.Select(child => child.Name));
+        Assert.Equal(ArchiveNodeKind.Folder, afterRootMove.Tree.Root.Children[1].Kind);
+    }
+
+    [SkippableFact]
+    public void Editor_MoveManyFoldersAndPages_PlacesFoldersBeforePages() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.CanExtractPages, "djvused is not available.");
+
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WriteBilevelTiff(Path.Combine(input, "page-1.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "page-2.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "page-3.tif"), 64, 48);
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false, PreserveHierarchy = false };
+        request.Sources.Add(Path.Combine(input, "page-1.tif"));
+        request.Sources.Add(Path.Combine(input, "page-2.tif"));
+        request.Sources.Add(Path.Combine(input, "page-3.tif"));
+        var options = new ArchiveCreationOptions {
+            EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+            EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+        };
+        ArchiveCreator.Create(ImportPlanner.Create(request), archive, options);
+
+        ArchiveEditor.CreateFolder(archive, "dest", options);
+        ArchiveEditor.CreateFolder(archive, "dest/source", options);
+        ArchiveEditor.MoveMany(
+            archive,
+            new[] { "dest/source", "page-3.tif" },
+            "",
+            beforePath: null,
+            afterPath: "page-1.tif",
+            options);
+
+        ArchiveInfo afterMove = ArchiveInspector.Read(archive);
+        Assert.Equal(
+            new[] { "dest", "source", "page-1.tif", "page-3.tif", "page-2.tif" },
+            afterMove.Tree.Root.Children.Select(child => child.Name));
+        Assert.Equal(ArchiveNodeKind.Folder, afterMove.Tree.Root.Children[1].Kind);
+        Assert.Equal(3, afterMove.PageCount);
+    }
+
+    [SkippableFact]
+    public void Editor_AddPagesFromFolderIntoFolderWithPages_PlacesFolderBeforePages() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.CanExtractPages, "djvused is not available.");
+
+        using var temp = new TempDirectory();
+        string input = Path.Combine(temp.Root, "input");
+        Directory.CreateDirectory(input);
+        WriteBilevelTiff(Path.Combine(input, "page-1.tif"), 64, 48);
+        WriteBilevelTiff(Path.Combine(input, "page-2.tif"), 64, 48);
+        string extraFolder = Path.Combine(temp.Root, "extra");
+        Directory.CreateDirectory(Path.Combine(extraFolder, "nested"));
+        WriteBilevelTiff(Path.Combine(extraFolder, "nested", "added.tif"), 64, 48);
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false, PreserveHierarchy = false };
+        request.Sources.Add(Path.Combine(input, "page-1.tif"));
+        request.Sources.Add(Path.Combine(input, "page-2.tif"));
+        var options = new ArchiveCreationOptions {
+            EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+            EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+        };
+        ArchiveCreator.Create(ImportPlanner.Create(request), archive, options);
+
+        ArchiveEditor.CreateFolder(archive, "dest", options);
+        ArchiveEditor.Move(archive, "page-1.tif", "dest", options);
+        ArchiveEditor.AddPages(archive, new[] { extraFolder }, "dest", options: options);
+
+        ArchiveInfo afterAdd = ArchiveInspector.Read(archive);
+        ArchiveFolder dest = Assert.IsType<ArchiveFolder>(afterAdd.Tree.FindFolder("dest"));
+        Assert.Equal(
+            new[] { "nested", "page-1.tif" },
+            dest.Children.Select(child => child.Name));
+        Assert.Equal(ArchiveNodeKind.Folder, dest.Children[0].Kind);
+        ArchiveFolder nested = Assert.IsType<ArchiveFolder>(dest.Children[0]);
+        Assert.Equal(new[] { "added.tif" }, nested.Children.Select(child => child.Name));
+        Assert.Equal(3, afterAdd.PageCount);
+    }
+
+    [SkippableFact]
     public void Editor_RemoveFolderKeepPages_HandlesNestedFolders() {
         EnvironmentReport environment = DjVuEnvironment.Probe();
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");

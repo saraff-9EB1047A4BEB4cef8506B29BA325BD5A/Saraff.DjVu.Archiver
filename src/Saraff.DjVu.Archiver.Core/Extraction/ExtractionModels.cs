@@ -30,7 +30,12 @@ public sealed class ExtractionRequest {
     public string? NodePath { get; set; }
 
     /// <summary>
-    /// Gets or sets explicit page indices. When set, <see cref="NodePath"/> is ignored.
+    /// Gets or sets folder or page paths to extract. When set, <see cref="NodePath"/> is ignored.
+    /// </summary>
+    public IReadOnlyList<string>? NodePaths { get; set; }
+
+    /// <summary>
+    /// Gets or sets explicit page indices. When set, <see cref="NodePath"/> and <see cref="NodePaths"/> are ignored.
     /// </summary>
     public IReadOnlyList<int>? PageIndices { get; set; }
 
