@@ -86,6 +86,10 @@
       <Setter Property="BorderBrush" Value="{DynamicResource FolioDropOutlineBrush}" />
       <Setter Property="BorderThickness" Value="1" />
     </Style>
+    <Style Selector="TabControl.documentTabs TabItem">
+      <Setter Property="Padding" Value="5,5" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto">
     <Menu Grid.Row="0">
@@ -280,64 +284,165 @@
         <RadioButton x:Name="PagesTab" Content="{DynamicResource Loc_Tabs_Pages}" GroupName="ArchiveNavigation" IsCheckedChanged="NavigationTab_Changed" />
       </StackPanel>
       <Border x:Name="TreePane" Grid.Row="1" Grid.Column="0" BorderBrush="{DynamicResource FolioDividerBrush}" BorderThickness="0,0,1,0">
-        <DockPanel>
-          <StackPanel DockPanel.Dock="Top" Margin="10,10,10,4" Spacing="6">
-            <TextBlock FontWeight="SemiBold" Text="{DynamicResource Loc_Tree_Title}" />
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-              <TextBox x:Name="SearchBox" Text="{Binding SearchQuery, Mode=TwoWay}" Watermark="{DynamicResource Loc_Search_Watermark}"
-                       AutomationProperties.Name="{DynamicResource Loc_Search_Watermark}" />
-              <Button x:Name="ClearSearchButton" Grid.Column="1" Content="✕" ToolTip.Tip="{DynamicResource Loc_Search_Clear}"
-                      IsVisible="{Binding HasSearchQuery}" Click="ClearSearch_Click" Padding="8,4" />
+        <TabControl x:Name="DocumentTabs" Classes="documentTabs" Margin="0">
+          <TabItem Header="{DynamicResource Loc_Tabs_Tree}">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Margin="10,10,10,4" Spacing="6">
+                <TextBlock FontWeight="SemiBold" Text="{DynamicResource Loc_Tree_Title}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <TextBox x:Name="SearchBox" Text="{Binding SearchQuery, Mode=TwoWay}" Watermark="{DynamicResource Loc_Search_Watermark}"
+                           AutomationProperties.Name="{DynamicResource Loc_Search_Watermark}" />
+                  <Button x:Name="ClearSearchButton" Grid.Column="1" Content="✕" ToolTip.Tip="{DynamicResource Loc_Search_Clear}"
+                          IsVisible="{Binding HasSearchQuery}" Click="ClearSearch_Click" Padding="8,4" />
+                </Grid>
+                <TextBlock Text="{Binding SearchSummary}" FontSize="11" Foreground="{DynamicResource FolioSecondaryTextBrush}"
+                           IsVisible="{Binding HasSearchQuery}" />
+              </StackPanel>
+              <TreeView x:Name="ArchiveTree"
+                        Margin="6"
+                        ItemsSource="{Binding Nodes}"
+                        SelectionMode="Multiple"
+                        SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
+                        AutoScrollToSelectedItem="True"
+                        ContextRequested="ArchiveTree_ContextRequested">
+                <TreeView.Styles>
+                  <Style Selector="TreeViewItem">
+                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                  </Style>
+                </TreeView.Styles>
+                <TreeView.ContextMenu>
+                  <ContextMenu Opening="ArchiveTreeContextMenu_Opening">
+                    <MenuItem x:Name="NewFolderMenuItem" Header="{DynamicResource Loc_Tree_NewFolder}" Click="NewFolder_Click" />
+                    <MenuItem x:Name="NewRootFolderMenuItem" Header="{DynamicResource Loc_Tree_NewRootFolder}" Click="NewRootFolder_Click" />
+                    <MenuItem x:Name="AddFilesHereMenuItem" Header="{DynamicResource Loc_Tree_AddFilesHere}" Click="AddFilesHere_Click" />
+                    <MenuItem x:Name="AddFolderHereMenuItem" Header="{DynamicResource Loc_Tree_AddFolderHere}" Click="AddFolderHere_Click" />
+                    <MenuItem x:Name="AddPdfHereMenuItem" Header="{DynamicResource Loc_Tree_AddPdfHere}" Click="AddPdfHere_Click" />
+                    <Separator />
+                    <MenuItem x:Name="RenameMenuItem" Header="{DynamicResource Loc_Tree_Rename}" Click="Rename_Click" />
+                    <MenuItem x:Name="DeleteMenuItem" Header="{DynamicResource Loc_Tree_Delete}" Click="Delete_Click" />
+                    <MenuItem x:Name="DeleteKeepPagesMenuItem" Header="{DynamicResource Loc_Tree_DeleteKeepPages}" Click="DeleteKeepPages_Click" />
+                    <Separator />
+                    <MenuItem x:Name="ExtractNodeMenuItem" Header="{DynamicResource Loc_Tree_Extract}" Click="ExtractNode_Click" />
+                    <MenuItem x:Name="CopyCliNodeMenuItem" Header="{DynamicResource Loc_Tree_CopyCli}" Click="CopyCliNode_Click" />
+                    <Separator />
+                    <MenuItem x:Name="OcrNodeMenuItem" Header="{DynamicResource Loc_Tree_Ocr}" Click="OcrNode_Click" />
+                    <MenuItem x:Name="ExportTextNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportText}" Click="ExportTextNode_Click" />
+                    <MenuItem x:Name="ExportPdfNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportPdf}" Click="ExportPdfNode_Click" />
+                    <MenuItem x:Name="ExportTiffNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportTiff}" Click="ExportTiffNode_Click" />
+                  </ContextMenu>
+                </TreeView.ContextMenu>
+                <TreeView.ItemTemplate>
+                  <TreeDataTemplate ItemsSource="{Binding Children}">
+                    <Border Classes.dropTarget="{Binding IsDropTarget}" CornerRadius="3" Padding="2">
+                      <Grid ColumnDefinitions="52,*,Auto">
+                        <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding PageLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                      </Grid>
+                    </Border>
+                  </TreeDataTemplate>
+                </TreeView.ItemTemplate>
+              </TreeView>
+            </DockPanel>
+          </TabItem>
+          <TabItem Header="{DynamicResource Loc_Tabs_Outline}">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Top" Margin="10,8" Foreground="{DynamicResource FolioSecondaryTextBrush}"
+                         Text="{DynamicResource Loc_Outline_Empty}" IsVisible="{Binding IsOutlineEmpty}" />
+              <TreeView x:Name="OutlineTree" ItemsSource="{Binding Outline}" Margin="4">
+                <TreeView.Styles>
+                  <Style Selector="TreeViewItem">
+                    <Setter Property="IsExpanded" Value="True" />
+                  </Style>
+                </TreeView.Styles>
+                <TreeView.ItemTemplate>
+                  <TreeDataTemplate ItemsSource="{Binding Children}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1" Text="{Binding TargetLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                    </Grid>
+                  </TreeDataTemplate>
+                </TreeView.ItemTemplate>
+              </TreeView>
+            </DockPanel>
+          </TabItem>
+          <TabItem Header="{DynamicResource Loc_Tabs_Journal}">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="8,6">
+                <Button DockPanel.Dock="Right" Content="{DynamicResource Loc_Journal_Clear}" Click="ClearJournal_Click" Padding="8,3" />
+                <TextBlock Text="{DynamicResource Loc_Journal_Empty}" Foreground="{DynamicResource FolioSecondaryTextBrush}"
+                           IsVisible="{Binding IsJournalEmpty}" VerticalAlignment="Center" />
+              </DockPanel>
+              <ListBox x:Name="JournalList" ItemsSource="{Binding Journal}" Margin="4">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Grid ColumnDefinitions="58,Auto,*" ColumnSpacing="6">
+                      <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                      <TextBlock Grid.Column="1" Text="{Binding LevelText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
+                      <TextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="Wrap" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </DockPanel>
+          </TabItem>
+          <TabItem Header="{DynamicResource Loc_Tabs_Jobs}">
+            <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,140" Margin="6">
+              <WrapPanel Grid.Row="0" Margin="2,0,0,6">
+                <Button x:Name="JobsPauseAllButton" Content="{Binding QueuePauseLabel}" Click="ToggleQueuePause_Click" Margin="0,0,6,4" />
+                <Button Content="{DynamicResource Loc_Jobs_RetryFailed}" Click="RetryFailedJobs_Click" Margin="0,0,6,4"
+                        IsEnabled="{Binding CanRetryFailed}" />
+                <Button Content="{DynamicResource Loc_Jobs_ExportReport}" Click="ExportJobsReport_Click" Margin="0,0,6,4" />
+              </WrapPanel>
+              <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="2,0,0,6">
+                <Button Content="{DynamicResource Loc_Jobs_Retry}" Click="RetrySelectedJob_Click"
+                        IsEnabled="{Binding CanRetrySelectedJob}" />
+                <Button Content="{DynamicResource Loc_Jobs_OpenResult}" Click="OpenJobResult_Click"
+                        IsEnabled="{Binding SelectedJobHasOutput}" />
+              </StackPanel>
+              <TextBlock Grid.Row="2" Margin="4,0,0,6" Text="{DynamicResource Loc_Jobs_Empty}"
+                         Foreground="{DynamicResource FolioSecondaryTextBrush}" IsVisible="{Binding IsJobsEmpty}" />
+              <ListBox x:Name="JobsList" Grid.Row="3" ItemsSource="{Binding Jobs}"
+                       SelectedItem="{Binding SelectedJob, Mode=TwoWay}">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Spacing="3" Margin="2">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding StatusLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                      </Grid>
+                      <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                        <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
+                        <TextBlock Grid.Column="1" Text="{Binding DurationText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
+                        <TextBlock Grid.Column="2" Text="{Binding ProgressText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                      <ProgressBar Height="3" IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                   Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}" />
+                      <TextBlock Text="{Binding Result}" FontSize="11" TextWrapping="Wrap" />
+                      <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Button Content="{Binding PauseLabel}" Click="ToggleSelectedJobPause_Click"
+                                IsVisible="{Binding CanPause}" Padding="6,2" FontSize="11" />
+                        <Button Content="{DynamicResource Loc_Jobs_Cancel}" Click="CancelSelectedJob_Click"
+                                IsVisible="{Binding CanCancel}" Padding="6,2" FontSize="11" />
+                      </StackPanel>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock Grid.Row="4" Margin="4,8,0,4" FontWeight="SemiBold" Text="{DynamicResource Loc_Jobs_Logs}" />
+              <ListBox x:Name="JobsLogList" Grid.Row="5" ItemsSource="{Binding SelectedJob.Logs}" Margin="0">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Grid ColumnDefinitions="58,*" ColumnSpacing="6">
+                      <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
+                      <TextBlock Grid.Column="1" Text="{Binding Message}" TextWrapping="Wrap" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
             </Grid>
-            <TextBlock Text="{Binding SearchSummary}" FontSize="11" Foreground="{DynamicResource FolioSecondaryTextBrush}"
-                       IsVisible="{Binding HasSearchQuery}" />
-          </StackPanel>
-          <TreeView x:Name="ArchiveTree"
-                    Margin="6"
-                    ItemsSource="{Binding Nodes}"
-                    SelectionMode="Multiple"
-                    SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
-                    AutoScrollToSelectedItem="True"
-                    ContextRequested="ArchiveTree_ContextRequested">
-            <TreeView.Styles>
-              <Style Selector="TreeViewItem">
-                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
-              </Style>
-            </TreeView.Styles>
-            <TreeView.ContextMenu>
-              <ContextMenu Opening="ArchiveTreeContextMenu_Opening">
-                <MenuItem x:Name="NewFolderMenuItem" Header="{DynamicResource Loc_Tree_NewFolder}" Click="NewFolder_Click" />
-                <MenuItem x:Name="NewRootFolderMenuItem" Header="{DynamicResource Loc_Tree_NewRootFolder}" Click="NewRootFolder_Click" />
-                <MenuItem x:Name="AddFilesHereMenuItem" Header="{DynamicResource Loc_Tree_AddFilesHere}" Click="AddFilesHere_Click" />
-                <MenuItem x:Name="AddFolderHereMenuItem" Header="{DynamicResource Loc_Tree_AddFolderHere}" Click="AddFolderHere_Click" />
-                <MenuItem x:Name="AddPdfHereMenuItem" Header="{DynamicResource Loc_Tree_AddPdfHere}" Click="AddPdfHere_Click" />
-                <Separator />
-                <MenuItem x:Name="RenameMenuItem" Header="{DynamicResource Loc_Tree_Rename}" Click="Rename_Click" />
-                <MenuItem x:Name="DeleteMenuItem" Header="{DynamicResource Loc_Tree_Delete}" Click="Delete_Click" />
-                <MenuItem x:Name="DeleteKeepPagesMenuItem" Header="{DynamicResource Loc_Tree_DeleteKeepPages}" Click="DeleteKeepPages_Click" />
-                <Separator />
-                <MenuItem x:Name="ExtractNodeMenuItem" Header="{DynamicResource Loc_Tree_Extract}" Click="ExtractNode_Click" />
-                <MenuItem x:Name="CopyCliNodeMenuItem" Header="{DynamicResource Loc_Tree_CopyCli}" Click="CopyCliNode_Click" />
-                <Separator />
-                <MenuItem x:Name="OcrNodeMenuItem" Header="{DynamicResource Loc_Tree_Ocr}" Click="OcrNode_Click" />
-                <MenuItem x:Name="ExportTextNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportText}" Click="ExportTextNode_Click" />
-                <MenuItem x:Name="ExportPdfNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportPdf}" Click="ExportPdfNode_Click" />
-                <MenuItem x:Name="ExportTiffNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportTiff}" Click="ExportTiffNode_Click" />
-              </ContextMenu>
-            </TreeView.ContextMenu>
-            <TreeView.ItemTemplate>
-              <TreeDataTemplate ItemsSource="{Binding Children}">
-                <Border Classes.dropTarget="{Binding IsDropTarget}" CornerRadius="3" Padding="2">
-                  <Grid ColumnDefinitions="52,*,Auto">
-                    <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="2" Text="{Binding PageLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
-                  </Grid>
-                </Border>
-              </TreeDataTemplate>
-            </TreeView.ItemTemplate>
-          </TreeView>
-        </DockPanel>
+          </TabItem>
+        </TabControl>
       </Border>
 
       <GridSplitter x:Name="TreeSplitter" Grid.RowSpan="2" Grid.Column="1" ResizeDirection="Columns"
@@ -388,103 +493,6 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </ScrollViewer>
-            </TabItem>
-            <TabItem Header="{DynamicResource Loc_Tabs_Outline}">
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Margin="10,8" Foreground="{DynamicResource FolioSecondaryTextBrush}"
-                           Text="{DynamicResource Loc_Outline_Empty}" IsVisible="{Binding IsOutlineEmpty}" />
-                <TreeView x:Name="OutlineTree" ItemsSource="{Binding Outline}" Margin="4">
-                  <TreeView.Styles>
-                    <Style Selector="TreeViewItem">
-                      <Setter Property="IsExpanded" Value="True" />
-                    </Style>
-                  </TreeView.Styles>
-                  <TreeView.ItemTemplate>
-                    <TreeDataTemplate ItemsSource="{Binding Children}">
-                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="1" Text="{Binding TargetLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
-                      </Grid>
-                    </TreeDataTemplate>
-                  </TreeView.ItemTemplate>
-                </TreeView>
-              </DockPanel>
-            </TabItem>
-            <TabItem Header="{DynamicResource Loc_Tabs_Journal}">
-              <DockPanel>
-                <DockPanel DockPanel.Dock="Top" Margin="8,6">
-                  <Button DockPanel.Dock="Right" Content="{DynamicResource Loc_Journal_Clear}" Click="ClearJournal_Click" Padding="8,3" />
-                  <TextBlock Text="{DynamicResource Loc_Journal_Empty}" Foreground="{DynamicResource FolioSecondaryTextBrush}"
-                             IsVisible="{Binding IsJournalEmpty}" VerticalAlignment="Center" />
-                </DockPanel>
-                <ListBox x:Name="JournalList" ItemsSource="{Binding Journal}" Margin="4">
-                  <ListBox.ItemTemplate>
-                    <DataTemplate>
-                      <Grid ColumnDefinitions="58,Auto,*" ColumnSpacing="6">
-                        <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
-                        <TextBlock Grid.Column="1" Text="{Binding LevelText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
-                        <TextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="Wrap" />
-                      </Grid>
-                    </DataTemplate>
-                  </ListBox.ItemTemplate>
-                </ListBox>
-              </DockPanel>
-            </TabItem>
-            <TabItem Header="{DynamicResource Loc_Tabs_Jobs}">
-              <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,140" Margin="6">
-                <WrapPanel Grid.Row="0" Margin="2,0,0,6">
-                  <Button x:Name="JobsPauseAllButton" Content="{Binding QueuePauseLabel}" Click="ToggleQueuePause_Click" Margin="0,0,6,4" />
-                  <Button Content="{DynamicResource Loc_Jobs_RetryFailed}" Click="RetryFailedJobs_Click" Margin="0,0,6,4"
-                          IsEnabled="{Binding CanRetryFailed}" />
-                  <Button Content="{DynamicResource Loc_Jobs_ExportReport}" Click="ExportJobsReport_Click" Margin="0,0,6,4" />
-                </WrapPanel>
-                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="2,0,0,6">
-                  <Button Content="{DynamicResource Loc_Jobs_Retry}" Click="RetrySelectedJob_Click"
-                          IsEnabled="{Binding CanRetrySelectedJob}" />
-                  <Button Content="{DynamicResource Loc_Jobs_OpenResult}" Click="OpenJobResult_Click"
-                          IsEnabled="{Binding SelectedJobHasOutput}" />
-                </StackPanel>
-                <TextBlock Grid.Row="2" Margin="4,0,0,6" Text="{DynamicResource Loc_Jobs_Empty}"
-                           Foreground="{DynamicResource FolioSecondaryTextBrush}" IsVisible="{Binding IsJobsEmpty}" />
-                <ListBox x:Name="JobsList" Grid.Row="3" ItemsSource="{Binding Jobs}"
-                         SelectedItem="{Binding SelectedJob, Mode=TwoWay}">
-                  <ListBox.ItemTemplate>
-                    <DataTemplate>
-                      <StackPanel Spacing="3" Margin="2">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Grid.Column="1" Text="{Binding StatusLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
-                        </Grid>
-                        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
-                          <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
-                          <TextBlock Grid.Column="1" Text="{Binding DurationText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" />
-                          <TextBlock Grid.Column="2" Text="{Binding ProgressText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" />
-                        </Grid>
-                        <ProgressBar Height="3" IsIndeterminate="{Binding IsProgressIndeterminate}"
-                                     Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}" />
-                        <TextBlock Text="{Binding Result}" FontSize="11" TextWrapping="Wrap" />
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                          <Button Content="{Binding PauseLabel}" Click="ToggleSelectedJobPause_Click"
-                                  IsVisible="{Binding CanPause}" Padding="6,2" FontSize="11" />
-                          <Button Content="{DynamicResource Loc_Jobs_Cancel}" Click="CancelSelectedJob_Click"
-                                  IsVisible="{Binding CanCancel}" Padding="6,2" FontSize="11" />
-                        </StackPanel>
-                      </StackPanel>
-                    </DataTemplate>
-                  </ListBox.ItemTemplate>
-                </ListBox>
-                <TextBlock Grid.Row="4" Margin="4,8,0,4" FontWeight="SemiBold" Text="{DynamicResource Loc_Jobs_Logs}" />
-                <ListBox x:Name="JobsLogList" Grid.Row="5" ItemsSource="{Binding SelectedJob.Logs}" Margin="0">
-                  <ListBox.ItemTemplate>
-                    <DataTemplate>
-                      <Grid ColumnDefinitions="58,*" ColumnSpacing="6">
-                        <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource FolioSecondaryTextBrush}" FontSize="11" />
-                        <TextBlock Grid.Column="1" Text="{Binding Message}" TextWrapping="Wrap" />
-                      </Grid>
-                    </DataTemplate>
-                  </ListBox.ItemTemplate>
-                </ListBox>
-              </Grid>
             </TabItem>
           </TabControl>
         </DockPanel>

@@ -170,28 +170,34 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   outline (`NAVM`), including empty folders;
 - adding, inserting, renaming, moving, and deleting nodes;
 - direct editing of bundled/indirect containers with byte-for-byte copying of
-  unchanged pages and indirect structure preservation (nonstandard documents
-  are rebuilt as bundled), plus batched edits via `ArchiveEditSession` saved
-  in a single pass;
+  unchanged pages and indirect structure preservation, including documents
+  with a shared `FORM:DJVI` component, plus batched edits via
+  `ArchiveEditSession` saved in a single pass;
 - drag-and-drop of pages and folders with multi-selection, dropping external
   files and folders;
 - extraction to DjVu, TIFF, PNG, JPEG, BMP, WebP with path restoration,
   `--strip-root`/`--flat`, conflict resolution (skip, overwrite, rename), and
   cleanup of partially created files on cancellation;
 - multipage TIFF export (`export-tiff` and a UI command);
-- PDF import via PDFium (page selection, DPI, password) with existing text
-  layer preservation;
-- OCR via Tesseract with text layer writing, confidence threshold, language
-  model manager, and a `tesseract`/`djvused` fallback when the native shim is
-  unavailable; text search and text export;
+- PDF import via PDFium (page selection, DPI, password) with PDF metadata
+  import (disable with `--no-pdf-metadata`) and existing text layer
+  preservation; OCR on import and export runs only on explicit request
+  (`--ocr` or the UI checkbox);
+- OCR via Tesseract with bundled `rus`/`eng` models, text layer writing,
+  confidence threshold, language model manager, and a `tesseract`/`djvused`
+  fallback when the native shim is unavailable; text search and text export;
 - PDF export via SkiaSharp with an invisible text layer and PDF bookmarks
   from the archive outline (or without them);
 - scanning via TwainAux (Windows, out-of-process host) and TwainX
-  (Windows/Linux), automatic device capability discovery (DPI, mode, ADF,
+  (Windows/Linux), automatic device capability discovery (DPI, mode, page
+  size, brightness/contrast `--page-size`/`--brightness`/`--contrast`, ADF,
   duplex, page limit, driver UI) with unsupported controls disabled and
   TwainAux → TwainX fallback;
 - scanner as a source in the Create Archive wizard, scanning into a new
   archive or adding to the current one;
+- scanned-page preview with rotation, deletion, reordering, and
+  brightness/contrast adjustments; cancelling a scan preserves already
+  acquired pages;
 - Create Archive wizard: files, folders, PDF and scanner; compression profile,
   DPI, hierarchy and root folder;
 - asynchronous thumbnails, zoomable preview (Ctrl+wheel), fullscreen page
@@ -203,29 +209,24 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   (editor in "Settings → Profiles...", CLI `profiles`);
 - shell integration: context menu for files/folders and `.djvu`/`.djv`
   association (`dvfolio integrate`, installer and UI settings);
-- RU/EN documentation and bilingual shell integration labels.
+- RU/EN UI localization with a language switch in settings; RU/EN documentation
+  and bilingual shell integration labels.
 
 ## Limitations
 
-- PDF import transfers PDF metadata (disable with `--no-pdf-metadata`) and
-  does not run OCR without an explicit `--ocr`;
-- indirect DjVu supports reading, editing, OCR, and text layer writing; the
-  indirect structure is preserved on edit (documents with shared `FORM:DJVI`
-  or a nonstandard structure are rebuilt as bundled);
-- OCR bundles `rus` and `eng`; additional languages are connected via
+- a full rebuild as bundled is used for nonstandard documents and when the
+  native shim is missing; Save As copies are always saved as bundled;
+- OCR on PDF import and export does not start automatically — it requires an
+  explicit `--ocr` (or the UI checkbox);
+- OCR bundles only `rus` and `eng`; additional languages are connected via
   `tessdata` (`TESSDATA_PREFIX`, `--tessdata`, the `languages` command, or the
   UI language manager);
-- the application UI is localized to Russian and English; outline editing and
-  extended page properties (DPI/rotation) are not yet in the UI; the job queue
-  runs operations sequentially with cooperative pause (takes effect at the next
-  progress report);
-- cancelling a scan preserves already acquired pages and opens a preview
-  with rotation, deletion, reordering, brightness and contrast adjustments;
-- scanning supports page size, brightness and contrast through TWAIN driver
-  capabilities (`--page-size`, `--brightness`, `--contrast`);
-- the direct bundled/indirect container editor copies unchanged pages without
-  a rebuild; a full rebuild is used only for nonstandard documents (shared
-  `FORM:DJVI`, missing native shim);
+- outline editing and extended page properties (DPI/rotation) are not yet in
+  the UI;
+- the job queue runs operations sequentially with cooperative pause (takes
+  effect at the next progress report);
+- page size, brightness, and contrast availability during scanning depends on
+  TWAIN driver capabilities;
 - Windows 11 shows registry verbs under "Show more options"; classic verbs
   receive one item while Linux Dolphin actions pass the whole selection (quick
   create uses the first source).
