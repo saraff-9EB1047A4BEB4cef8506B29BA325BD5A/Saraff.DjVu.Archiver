@@ -14,7 +14,9 @@ using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Extraction;
 using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Ocr;
+using Saraff.DjVu.Archiver.Paths;
 using Saraff.DjVu.Archiver.Pdf;
+using Saraff.DjVu.Archiver.Printing;
 
 namespace Saraff.DjVu.Archiver.App.ViewModels;
 
@@ -398,6 +400,65 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
             this.NotifyEditState();
             this.Status = Loc.F("Status.PdfAdded", this.PageCount);
         });
+    }
+
+    public async Task<PrintJobOutcome> AddPrintedPdfAsync(
+        string pdfPath,
+        PrintJobTarget target,
+        PdfRenderOptions renderOptions,
+        ArchiveCreationOptions creationOptions,
+        CancellationToken cancellationToken = default) {
+
+        PrintJobOutcome? outcome = null;
+        string message = Loc.T("Status.ImportPdf");
+        await this.RunAsyncCoreAsync(
+            message,
+            "Import",
+            async context => {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+                    context.CancellationToken,
+                    cancellationToken);
+                IProgress<ArchiveProgress> progress = context.CreateProgress(message);
+                linked.Token.ThrowIfCancellationRequested();
+                string archivePath = Path.GetFullPath(target.ArchivePath!.Trim());
+                bool archiveIsOpen = ArchivePathSanitizer.AreSamePath(this._session.ArchivePath, archivePath);
+                if (archiveIsOpen) {
+                    await this.SavePendingIfDirtyAsync(linked.Token, progress).ConfigureAwait(true);
+                }
+                outcome = await Task.Run(
+                    () => PrintJobProcessor.AddToArchiveDirect(
+                        pdfPath,
+                        target,
+                        renderOptions,
+                        creationOptions,
+                        linked.Token,
+                        progress),
+                    linked.Token).ConfigureAwait(true);
+                if (archiveIsOpen) {
+                    this._documentVersion++;
+                    this._pendingJobOutput = archivePath;
+                    try {
+                        await Task.Run(
+                            () => this._session.Load(archivePath),
+                            CancellationToken.None).ConfigureAwait(true);
+                        this.Rebuild(target.FolderPath ?? "");
+                        this.NotifyEditState();
+                        this.Status = Loc.F("Status.PdfAdded", this.PageCount);
+                    } catch (Exception exception) {
+                        this.Status = Loc.F("Status.Error", exception.Message);
+                    }
+                } else {
+                    this._pendingJobOutput = outcome.OutputPath;
+                    this.Status = Loc.F("Status.PdfAdded", outcome.PageCount);
+                }
+            },
+            cancellationToken,
+            bindToCurrentDocument: false).ConfigureAwait(true);
+        if (outcome == null) {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidOperationException(this.Status);
+        }
+        return outcome;
     }
 
     public async Task<bool> OcrAsync(OcrOptions options, string? nodePath = null) {

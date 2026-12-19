@@ -6,6 +6,7 @@
     <Project Path="src/Saraff.DjVu.Archiver.Integration/Saraff.DjVu.Archiver.Integration.csproj" />
     <Project Path="src/Saraff.DjVu.Archiver.Ocr/Saraff.DjVu.Archiver.Ocr.csproj" />
     <Project Path="src/Saraff.DjVu.Archiver.Pdf/Saraff.DjVu.Archiver.Pdf.csproj" />
+    <Project Path="src/Saraff.DjVu.Archiver.Printing/Saraff.DjVu.Archiver.Printing.csproj" />
     <Project Path="src/Saraff.DjVu.Archiver.Scanning.Twain.Host/Saraff.DjVu.Archiver.Scanning.Twain.Host.csproj" />
     <Project Path="src/Saraff.DjVu.Archiver.Scanning.Twain/Saraff.DjVu.Archiver.Scanning.Twain.csproj" />
     <Project Path="src/Saraff.DjVu.Archiver.Scanning.TwainX/Saraff.DjVu.Archiver.Scanning.TwainX.csproj" />

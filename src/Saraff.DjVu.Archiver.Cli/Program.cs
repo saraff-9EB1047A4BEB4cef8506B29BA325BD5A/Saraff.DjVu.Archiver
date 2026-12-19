@@ -21,6 +21,7 @@ using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Paths;
 using Saraff.DjVu.Archiver.Pdf;
+using Saraff.DjVu.Archiver.Printing;
 
 namespace Saraff.DjVu.Archiver.Cli;
 
@@ -32,6 +33,11 @@ internal static class Program {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = true,
+    };
+
+    private static readonly JsonSerializerOptions PrintEventJsonOptions = new() {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
     private static readonly object LogSync = new();
@@ -253,6 +259,7 @@ internal static class Program {
             "move" => MoveCommand(args.Skip(1).ToArray()),
             "rm" => RemoveCommand(args.Skip(1).ToArray()),
             "scan" => ScanCommand(args.Skip(1).ToArray()),
+            "print" => PrintCommand(args.Skip(1).ToArray()),
             "ocr" => OcrCommand(args.Skip(1).ToArray()),
             "languages" or "ocr-languages" => LanguagesCommand(args.Skip(1).ToArray()),
             "search" or "search-text" or "find" => SearchTextCommand(args.Skip(1).ToArray()),
@@ -2350,6 +2357,285 @@ internal static class Program {
         return 0;
     }
 
+    private static int PrintCommand(string[] args) {
+        if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal)) {
+            PrintPrintUsage();
+            return 2;
+        }
+        string action = args[0].ToLowerInvariant();
+        string[] rest = args.Skip(1).ToArray();
+        return action switch {
+            "convert" => PrintConvertCommand(rest),
+            "watch" => PrintWatchCommand(rest),
+            "printer" => PrintPrinterCommand(rest),
+            _ => UnknownPrintAction(action),
+        };
+    }
+
+    private static int UnknownPrintAction(string action) {
+        Console.Error.WriteLine("Неизвестное действие print: " + action);
+        PrintPrintUsage();
+        return 2;
+    }
+
+    private static void PrintPrintUsage() {
+        Console.Error.WriteLine(
+            "Использование: dvfolio print convert <file.pdf> (--output <dir|file.djvu> | --archive <archive.djvu> [--at <folder>]) [--dpi N] [--ocr] [--profile auto] [--overwrite] [--json]\n"
+            + "             dvfolio print watch (--output <dir> | --archive <archive.djvu> [--at <folder>]) [--inbox <dir>] [--dpi N] [--ocr] [--profile auto] [--keep-source] [--once] [--json]\n"
+            + "             dvfolio print printer status|install|uninstall [--name \"SARAFF DjVuFolio\"] [--inbox <dir>] [--json]");
+    }
+
+    private static PrintJobTarget BuildPrintTarget(ParsedArguments parsed, bool allowExplicitFile) {
+        string? archive = parsed.GetValue("--archive");
+        string? output = parsed.GetValue("--output");
+        if (!string.IsNullOrWhiteSpace(archive) && !string.IsNullOrWhiteSpace(output)) {
+            throw new ArgumentException("Укажите что-то одно: --archive <archive.djvu> или --output <dir|file.djvu>.");
+        }
+        if (!string.IsNullOrWhiteSpace(archive)) {
+            return PrintJobTarget.ToArchive(archive!.Trim(), parsed.GetValue("--at"));
+        }
+        if (string.IsNullOrWhiteSpace(output)) {
+            throw new ArgumentException("Укажите --archive <archive.djvu> [--at <folder>] или --output <dir|file.djvu>.");
+        }
+        string trimmed = output!.Trim();
+        string extension = Path.GetExtension(trimmed);
+        if (allowExplicitFile
+            && (extension.Equals(".djvu", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".djv", StringComparison.OrdinalIgnoreCase))
+            && !Directory.Exists(trimmed)) {
+            return PrintJobTarget.ToFile(trimmed);
+        }
+        return PrintJobTarget.ToDirectory(trimmed);
+    }
+
+    private static PrintJobProcessor BuildPrintProcessor(ParsedArguments parsed, PrintJobTarget target) {
+        PdfRenderOptions renderOptions = BuildPdfRenderOptions(parsed);
+        ArchiveCreationOptions creationOptions = BuildCreationOptions(parsed);
+        return new PrintJobProcessor(target, renderOptions, creationOptions);
+    }
+
+    private static int PrintConvertCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        if (parsed.Positionals.Count != 1) {
+            PrintPrintUsage();
+            return 2;
+        }
+        PrintJobTarget target = BuildPrintTarget(parsed, allowExplicitFile: true);
+        PrintJobProcessor processor = BuildPrintProcessor(parsed, target);
+        using var cancellation = new ConsoleCancellation();
+        PrintJobOutcome outcome;
+        try {
+            outcome = processor.Process(parsed.Positionals[0], cancellation.Token, CreateProgress());
+        } catch (Exception exception) when (
+            exception is IOException
+            || exception is UnauthorizedAccessException
+            || exception is ArgumentException
+            || exception is NotSupportedException
+            || exception is InvalidOperationException) {
+            outcome = new PrintJobOutcome(parsed.Positionals[0], null, 0, false, exception.Message);
+        }
+        if (!outcome.Success) {
+            Console.Error.WriteLine("Ошибка печати: " + (outcome.Error ?? "неизвестная ошибка"));
+            if (parsed.Has("--json")) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    source = outcome.SourcePath,
+                    success = false,
+                    error = outcome.Error,
+                }, JsonOptions));
+            }
+            return 1;
+        }
+        if (parsed.Has("--json")) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                product = ProductName,
+                source = outcome.SourcePath,
+                output = outcome.OutputPath,
+                pages = outcome.PageCount,
+                mode = target.Mode == PrintDeliveryMode.AddToArchive ? "add" : "create",
+            }, JsonOptions));
+        } else {
+            Console.Out.WriteLine(
+                (target.Mode == PrintDeliveryMode.AddToArchive ? "Добавлено в: " : "Создан: ")
+                + outcome.OutputPath);
+            Console.Out.WriteLine("Страниц: " + outcome.PageCount);
+        }
+        return 0;
+    }
+
+    private static int PrintWatchCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        PrintJobTarget target = BuildPrintTarget(parsed, allowExplicitFile: false);
+        PrintJobProcessor processor = BuildPrintProcessor(parsed, target);
+        string inbox = PrintPaths.ResolveInboxDirectory(parsed.GetValue("--inbox"));
+        bool json = parsed.Has("--json");
+        bool once = parsed.Has("--once");
+        using var cancellation = new ConsoleCancellation();
+        if (once) {
+            var worker = new PrintInboxWorker(new PrintInboxWorkerOptions {
+                InboxDirectory = inbox,
+                Processor = processor,
+                KeepProcessedSource = parsed.Has("--keep-source"),
+                StabilityDelay = TimeSpan.Zero,
+            });
+            IReadOnlyList<PrintJobOutcome> outcomes = worker.Sweep(cancellation.Token);
+            if (json) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    inbox,
+                    processed = outcomes.Count,
+                    failed = outcomes.Count(outcome => !outcome.Success),
+                    jobs = outcomes.Select(outcome => new {
+                        source = outcome.SourcePath,
+                        output = outcome.OutputPath,
+                        pages = outcome.PageCount,
+                        success = outcome.Success,
+                        error = outcome.Error,
+                    }).ToArray(),
+                }, JsonOptions));
+            } else if (outcomes.Count == 0) {
+                Console.Out.WriteLine("Нет готовых заданий печати.");
+            } else {
+                foreach (PrintJobOutcome outcome in outcomes) {
+                    WritePrintOutcome(outcome, target, jsonLine: false);
+                }
+            }
+            return outcomes.Any(outcome => !outcome.Success) ? 1 : 0;
+        }
+        if (!json) {
+            Console.Out.WriteLine("Приёмник печати запущен: " + inbox);
+        }
+        var watchWorker = new PrintInboxWorker(new PrintInboxWorkerOptions {
+            InboxDirectory = inbox,
+            Processor = processor,
+            KeepProcessedSource = parsed.Has("--keep-source"),
+            JobCompleted = outcome => WritePrintOutcome(outcome, target, jsonLine: json),
+            ErrorOccurred = exception => Console.Error.WriteLine(
+                "Ошибка приёмника печати: " + exception.Message),
+        });
+        watchWorker.RunAsync(cancellation.Token).GetAwaiter().GetResult();
+        return 0;
+    }
+
+    private static void WritePrintOutcome(PrintJobOutcome outcome, PrintJobTarget target, bool jsonLine) {
+        if (jsonLine) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                source = outcome.SourcePath,
+                output = outcome.OutputPath,
+                pages = outcome.PageCount,
+                success = outcome.Success,
+                error = outcome.Error,
+            }, PrintEventJsonOptions));
+            return;
+        }
+        if (outcome.Success) {
+            Console.Out.WriteLine(
+                (target.Mode == PrintDeliveryMode.AddToArchive ? "Добавлено в: " : "Создан: ")
+                + outcome.OutputPath
+                + " (" + outcome.PageCount.ToString(CultureInfo.InvariantCulture) + " стр.)");
+            return;
+        }
+        Console.Error.WriteLine(
+            "Ошибка печати"
+            + (string.IsNullOrWhiteSpace(outcome.SourcePath) ? "" : " (" + outcome.SourcePath + ")")
+            + ": " + (outcome.Error ?? "неизвестная ошибка"));
+    }
+
+    private static int PrintPrinterCommand(string[] args) {
+        string action = args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal)
+            ? "status"
+            : args[0].ToLowerInvariant();
+        string[] rest = action == "status" && (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
+            ? args
+            : args.Skip(1).ToArray();
+        if (action is not ("status" or "install" or "uninstall")) {
+            Console.Error.WriteLine(
+                "Использование: dvfolio print printer status|install|uninstall [--name \"SARAFF DjVuFolio\"] [--inbox <dir>] [--json]");
+            return 2;
+        }
+        ParsedArguments parsed = ParsedArguments.Parse(rest);
+        VirtualPrinterManager manager = VirtualPrinterManager.CreateDefault();
+        if (!manager.IsSupported) {
+            Console.Error.WriteLine("Виртуальный принтер не поддерживается на этой платформе.");
+            if (parsed.Has("--json")) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    platform = manager.Platform,
+                    supported = false,
+                }, JsonOptions));
+            }
+            return 3;
+        }
+        string printerName = parsed.GetValue("--name") ?? PrintPaths.DefaultPrinterName;
+        string inbox = PrintPaths.ResolveInboxDirectory(parsed.GetValue("--inbox"));
+        string? message = null;
+        if (action == "install") {
+            Directory.CreateDirectory(inbox);
+            manager.Install(printerName, inbox);
+            message = "Виртуальный принтер установлен.";
+        } else if (action == "uninstall") {
+            manager.Uninstall(printerName, inbox);
+            message = "Виртуальный принтер удалён.";
+        }
+        VirtualPrinterStatus status = manager.GetStatus(printerName, inbox);
+        return PrintVirtualPrinterStatus(manager, status, inbox, parsed.Has("--json"), message, action);
+    }
+
+    private static int PrintVirtualPrinterStatus(
+        VirtualPrinterManager manager,
+        VirtualPrinterStatus status,
+        string inbox,
+        bool json,
+        string? message,
+        string action) {
+
+        string? expectedPort = manager.GetPortName(inbox);
+        bool portMatches = status.IsInstalled
+            && PrintPaths.TryGetFullPath(status.PortName, out string actualPort)
+            && PrintPaths.TryGetFullPath(expectedPort, out string expectedFullPort)
+            && string.Equals(
+                Path.TrimEndingDirectorySeparator(actualPort),
+                Path.TrimEndingDirectorySeparator(expectedFullPort),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        if (json) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                product = ProductName,
+                platform = manager.Platform,
+                supported = status.IsSupported,
+                installed = status.IsInstalled,
+                printer = status.PrinterName,
+                port = status.PortName,
+                driver = status.DriverName,
+                inbox,
+                portMatches,
+                message = string.IsNullOrWhiteSpace(status.Message) ? message : status.Message,
+            }, JsonOptions));
+        } else {
+            if (!string.IsNullOrEmpty(message)) {
+                Console.Out.WriteLine(message);
+            }
+            Console.Out.WriteLine("Платформа: " + manager.Platform);
+            Console.Out.WriteLine("Принтер: " + status.PrinterName + (status.IsInstalled ? " (установлен)" : " (не установлен)"));
+            if (!string.IsNullOrWhiteSpace(status.PortName)) {
+                Console.Out.WriteLine("Порт: " + status.PortName);
+            }
+            if (!string.IsNullOrWhiteSpace(status.DriverName)) {
+                Console.Out.WriteLine("Драйвер: " + status.DriverName);
+            }
+            Console.Out.WriteLine("Папка входящих: " + inbox);
+            if (status.IsInstalled && !portMatches && !string.IsNullOrWhiteSpace(expectedPort)) {
+                Console.Out.WriteLine("Принтер указывает на другой порт; переустановите его для текущей папки: " + expectedPort);
+            }
+            if (!string.IsNullOrWhiteSpace(status.Message)) {
+                Console.Out.WriteLine("Сообщение: " + status.Message);
+            }
+        }
+        if (action == "uninstall") {
+            return status.IsInstalled ? 1 : 0;
+        }
+        return action == "install" ? (status.IsInstalled ? 0 : 1) : 0;
+    }
+
     private static int Doctor() {
         EnvironmentReport report = DjVuEnvironment.Probe();
         Console.Out.WriteLine(ProductName + " — диагностика");
@@ -2664,6 +2950,9 @@ internal static class Program {
         Console.Out.WriteLine("  dvfolio rm <archive.djvu> <path> [--keep-pages]");
         Console.Out.WriteLine("  dvfolio scan --list [--backend twain-aux|twainx] [--host <path>] [--json]");
         Console.Out.WriteLine("  dvfolio scan --source N --dpi 300 --pixel-type color|gray|bilevel [--page-size auto|a4|a5|letter|legal|...] [--brightness N] [--contrast N] [--show-ui] [--duplex] [--max-pages N] --output <file.djvu> | --add-to <archive.djvu> [--at <folder>]");
+        Console.Out.WriteLine("  dvfolio print convert <file.pdf> (--output <dir|file.djvu> | --archive <archive.djvu> [--at <folder>]) [--dpi N] [--ocr] [--profile auto] [--overwrite] [--json]");
+        Console.Out.WriteLine("  dvfolio print watch (--output <dir> | --archive <archive.djvu> [--at <folder>]) [--inbox <dir>] [--dpi N] [--ocr] [--profile auto] [--keep-source] [--once] [--json]");
+        Console.Out.WriteLine("  dvfolio print printer status|install|uninstall [--name \"SARAFF DjVuFolio\"] [--inbox <dir>] [--json]");
         Console.Out.WriteLine("  dvfolio doctor");
         Console.Out.WriteLine("  dvfolio integrate install|uninstall|status|open-default-apps [--app <path>] [--context-menu|--no-context-menu] [--assoc|--no-assoc] [--json]");
         Console.Out.WriteLine("  dvfolio profiles list|show <name>|import <file>|export <file>");
@@ -2674,6 +2963,7 @@ internal static class Program {
         Console.Out.WriteLine("  --dry-run поддерживается только командами plan и extract.");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Сканирование: Windows — twain-aux с fallback host net10 -> net8 -> net48; Linux — twainx.");
+        Console.Out.WriteLine("Виртуальный принтер: печать в PDF из любого приложения → автоматическая упаковка в DjVu (dvfolio print watch).");
     }
 
     private static void PrintStatus(string name, bool ok, string detail) {
@@ -2720,6 +3010,7 @@ internal static class Program {
             "--backend", "--source", "--pixel-type", "--page-size", "--brightness", "--contrast",
             "--max-pages", "--output", "--add-to", "--dsm", "--host",
             "--pdf", "--password", "--lang", "--tessdata", "--app",
+            "--inbox", "--archive", "--name",
             "--min-confidence", "--confidence", "--max",
             "--sort", "--merge-policy", "--jobs", "--temp", "--log",
             "--compression", "--quality", "--jpeg-quality", "--rotate", "--rotation", "--angle",

@@ -1,0 +1,245 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Saraff.DjVu.Archiver.Archives;
+using Saraff.DjVu.Archiver.Pdf;
+using Saraff.DjVu.Archiver.Runtime;
+
+namespace Saraff.DjVu.Archiver.Printing;
+
+/// <summary>
+/// Delivers a PDF print job into an archive target.
+/// </summary>
+public delegate PrintJobOutcome PrintArchiveDelivery(
+    string sourcePath,
+    CancellationToken cancellationToken,
+    IProgress<ArchiveProgress>? progress);
+
+/// <summary>
+/// Converts one PDF print job into a DjVu archive.
+/// </summary>
+public sealed class PrintJobProcessor {
+
+    private readonly PrintJobTarget _target;
+    private readonly PdfRenderOptions _renderOptions;
+    private readonly ArchiveCreationOptions _creationOptions;
+    private readonly PrintArchiveDelivery? _archiveDelivery;
+
+    public PrintJobProcessor(
+        PrintJobTarget target,
+        PdfRenderOptions? renderOptions = null,
+        ArchiveCreationOptions? creationOptions = null,
+        PrintArchiveDelivery? archiveDelivery = null) {
+
+        this._target = target ?? throw new ArgumentNullException(nameof(target));
+        this._renderOptions = renderOptions ?? new PdfRenderOptions();
+        this._creationOptions = creationOptions ?? new ArchiveCreationOptions {
+            EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+            AllowOverwrite = true,
+        };
+        this._archiveDelivery = archiveDelivery;
+    }
+
+    public PrintJobOutcome Process(
+        string sourcePath,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        if (string.IsNullOrWhiteSpace(sourcePath)) {
+            throw new ArgumentException("A source PDF path is required.", nameof(sourcePath));
+        }
+        string fullSource = Path.GetFullPath(sourcePath);
+        if (!File.Exists(fullSource)) {
+            throw new FileNotFoundException("The printed PDF file was not found.", fullSource);
+        }
+        if (!string.Equals(Path.GetExtension(fullSource), ".pdf", StringComparison.OrdinalIgnoreCase)) {
+            throw new NotSupportedException("Only PDF print jobs are supported: " + fullSource);
+        }
+        try {
+            if (this._target.Mode == PrintDeliveryMode.AddToArchive) {
+                if (this._archiveDelivery != null) {
+                    return this._archiveDelivery(fullSource, cancellationToken, progress);
+                }
+                return AddToArchiveDirect(
+                    fullSource,
+                    this._target,
+                    this._renderOptions,
+                    this._creationOptions,
+                    cancellationToken,
+                    progress);
+            }
+            return this.CreateArchive(fullSource, cancellationToken, progress);
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (Exception exception) {
+            return new PrintJobOutcome(fullSource, null, 0, false, exception.Message);
+        }
+    }
+
+    private PrintJobOutcome CreateArchive(
+        string sourcePath,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress) {
+
+        string outputPath;
+        if (!string.IsNullOrWhiteSpace(this._target.ExplicitOutputPath)) {
+            outputPath = Path.GetFullPath(this._target.ExplicitOutputPath!);
+            string? directory = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrEmpty(directory)) {
+                Directory.CreateDirectory(directory);
+            }
+        } else {
+            string directory = this._target.OutputDirectory ?? "";
+            if (string.IsNullOrWhiteSpace(directory)) {
+                throw new InvalidOperationException("An output directory is required for printed archives.");
+            }
+            outputPath = PrintOutputNaming.SuggestArchivePath(sourcePath, directory);
+        }
+        ArchiveCreationResult result = PdfArchiveService.CreateArchive(
+            sourcePath,
+            outputPath,
+            this._renderOptions,
+            this._creationOptions,
+            cancellationToken,
+            progress);
+        return new PrintJobOutcome(sourcePath, result.OutputPath, result.PageCount, true, null);
+    }
+
+    public static PrintJobOutcome AddToArchiveDirect(
+        string sourcePath,
+        PrintJobTarget target,
+        PdfRenderOptions renderOptions,
+        ArchiveCreationOptions creationOptions,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) {
+
+        string archivePath = target.ArchivePath?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(archivePath)) {
+            throw new InvalidOperationException("An archive path is required to add printed pages.");
+        }
+        archivePath = Path.GetFullPath(archivePath);
+        string? directory = Path.GetDirectoryName(archivePath);
+        if (!string.IsNullOrEmpty(directory)) {
+            Directory.CreateDirectory(directory);
+        }
+        if (!File.Exists(archivePath)) {
+            ArchiveCreationResult created = PdfArchiveService.CreateArchive(
+                sourcePath,
+                archivePath,
+                renderOptions,
+                creationOptions,
+                cancellationToken,
+                progress);
+            try {
+                PlaceCreatedPagesInFolder(archivePath, target, creationOptions, cancellationToken);
+            } catch {
+                TryDeleteFile(archivePath);
+                throw;
+            }
+            return new PrintJobOutcome(sourcePath, created.OutputPath, created.PageCount, true, null);
+        }
+        var createdFolders = new List<string>();
+        try {
+            if (!string.IsNullOrWhiteSpace(target.FolderPath)) {
+                EnsureFolder(archivePath, target.FolderPath!, createdFolders, creationOptions, cancellationToken);
+            }
+            int before = ArchiveInspector.Read(archivePath).PageCount;
+            ArchiveEditResult result = PdfArchiveService.AddToArchive(
+                archivePath,
+                sourcePath,
+                target.FolderPath,
+                renderOptions,
+                creationOptions,
+                cancellationToken,
+                progress);
+            int added = Math.Max(0, result.PageCount - before);
+            return new PrintJobOutcome(sourcePath, result.ArchivePath, added, true, null);
+        } catch {
+            CleanupCreatedFolders(archivePath, createdFolders, creationOptions);
+            throw;
+        }
+    }
+
+    private static void PlaceCreatedPagesInFolder(
+        string archivePath,
+        PrintJobTarget target,
+        ArchiveCreationOptions creationOptions,
+        CancellationToken cancellationToken) {
+
+        if (string.IsNullOrWhiteSpace(target.FolderPath)) {
+            return;
+        }
+        string folder = target.FolderPath!.Replace('\\', '/').Trim('/');
+        if (folder.Length == 0) {
+            return;
+        }
+        EnsureFolder(archivePath, folder, new List<string>(), creationOptions, cancellationToken);
+        ArchiveInfo info = ArchiveInspector.Read(archivePath);
+        string[] pages = info.Tree.Root.Children
+            .Where(node => node.Kind == ArchiveNodeKind.Page)
+            .Select(node => node.Path)
+            .ToArray();
+        if (pages.Length == 0) {
+            return;
+        }
+        ArchiveEditor.MoveMany(
+            archivePath,
+            pages,
+            folder,
+            options: creationOptions,
+            cancellationToken: cancellationToken);
+    }
+
+    private static void EnsureFolder(
+        string archivePath,
+        string folderPath,
+        ICollection<string> createdFolders,
+        ArchiveCreationOptions options,
+        CancellationToken cancellationToken) {
+
+        string normalized = folderPath.Replace('\\', '/').Trim('/');
+        if (normalized.Length == 0) {
+            return;
+        }
+        string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        string current = "";
+        foreach (string segment in segments) {
+            current = current.Length == 0 ? segment : current + "/" + segment;
+            ArchiveInfo info = ArchiveInspector.Read(archivePath);
+            if (info.Tree.FindFolder(current) != null) {
+                continue;
+            }
+            ArchiveEditor.CreateFolder(archivePath, current, options, cancellationToken);
+            createdFolders.Add(current);
+        }
+    }
+
+    private static void CleanupCreatedFolders(
+        string archivePath,
+        IReadOnlyList<string> createdFolders,
+        ArchiveCreationOptions options) {
+
+        for (int index = createdFolders.Count - 1; index >= 0; index--) {
+            try {
+                ArchiveEditor.Remove(
+                    archivePath,
+                    createdFolders[index],
+                    keepPages: false,
+                    options: options,
+                    cancellationToken: CancellationToken.None);
+            } catch (Exception) {
+            }
+        }
+    }
+
+    private static void TryDeleteFile(string path) {
+        try {
+            if (File.Exists(path)) {
+                File.Delete(path);
+            }
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
+        }
+    }
+}

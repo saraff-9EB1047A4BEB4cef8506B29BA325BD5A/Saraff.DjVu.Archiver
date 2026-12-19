@@ -166,11 +166,12 @@ public partial class ScanReviewWindow : Window {
         var cancellation = new CancellationTokenSource();
         this._applyCancellation = cancellation;
         this._busy = true;
-        this.ViewModel.SetApplying(true);
+        ScanReviewViewModel viewModel = this.ViewModel;
+        viewModel.SetApplying(true);
         this.StatusText.Text = Loc.T("ScanReview.Loading");
         try {
             await Task.Run(
-                () => this.ViewModel.ApplyEdits(snapshot, cancellation.Token),
+                () => viewModel.ApplyEdits(snapshot, cancellation.Token),
                 cancellation.Token);
             if (!this._closed) {
                 this._allowClose = true;
@@ -188,7 +189,7 @@ public partial class ScanReviewWindow : Window {
             }
             this._busy = false;
             if (!this._closed) {
-                this.ViewModel.SetApplying(false);
+                viewModel.SetApplying(false);
             }
             cancellation.Dispose();
         }

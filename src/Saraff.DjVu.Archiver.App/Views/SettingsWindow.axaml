@@ -86,6 +86,42 @@
         </Grid>
         <CheckBox x:Name="OcrReplaceBox" Content="{DynamicResource Loc_Settings_OcrReplace}" />
 
+        <TextBlock Text="{DynamicResource Loc_Settings_VirtualPrinter}" FontWeight="SemiBold" Margin="0,8,0,0" />
+        <StackPanel Spacing="6">
+          <CheckBox x:Name="PrintEnabledCheck" Content="{DynamicResource Loc_Settings_PrintEnabled}" />
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+            <TextBlock Text="{DynamicResource Loc_Settings_PrintMode}" VerticalAlignment="Center" />
+            <ComboBox x:Name="PrintModeBox" Grid.Column="1" Grid.ColumnSpan="2" SelectionChanged="PrintModeBox_SelectionChanged">
+              <ComboBoxItem Content="{DynamicResource Loc_Settings_PrintCreateArchive}" Tag="create" />
+              <ComboBoxItem Content="{DynamicResource Loc_Settings_PrintAddToArchive}" Tag="add" />
+            </ComboBox>
+            <TextBlock Grid.Row="1" Text="{DynamicResource Loc_Settings_PrintOutputFolder}" VerticalAlignment="Center" />
+            <TextBox x:Name="PrintOutputBox" Grid.Row="1" Grid.Column="1" />
+            <Button x:Name="PrintOutputBrowseButton" Grid.Row="1" Grid.Column="2" Content="{DynamicResource Loc_Common_Browse}" Click="PrintOutputBrowse_Click" />
+            <TextBlock Grid.Row="2" Text="{DynamicResource Loc_Settings_PrintArchive}" VerticalAlignment="Center" />
+            <TextBox x:Name="PrintArchiveBox" Grid.Row="2" Grid.Column="1" />
+            <Button x:Name="PrintArchiveBrowseButton" Grid.Row="2" Grid.Column="2" Content="{DynamicResource Loc_Common_Browse}" Click="PrintArchiveBrowse_Click" />
+            <TextBlock Grid.Row="3" Text="{DynamicResource Loc_Settings_PrintFolder}" VerticalAlignment="Center" />
+            <TextBox x:Name="PrintFolderBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" />
+            <TextBlock Grid.Row="4" Text="{DynamicResource Loc_Settings_PrintInbox}" VerticalAlignment="Center" />
+            <TextBox x:Name="PrintInboxBox" Grid.Row="4" Grid.Column="1" />
+            <Button Grid.Row="4" Grid.Column="2" Content="{DynamicResource Loc_Common_Browse}" Click="PrintInboxBrowse_Click" />
+            <TextBlock Grid.Row="5" Text="{DynamicResource Loc_Settings_PrintDpi}" VerticalAlignment="Center" />
+            <StackPanel Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12">
+              <NumericUpDown x:Name="PrintDpiBox" Minimum="50" Maximum="1200" Increment="50" Width="140" />
+              <CheckBox x:Name="PrintOcrCheck" Content="{DynamicResource Loc_Settings_PrintOcr}" />
+            </StackPanel>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="PrintInstallButton" Content="{DynamicResource Loc_Settings_PrintInstall}" Click="PrintInstall_Click" />
+            <Button x:Name="PrintUninstallButton" Content="{DynamicResource Loc_Settings_PrintUninstall}" Click="PrintUninstall_Click" />
+          </StackPanel>
+          <TextBlock x:Name="PrintPrinterStatusText" TextWrapping="Wrap" />
+          <TextBlock x:Name="PrintPlatformHintText" TextWrapping="Wrap" IsVisible="False"
+                     Foreground="{DynamicResource FolioSecondaryTextBrush}" />
+          <TextBlock x:Name="PrintErrorText" Foreground="{DynamicResource FolioErrorBrush}" TextWrapping="Wrap" IsVisible="False" />
+        </StackPanel>
+
         <TextBlock Text="{DynamicResource Loc_Settings_Integration}" FontWeight="SemiBold" Margin="0,8,0,0" />
         <StackPanel Spacing="6">
           <CheckBox x:Name="ContextMenuCheck" Content="{DynamicResource Loc_Settings_ContextMenu}" />

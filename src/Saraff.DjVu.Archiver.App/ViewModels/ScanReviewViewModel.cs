@@ -181,6 +181,8 @@ public sealed class ScanReviewViewModel : ObservableObject {
 
     public bool CanCancel => !this._isApplying;
 
+    public bool IsEditingEnabled => !this._isApplying;
+
     public void SetApplying(bool applying) {
         if (this._isApplying == applying) {
             return;
@@ -188,22 +190,32 @@ public sealed class ScanReviewViewModel : ObservableObject {
         this._isApplying = applying;
         this.OnPropertyChanged(nameof(this.CanConfirm));
         this.OnPropertyChanged(nameof(this.CanCancel));
+        this.OnPropertyChanged(nameof(this.IsEditingEnabled));
     }
 
     public void RotateLeft() {
+        if (this._isApplying) {
+            return;
+        }
         this.SelectedPage?.Rotate(-1);
     }
 
     public void RotateRight() {
+        if (this._isApplying) {
+            return;
+        }
         this.SelectedPage?.Rotate(1);
     }
 
     public void ResetSelected() {
+        if (this._isApplying) {
+            return;
+        }
         this.SelectedPage?.Reset();
     }
 
     public void RemoveSelected() {
-        if (this.SelectedPage == null) {
+        if (this._isApplying || this.SelectedPage == null) {
             return;
         }
         int index = this.Pages.IndexOf(this.SelectedPage);
@@ -226,6 +238,9 @@ public sealed class ScanReviewViewModel : ObservableObject {
     }
 
     public bool MoveSelected(int delta) {
+        if (this._isApplying) {
+            return false;
+        }
         ScanReviewPageViewModel? page = this.SelectedPage;
         if (page == null) {
             return false;

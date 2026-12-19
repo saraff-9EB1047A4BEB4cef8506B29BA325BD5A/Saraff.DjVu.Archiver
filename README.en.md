@@ -23,6 +23,7 @@ an internal file system, scanning, OCR, and extraction with path restoration.
 src/
   Saraff.DjVu.Archiver.Core/               domain, tree, manifest, import, extraction
   Saraff.DjVu.Archiver.Pdf/                PDF import/export (PDFium, SkiaSharp)
+  Saraff.DjVu.Archiver.Printing/           virtual printer and print inbox
   Saraff.DjVu.Archiver.Ocr/                OCR (Tesseract) and text layer
   Saraff.DjVu.Archiver.App/                Avalonia 11 UI
   Saraff.DjVu.Archiver.Cli/                CLI dvfolio
@@ -82,6 +83,8 @@ dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- add out.djvu new
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- add out.djvu --pdf input.pdf --at "Документы" --pages 1-5
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- extract out.djvu --out D:\restore --format png
 dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- profiles list
+dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- print watch --output D:\Printed --dpi 300
+dotnet run -f net10.0 --project src/Saraff.DjVu.Archiver.Cli -- print printer install
 ```
 
 `info` and `test` (archive verification), `plan create|extract` (dry preview),
@@ -102,6 +105,36 @@ Windows CLI build (TwainAux):
 dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --list --backend twain-aux
 dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --source 0 --dpi 300 --pixel-type color --output scan.djvu
 ```
+
+## Virtual printer (print to DjVu)
+
+Printing from any application is converted to `.djvu` automatically:
+
+```text
+dvfolio print printer install
+dvfolio print watch --output D:\Printed --dpi 300
+dvfolio print watch --archive archive.djvu --at "Printed" --ocr
+dvfolio print convert input.pdf --output D:\Printed
+dvfolio print printer status
+dvfolio print printer uninstall
+```
+
+- `print printer install` creates the **SARAFF DjVuFolio** printer: on Windows
+  it uses the built-in `Microsoft Print To PDF` driver with a local file port
+  `PrintInbox\print.pdf` (UAC confirmation is required); on Linux it installs
+  a CUPS `dvfolio` backend and PPD (via `pkexec`, or run as root); on Windows
+  the driver writes to a single fixed file, so concurrently submitted jobs may
+  overwrite each other — print one job at a time (on Linux every job gets a
+  unique name);
+- `print watch` monitors the inbox (default `%AppData%\SARAFF\DjVuFolio\PrintInbox`,
+  on Linux the user configuration directory) and converts ready PDFs into a
+  new archive in `--output` or appends pages to `--archive --at <folder>`;
+  `--once` processes current files once, `--keep-source` keeps the source PDFs;
+- Settings → Virtual printer enables print receiving and installs/removes the
+  printer; when enabled, the GUI starts the receiver on launch; settings are
+  stored in `printing.json`;
+- failed jobs are moved to `PrintInbox\failed` with a matching `.error.txt`;
+  successful jobs are deleted (or stored in `processed`).
 
 ## Shell integration
 
@@ -195,6 +228,9 @@ dvfolio export-tiff archive.djvu out.tif --node "Документы" --pages 1-5
   TwainAux → TwainX fallback;
 - scanner as a source in the Create Archive wizard, scanning into a new
   archive or adding to the current one;
+- virtual printer: printing from any application is captured as PDF by the
+  receiver (`dvfolio print watch`, UI settings) and automatically packed into
+  a new `.djvu` or appended to an existing archive;
 - scanned-page preview with rotation, deletion, reordering, and
   brightness/contrast adjustments; cancelling a scan preserves already
   acquired pages;

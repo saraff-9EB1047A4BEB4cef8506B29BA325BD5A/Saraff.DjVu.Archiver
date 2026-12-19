@@ -25,6 +25,7 @@ using Saraff.DjVu.Archiver.Extraction;
 using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Paths;
 using Saraff.DjVu.Archiver.Pdf;
+using Saraff.DjVu.Archiver.Printing;
 using Saraff.DjVu.Archiver.Runtime;
 
 namespace Saraff.DjVu.Archiver.App.Views;
@@ -69,6 +70,8 @@ public partial class MainWindow : Window {
     private readonly DispatcherTimer _expandTimer = new() {
         Interval = TimeSpan.FromMilliseconds(600),
     };
+    private CancellationTokenSource? _printWatcherCancellation;
+    private Task? _printWatcherTask;
 
     public MainWindow()
         : this(StartupRequest.Empty) {
@@ -87,6 +90,7 @@ public partial class MainWindow : Window {
         LocalizationManager.LanguageChanged += this.Localization_LanguageChanged;
         this.Closed += (_, _) => {
             LocalizationManager.LanguageChanged -= this.Localization_LanguageChanged;
+            this.CancelPrintWatcher();
             this.ViewModel.Dispose();
         };
         this.Closing += this.MainWindow_Closing;
@@ -181,9 +185,145 @@ public partial class MainWindow : Window {
             }
             this._expandTimer.Stop();
         };
+        this.StartPrintWatcher();
         if (startupRequest != null && !startupRequest.IsEmpty) {
             this.Opened += async (_, _) => await this.HandleStartupRequestAsync(startupRequest);
         }
+    }
+
+    private async Task RestartPrintWatcherAsync() {
+        await this.StopPrintWatcherAsync().ConfigureAwait(true);
+        this.StartPrintWatcher();
+    }
+
+    private void StartPrintWatcher() {
+        try {
+            PrintSettings settings = PrintSettingsStore.Load();
+            if (!settings.Enabled) {
+                return;
+            }
+            PrintSettingsIssue issue = settings.GetValidationIssue(out string? issueDetail);
+            if (issue != PrintSettingsIssue.None) {
+                this.ViewModel.Status = Loc.F(
+                    "Status.PrintFailed",
+                    PrintLocalization.FormatValidationIssue(settings, issue, issueDetail));
+                return;
+            }
+            PrintJobTarget target = settings.CreateTarget();
+            PdfRenderOptions renderOptions = settings.CreateRenderOptions();
+            ArchiveCreationOptions creationOptions = settings.CreateCreationOptions(
+                this._appSettings.DefaultProfile);
+            PrintArchiveDelivery? archiveDelivery = null;
+            if (settings.Mode == PrintDeliveryMode.AddToArchive) {
+                archiveDelivery = (sourcePath, cancellationToken, progress) => {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return Dispatcher.UIThread.InvokeAsync(async () => {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return await this.ViewModel.AddPrintedPdfAsync(
+                            sourcePath,
+                            target,
+                            renderOptions,
+                            creationOptions,
+                            cancellationToken).ConfigureAwait(true);
+                    }).GetAwaiter().GetResult();
+                };
+            }
+            var processor = new PrintJobProcessor(
+                target,
+                renderOptions,
+                creationOptions,
+                archiveDelivery);
+            var worker = new PrintInboxWorker(new PrintInboxWorkerOptions {
+                InboxDirectory = settings.ResolveInboxDirectory(),
+                Processor = processor,
+                KeepProcessedSource = settings.KeepProcessedSource,
+                JobCompleted = outcome => this.OnPrintJobCompleted(settings, outcome),
+                ErrorOccurred = exception => Dispatcher.UIThread.Post(
+                    () => this.ViewModel.Status = Loc.F("Status.PrintFailed", exception.Message)),
+            });
+            var cancellation = new CancellationTokenSource();
+            this._printWatcherCancellation = cancellation;
+            this._printWatcherTask = Task.Run(async () => {
+                try {
+                    await worker.RunAsync(cancellation.Token).ConfigureAwait(false);
+                } catch (OperationCanceledException) {
+                } catch (Exception exception) {
+                    Dispatcher.UIThread.Post(
+                        () => this.ViewModel.Status = Loc.F("Status.PrintFailed", exception.Message));
+                }
+            });
+        } catch (Exception exception) when (
+            exception is IOException
+            || exception is UnauthorizedAccessException
+            || exception is ArgumentException
+            || exception is InvalidOperationException
+            || exception is NotSupportedException) {
+            this.ViewModel.Status = Loc.F("Status.PrintFailed", exception.Message);
+        }
+    }
+
+    private async Task StopPrintWatcherAsync() {
+        CancellationTokenSource? cancellation = this._printWatcherCancellation;
+        Task? task = this._printWatcherTask;
+        this._printWatcherCancellation = null;
+        this._printWatcherTask = null;
+        if (cancellation != null) {
+            try {
+                cancellation.Cancel();
+            } catch (ObjectDisposedException) {
+            }
+        }
+        if (task != null) {
+            try {
+                await task.ConfigureAwait(true);
+            } catch (Exception) {
+            }
+        }
+        cancellation?.Dispose();
+    }
+
+    private void CancelPrintWatcher() {
+        CancellationTokenSource? cancellation = this._printWatcherCancellation;
+        Task? task = this._printWatcherTask;
+        this._printWatcherCancellation = null;
+        this._printWatcherTask = null;
+        if (cancellation == null) {
+            return;
+        }
+        try {
+            cancellation.Cancel();
+        } catch (ObjectDisposedException) {
+        }
+        if (task != null) {
+            _ = task.ContinueWith(
+                _ => cancellation.Dispose(),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        } else {
+            cancellation.Dispose();
+        }
+    }
+
+    private void OnPrintJobCompleted(PrintSettings settings, PrintJobOutcome outcome) {
+        Dispatcher.UIThread.Post(async () => {
+            if (!outcome.Success) {
+                this.ViewModel.Status = Loc.F("Status.PrintFailed", outcome.Error ?? "");
+                return;
+            }
+            this.ViewModel.Status = Loc.F(
+                "Status.Printed",
+                Path.GetFileName(outcome.OutputPath ?? ""),
+                outcome.PageCount);
+            if (settings.Mode == PrintDeliveryMode.AddToArchive
+                && !string.IsNullOrWhiteSpace(settings.ArchivePath)
+                && !string.IsNullOrWhiteSpace(this.ViewModel.ArchivePath)
+                && ArchivePathSanitizer.AreSamePath(settings.ArchivePath, this.ViewModel.ArchivePath)
+                && !this.ViewModel.IsDirty
+                && !this.ViewModel.IsBusy) {
+                await this.ViewModel.RefreshAsync();
+            }
+        });
     }
 
     public async Task HandleStartupRequestAsync(StartupRequest request) {
@@ -1075,6 +1215,7 @@ public partial class MainWindow : Window {
 
     private async void Settings_Click(object? sender, RoutedEventArgs e) {
         string previousLanguage = this._appSettings.Language;
+        PrintSettings printSettingsBefore = PrintSettingsStore.Load();
         bool saved = await new SettingsWindow(this._appSettings).ShowDialog<bool>(this);
         if (saved) {
             App.ApplyTheme(this._appSettings.Theme);
@@ -1083,6 +1224,10 @@ public partial class MainWindow : Window {
             }
             this.ViewModel.ApplySettings(this._appSettings);
             this.SaveSettingsSafe();
+            PrintSettings printSettingsAfter = PrintSettingsStore.Load();
+            if (!printSettingsBefore.ContentEquals(printSettingsAfter)) {
+                await this.RestartPrintWatcherAsync();
+            }
         } else {
             this._appSettings.Language = previousLanguage;
         }

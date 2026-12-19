@@ -101,6 +101,41 @@ public sealed class ScanReviewAndEditorTests {
     }
 
     [Fact]
+    public void ReviewViewModel_DisablesEditsWhileEditsAreBeingApplied() {
+        using var temp = new TempDirectory();
+        string captureDir = Path.Combine(temp.Root, "capture");
+        Directory.CreateDirectory(captureDir);
+        string first = Path.Combine(captureDir, "first.png");
+        string second = Path.Combine(captureDir, "second.png");
+        WritePng(first, 4, 2, (_, _) => SKColors.Black);
+        WritePng(second, 4, 2, (_, _) => SKColors.White);
+        var files = new[] {
+            new ScannedFile(first, "image/png", "first.png", 1),
+            new ScannedFile(second, "image/png", "second.png", 2),
+        };
+        using var capture = new ScanCapture(captureDir, files);
+        var viewModel = new ScanReviewViewModel(capture, 300);
+        viewModel.SelectedPage = viewModel.Pages[0];
+
+        viewModel.SetApplying(true);
+
+        Assert.False(viewModel.IsEditingEnabled);
+        Assert.False(viewModel.CanConfirm);
+        viewModel.RotateRight();
+        viewModel.MoveSelectedDown();
+        viewModel.RemoveSelected();
+        Assert.Equal(2, viewModel.Pages.Count);
+        Assert.Same(files[0].Path, viewModel.Pages[0].OriginalPath);
+        Assert.False(viewModel.Pages[0].IsModified);
+
+        viewModel.SetApplying(false);
+
+        Assert.True(viewModel.IsEditingEnabled);
+        viewModel.RotateRight();
+        Assert.True(viewModel.Pages[0].IsModified);
+    }
+
+    [Fact]
     public void PageEditor_RotatesEveryFrameOfMultipageTiff() {
         using var temp = new TempDirectory();
         string source = Path.Combine(temp.Root, "multipage.tif");

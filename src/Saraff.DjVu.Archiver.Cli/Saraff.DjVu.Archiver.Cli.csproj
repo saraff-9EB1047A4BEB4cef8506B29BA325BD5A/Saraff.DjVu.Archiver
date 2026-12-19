@@ -16,6 +16,7 @@
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Integration\Saraff.DjVu.Archiver.Integration.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.TwainX\Saraff.DjVu.Archiver.Scanning.TwainX.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Pdf\Saraff.DjVu.Archiver.Pdf.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Printing\Saraff.DjVu.Archiver.Printing.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Ocr\Saraff.DjVu.Archiver.Ocr.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.Twain\Saraff.DjVu.Archiver.Scanning.Twain.csproj"
                       Condition="'$(TargetFramework)' == 'net10.0-windows'" />
