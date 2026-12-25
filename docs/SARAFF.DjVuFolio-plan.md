@@ -202,6 +202,7 @@ ZIP/7z с DjVu-вложениями и предпросмотром.
 Saraff.DjVu.Archiver/
 ├── src/
 │   ├── Saraff.DjVu.Archiver.Core/
+│   ├── Saraff.DjVu.Archiver.Composition/
 │   ├── Saraff.DjVu.Archiver.App/
 │   ├── Saraff.DjVu.Archiver.Cli/
 │   ├── Saraff.DjVu.Archiver.Scanning.Twain/
@@ -221,6 +222,7 @@ Namespace:
 Saraff.DjVu.Archiver
 Saraff.DjVu.Archiver.App
 Saraff.DjVu.Archiver.Cli
+Saraff.DjVu.Archiver.Composition
 Saraff.DjVu.Archiver.Scanning.Twain
 Saraff.DjVu.Archiver.Scanning.TwainX
 Saraff.DjVu.Archiver.Scanning.Twain.Host
@@ -857,8 +859,10 @@ dvfolio export-pdf archive.djvu out.pdf --node "2024" --no-text
 ### 7.1 Проекты и зависимости
 
 - `Core` → `Saraff.DjVu`, `Saraff.DjVu.Tiff`, SkiaSharp;
-- `App` → Core + Avalonia;
-- `Cli` → Core;
+- `Composition` → `Saraff.IoC`, Core, Integration, Ocr, Pdf, Printing,
+  Scanning.*; единая регистрация сервисов и адаптеров для App, CLI и тестов;
+- `App` → Core, Composition + Avalonia;
+- `Cli` → Core, Composition;
 - `Scanning.Twain` → Core + `Saraff.Twain` + `Saraff.Twain.Aux`
   (`net10.0-windows`);
 - `Scanning.TwainX` → Core + `Saraff.TwainX` (`net10.0`);
@@ -870,7 +874,10 @@ dvfolio export-pdf archive.djvu out.pdf --node "2024" --no-text
 
 Core не зависит от UI и сканера. App подключает сканерные провайдеры
 условно по ОС. Aux host-бинарники `net10`/`net8`/`net48` × `x64`/`x86`
-кладутся в поставку отдельно.
+кладутся в поставку отдельно. `Composition` — единственное место, где
+используется `Saraff.IoC`; библиотеки сохраняют статические фасады, а
+адаптеры из `Composition`/`Abstractions` делегируют им вызовы. Подробности
+внедрения — в `docs/SARAFF.DjVuFolio-ioc-plan.md`.
 
 ### 7.2 Потоки
 
@@ -1218,6 +1225,7 @@ dvfolio help        — справка
 Saraff.DjVu.Archiver/
 ├── src/
 │   ├── Saraff.DjVu.Archiver.Core/
+│   ├── Saraff.DjVu.Archiver.Composition/
 │   ├── Saraff.DjVu.Archiver.App/
 │   ├── Saraff.DjVu.Archiver.Cli/
 │   ├── Saraff.DjVu.Archiver.Integration/

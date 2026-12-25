@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Saraff.DjVu.Archiver.Archives;
+using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Runtime;
 
@@ -25,12 +26,49 @@ public sealed class PrintJobProcessor {
     private readonly PdfRenderOptions _renderOptions;
     private readonly ArchiveCreationOptions _creationOptions;
     private readonly PrintArchiveDelivery? _archiveDelivery;
+    private readonly IPdfArchiveService _pdfService;
+    private readonly IArchiveInspector _inspector;
+    private readonly IArchiveEditor _editor;
 
     public PrintJobProcessor(
         PrintJobTarget target,
         PdfRenderOptions? renderOptions = null,
         ArchiveCreationOptions? creationOptions = null,
-        PrintArchiveDelivery? archiveDelivery = null) {
+        PrintArchiveDelivery? archiveDelivery = null)
+        : this(
+            target,
+            renderOptions,
+            creationOptions,
+            archiveDelivery,
+            new PdfArchiveServiceAdapter(new TesseractOcrEngine()),
+            new ArchiveInspectorAdapter(),
+            new ArchiveEditorAdapter()) {
+    }
+
+    public PrintJobProcessor(
+        PrintJobTarget target,
+        PdfRenderOptions? renderOptions,
+        ArchiveCreationOptions? creationOptions,
+        PrintArchiveDelivery? archiveDelivery,
+        IPdfArchiveService pdfService)
+        : this(
+            target,
+            renderOptions,
+            creationOptions,
+            archiveDelivery,
+            pdfService,
+            new ArchiveInspectorAdapter(),
+            new ArchiveEditorAdapter()) {
+    }
+
+    public PrintJobProcessor(
+        PrintJobTarget target,
+        PdfRenderOptions? renderOptions,
+        ArchiveCreationOptions? creationOptions,
+        PrintArchiveDelivery? archiveDelivery,
+        IPdfArchiveService pdfService,
+        IArchiveInspector inspector,
+        IArchiveEditor editor) {
 
         this._target = target ?? throw new ArgumentNullException(nameof(target));
         this._renderOptions = renderOptions ?? new PdfRenderOptions();
@@ -39,6 +77,9 @@ public sealed class PrintJobProcessor {
             AllowOverwrite = true,
         };
         this._archiveDelivery = archiveDelivery;
+        this._pdfService = pdfService ?? throw new ArgumentNullException(nameof(pdfService));
+        this._inspector = inspector ?? throw new ArgumentNullException(nameof(inspector));
+        this._editor = editor ?? throw new ArgumentNullException(nameof(editor));
     }
 
     public PrintJobOutcome Process(
@@ -67,7 +108,10 @@ public sealed class PrintJobProcessor {
                     this._renderOptions,
                     this._creationOptions,
                     cancellationToken,
-                    progress);
+                    progress,
+                    this._pdfService,
+                    this._inspector,
+                    this._editor);
             }
             return this.CreateArchive(fullSource, cancellationToken, progress);
         } catch (OperationCanceledException) {
@@ -96,7 +140,7 @@ public sealed class PrintJobProcessor {
             }
             outputPath = PrintOutputNaming.SuggestArchivePath(sourcePath, directory);
         }
-        ArchiveCreationResult result = PdfArchiveService.CreateArchive(
+        ArchiveCreationResult result = this._pdfService.CreateArchive(
             sourcePath,
             outputPath,
             this._renderOptions,
@@ -112,8 +156,57 @@ public sealed class PrintJobProcessor {
         PdfRenderOptions renderOptions,
         ArchiveCreationOptions creationOptions,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null) =>
+        AddToArchiveDirect(
+            sourcePath,
+            target,
+            renderOptions,
+            creationOptions,
+            cancellationToken,
+            progress,
+            new PdfArchiveServiceAdapter(new TesseractOcrEngine()),
+            new ArchiveInspectorAdapter(),
+            new ArchiveEditorAdapter());
 
+    public static PrintJobOutcome AddToArchiveDirect(
+        string sourcePath,
+        PrintJobTarget target,
+        PdfRenderOptions renderOptions,
+        ArchiveCreationOptions creationOptions,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress,
+        IPdfArchiveService pdfService) =>
+        AddToArchiveDirect(
+            sourcePath,
+            target,
+            renderOptions,
+            creationOptions,
+            cancellationToken,
+            progress,
+            pdfService,
+            new ArchiveInspectorAdapter(),
+            new ArchiveEditorAdapter());
+
+    public static PrintJobOutcome AddToArchiveDirect(
+        string sourcePath,
+        PrintJobTarget target,
+        PdfRenderOptions renderOptions,
+        ArchiveCreationOptions creationOptions,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress,
+        IPdfArchiveService pdfService,
+        IArchiveInspector inspector,
+        IArchiveEditor editor) {
+
+        if (pdfService == null) {
+            throw new ArgumentNullException(nameof(pdfService));
+        }
+        if (inspector == null) {
+            throw new ArgumentNullException(nameof(inspector));
+        }
+        if (editor == null) {
+            throw new ArgumentNullException(nameof(editor));
+        }
         string archivePath = target.ArchivePath?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(archivePath)) {
             throw new InvalidOperationException("An archive path is required to add printed pages.");
@@ -124,7 +217,7 @@ public sealed class PrintJobProcessor {
             Directory.CreateDirectory(directory);
         }
         if (!File.Exists(archivePath)) {
-            ArchiveCreationResult created = PdfArchiveService.CreateArchive(
+            ArchiveCreationResult created = pdfService.CreateArchive(
                 sourcePath,
                 archivePath,
                 renderOptions,
@@ -132,7 +225,13 @@ public sealed class PrintJobProcessor {
                 cancellationToken,
                 progress);
             try {
-                PlaceCreatedPagesInFolder(archivePath, target, creationOptions, cancellationToken);
+                PlaceCreatedPagesInFolder(
+                    archivePath,
+                    target,
+                    creationOptions,
+                    cancellationToken,
+                    inspector,
+                    editor);
             } catch {
                 TryDeleteFile(archivePath);
                 throw;
@@ -142,10 +241,17 @@ public sealed class PrintJobProcessor {
         var createdFolders = new List<string>();
         try {
             if (!string.IsNullOrWhiteSpace(target.FolderPath)) {
-                EnsureFolder(archivePath, target.FolderPath!, createdFolders, creationOptions, cancellationToken);
+                EnsureFolder(
+                    archivePath,
+                    target.FolderPath!,
+                    createdFolders,
+                    creationOptions,
+                    cancellationToken,
+                    inspector,
+                    editor);
             }
-            int before = ArchiveInspector.Read(archivePath).PageCount;
-            ArchiveEditResult result = PdfArchiveService.AddToArchive(
+            int before = inspector.Read(archivePath).PageCount;
+            ArchiveEditResult result = pdfService.AddToArchive(
                 archivePath,
                 sourcePath,
                 target.FolderPath,
@@ -156,7 +262,7 @@ public sealed class PrintJobProcessor {
             int added = Math.Max(0, result.PageCount - before);
             return new PrintJobOutcome(sourcePath, result.ArchivePath, added, true, null);
         } catch {
-            CleanupCreatedFolders(archivePath, createdFolders, creationOptions);
+            CleanupCreatedFolders(archivePath, createdFolders, creationOptions, editor);
             throw;
         }
     }
@@ -165,7 +271,9 @@ public sealed class PrintJobProcessor {
         string archivePath,
         PrintJobTarget target,
         ArchiveCreationOptions creationOptions,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken,
+        IArchiveInspector inspector,
+        IArchiveEditor editor) {
 
         if (string.IsNullOrWhiteSpace(target.FolderPath)) {
             return;
@@ -174,8 +282,15 @@ public sealed class PrintJobProcessor {
         if (folder.Length == 0) {
             return;
         }
-        EnsureFolder(archivePath, folder, new List<string>(), creationOptions, cancellationToken);
-        ArchiveInfo info = ArchiveInspector.Read(archivePath);
+        EnsureFolder(
+            archivePath,
+            folder,
+            new List<string>(),
+            creationOptions,
+            cancellationToken,
+            inspector,
+            editor);
+        ArchiveInfo info = inspector.Read(archivePath);
         string[] pages = info.Tree.Root.Children
             .Where(node => node.Kind == ArchiveNodeKind.Page)
             .Select(node => node.Path)
@@ -183,7 +298,7 @@ public sealed class PrintJobProcessor {
         if (pages.Length == 0) {
             return;
         }
-        ArchiveEditor.MoveMany(
+        editor.MoveMany(
             archivePath,
             pages,
             folder,
@@ -196,7 +311,9 @@ public sealed class PrintJobProcessor {
         string folderPath,
         ICollection<string> createdFolders,
         ArchiveCreationOptions options,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken,
+        IArchiveInspector inspector,
+        IArchiveEditor editor) {
 
         string normalized = folderPath.Replace('\\', '/').Trim('/');
         if (normalized.Length == 0) {
@@ -206,11 +323,11 @@ public sealed class PrintJobProcessor {
         string current = "";
         foreach (string segment in segments) {
             current = current.Length == 0 ? segment : current + "/" + segment;
-            ArchiveInfo info = ArchiveInspector.Read(archivePath);
+            ArchiveInfo info = inspector.Read(archivePath);
             if (info.Tree.FindFolder(current) != null) {
                 continue;
             }
-            ArchiveEditor.CreateFolder(archivePath, current, options, cancellationToken);
+            editor.CreateFolder(archivePath, current, options, cancellationToken);
             createdFolders.Add(current);
         }
     }
@@ -218,11 +335,12 @@ public sealed class PrintJobProcessor {
     private static void CleanupCreatedFolders(
         string archivePath,
         IReadOnlyList<string> createdFolders,
-        ArchiveCreationOptions options) {
+        ArchiveCreationOptions options,
+        IArchiveEditor editor) {
 
         for (int index = createdFolders.Count - 1; index >= 0; index--) {
             try {
-                ArchiveEditor.Remove(
+                editor.Remove(
                     archivePath,
                     createdFolders[index],
                     keepPages: false,

@@ -16,6 +16,7 @@ using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Runtime;
 using Saraff.DjVu.Native;
+using Saraff.IoC;
 using SkiaSharp;
 
 namespace Saraff.DjVu.Archiver.Tests;
@@ -1100,6 +1101,100 @@ public sealed class M5PdfOcrTests {
     }
 
     [SkippableFact]
+    public void Ocr_InjectedEngineDoesNotRequireTessdata() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "HELLO");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        var engine = new FakeOcrEngine("FAKE");
+
+        int count = ArchiveOcrService.RecognizeWithEngine(
+            archive,
+            new OcrOptions {
+                Language = "eng",
+                TessdataPath = Path.Combine(temp.Root, "missing-tessdata"),
+                ReplaceExisting = true,
+            },
+            engine);
+
+        Assert.Equal(1, count);
+        Assert.Equal(1, engine.Calls);
+        using DjVuDocument document = DjVuDocument.Open(archive);
+        Assert.Contains("FAKE", document.GetPageText(0), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [SkippableFact]
+    public void Pdf_ExportAndImport_UseInjectedOcrEngineThroughContainer() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string png = Path.Combine(temp.Root, "page.png");
+        WritePng(png, "HELLO");
+        string archive = Path.Combine(temp.Root, "archive.djvu");
+        var request = new ImportRequest { IncludeRootFolder = false };
+        request.Sources.Add(png);
+        ArchiveCreator.Create(
+            ImportPlanner.Create(request),
+            archive,
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        var engine = new FakeOcrEngine("FAKE");
+        using var container = TestServices.CreateContainer(
+            services => services.RegisterInstance<IOcrEngine>(engine));
+        using var scope = container.CreateScope();
+        string missingTessdata = Path.Combine(temp.Root, "missing-tessdata");
+        IPdfExporter exporter = scope.Resolve<IPdfExporter>()!;
+
+        using (FileStream stream = File.Create(Path.Combine(temp.Root, "export.pdf"))) {
+            exporter.Export(archive, stream, new PdfExportOptions {
+                IncludeTextLayer = true,
+                IncludeOutline = false,
+                Ocr = true,
+                OcrLanguage = "eng",
+                OcrTessdataPath = missingTessdata,
+            });
+        }
+        Assert.Equal(1, engine.Calls);
+
+        string pdf = Path.Combine(temp.Root, "input.pdf");
+        CreatePdf(pdf, "HELLO", pages: 1);
+        string imported = Path.Combine(temp.Root, "imported.djvu");
+        IPdfArchiveService pdfService = scope.Resolve<IPdfArchiveService>()!;
+        pdfService.CreateArchive(
+            pdf,
+            imported,
+            new PdfRenderOptions {
+                Dpi = 100,
+                TextMode = PdfTextMode.None,
+                Ocr = true,
+                OcrLanguage = "eng",
+                OcrTessdataPath = missingTessdata,
+            },
+            new ArchiveCreationOptions {
+                EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),
+                EncodeOptions = new DjVuEncodeOptions { Lossless = true },
+            });
+        Assert.Equal(2, engine.Calls);
+        using DjVuDocument importedDocument = DjVuDocument.Open(imported);
+        Assert.Contains("FAKE", importedDocument.GetPageText(0), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [SkippableFact]
     public void Ocr_AddsTextLayerToArchive() {
         EnvironmentReport environment = DjVuEnvironment.Probe();
         Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
@@ -1155,6 +1250,30 @@ public sealed class M5PdfOcrTests {
         string? text = document.GetPageText(0);
         Assert.False(string.IsNullOrWhiteSpace(text));
         Assert.Contains("HELLO", text!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class FakeOcrEngine : IOcrEngine {
+
+        private readonly string _text;
+
+        public FakeOcrEngine(string text) {
+            this._text = text;
+        }
+
+        public int Calls { get; private set; }
+
+        public OcrPage RecognizePng(
+            string pngPath,
+            string language = "rus+eng",
+            string? tessdataPath = null) {
+
+            this.Calls++;
+            return new OcrPage(new[] {
+                new OcrLine(new[] {
+                    new OcrWord(this._text, 10, 10, 30, 20, 99),
+                }),
+            });
+        }
     }
 
     private sealed record PdfBookmarkSnapshot(

@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Core\Saraff.DjVu.Archiver.Core.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Composition\Saraff.DjVu.Archiver.Composition.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Integration\Saraff.DjVu.Archiver.Integration.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.TwainX\Saraff.DjVu.Archiver.Scanning.TwainX.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Pdf\Saraff.DjVu.Archiver.Pdf.csproj" />
@@ -20,6 +21,12 @@
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Ocr\Saraff.DjVu.Archiver.Ocr.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Scanning.Twain\Saraff.DjVu.Archiver.Scanning.Twain.csproj"
                       Condition="'$(TargetFramework)' == 'net10.0-windows'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Saraff.DjVu.Archiver.Tests</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <Target Name="CopyTwainAuxHost" AfterTargets="Build" Condition="'$(TargetFramework)' == 'net10.0-windows'">

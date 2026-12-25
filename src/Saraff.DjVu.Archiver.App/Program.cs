@@ -1,6 +1,8 @@
 ﻿using System;
 using Avalonia;
 using Saraff.DjVu.Archiver.App.Services;
+using Saraff.DjVu.Archiver.Composition;
+using Saraff.IoC;
 
 namespace Saraff.DjVu.Archiver.App;
 
@@ -15,6 +17,10 @@ internal static class Program {
     public static string? StartupArchivePath => InitialRequest.ArchivePath;
 
     public static SingleInstanceCoordinator? Instance { get; private set; }
+
+    public static ServiceContainer? Container { get; private set; }
+
+    public static IServiceScope? ApplicationScope { get; private set; }
 
     public static event Action<StartupRequest>? StartupRequestReceived {
         add {
@@ -51,7 +57,24 @@ internal static class Program {
         } else {
             Instance = coordinator;
         }
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        var container = ArchiverContainer.Create();
+        Container = container;
+        var settingsStore = new AppSettingsStore();
+        AppSettings settings = settingsStore.Load();
+        AppServices.Register(container, settings, settingsStore);
+        container.RegisterInstance(InitialRequest);
+        if (Instance != null) {
+            container.RegisterInstance(Instance);
+        }
+        ApplicationScope = container.CreateScope();
+        try {
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        } finally {
+            ApplicationScope?.Dispose();
+            ApplicationScope = null;
+            Container = null;
+            container.Dispose();
+        }
     }
 
     public static AppBuilder BuildAvaloniaApp() {

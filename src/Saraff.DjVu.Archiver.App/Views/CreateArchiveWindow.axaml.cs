@@ -66,23 +66,43 @@ public partial class CreateArchiveWindow : Window {
 
     private readonly ObservableCollection<CreateArchiveSource> _sources = new();
     private readonly AppSettings _appSettings;
+    private readonly MainWindowViewModel _mainViewModel;
+    private readonly AppDependencies _dependencies;
+    private readonly AppWindowComposition? _defaultComposition;
     private readonly ScanSourceStager _scanStager = new();
     private bool _stagerTransferred;
     private bool _initializing = true;
     private string? _lastSuggestedOutput;
 
     public CreateArchiveWindow()
-        : this(null, new AppSettings()) {
+        : this(AppServices.CreateDefaultMainWindow()) {
     }
 
-    public CreateArchiveWindow(IReadOnlyList<string>? initialSources, AppSettings appSettings) {
+    private CreateArchiveWindow(AppWindowComposition composition)
+        : this(
+            null,
+            composition.Dependencies.Settings,
+            composition.ViewModel,
+            composition.Dependencies) {
+        this._defaultComposition = composition;
+        this.Closed += (_, _) => this._defaultComposition?.Dispose();
+    }
+
+    public CreateArchiveWindow(
+        IReadOnlyList<string>? initialSources,
+        AppSettings appSettings,
+        MainWindowViewModel mainViewModel,
+        AppDependencies dependencies) {
+
         this.InitializeComponent();
         this._appSettings = appSettings;
+        this._mainViewModel = mainViewModel;
+        this._dependencies = dependencies ?? throw new ArgumentNullException(nameof(dependencies));
         this.SourcesList.ItemsSource = this._sources;
-        this.ProfileBox.ItemsSource = CompressionProfileStore.Shared.All;
-        this.ProfileBox.SelectedItem = CompressionProfileStore.Shared.All.FirstOrDefault(
+        this.ProfileBox.ItemsSource = this._dependencies.ProfileStore.All;
+        this.ProfileBox.SelectedItem = this._dependencies.ProfileStore.All.FirstOrDefault(
             profile => string.Equals(profile.Name, appSettings.DefaultProfile, StringComparison.OrdinalIgnoreCase))
-            ?? CompressionProfileStore.Shared.Get("auto");
+            ?? this._dependencies.ProfileStore.Get("auto");
         this.AutoDpi.IsChecked = appSettings.CreateDpi <= 0;
         this.DpiBox.Text = (appSettings.CreateDpi > 0 ? appSettings.CreateDpi : 300).ToString();
         this.IncludeRootFolder.IsChecked = appSettings.IncludeRootFolder;
@@ -188,7 +208,7 @@ public partial class CreateArchiveWindow : Window {
     }
 
     private async void AddScanner_Click(object? sender, RoutedEventArgs e) {
-        var window = new ScanWindow(this._appSettings, captureOnly: true);
+        var window = new ScanWindow(this._mainViewModel, this._appSettings, this._dependencies, captureOnly: true);
         ScanCapture? capture = await window.ShowDialog<ScanCapture?>(this);
         window.ViewModel.SaveSettings(this._appSettings);
         if (capture == null) {
@@ -394,7 +414,7 @@ public partial class CreateArchiveWindow : Window {
             return;
         }
         CompressionProfile profile = this.ProfileBox.SelectedItem as CompressionProfile
-            ?? CompressionProfileStore.Shared.Get("auto");
+            ?? this._dependencies.ProfileStore.Get("auto");
         var settings = new ArchiveCreationSettings(
             profile.Name,
             dpi,

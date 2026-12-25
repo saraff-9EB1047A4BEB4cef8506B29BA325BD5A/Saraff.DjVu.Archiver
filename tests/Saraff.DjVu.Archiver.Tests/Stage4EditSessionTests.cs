@@ -1,9 +1,10 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.App.Services;
+using Saraff.IoC;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Import;
 using Saraff.DjVu.Archiver.Runtime;
@@ -464,7 +465,9 @@ public sealed class Stage4EditSessionTests {
         string target = Path.Combine(temp.Root, "copy", "saved-as.djvu");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         File.WriteAllText(target, "existing");
-        var session = new ArchiveSession();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var session = testScope.Resolve<ArchiveSession>()!;
         session.Load(archive);
         await session.RenameAsync("input/page-1.png", "cover.png");
         Assert.True(session.HasUnsavedChanges);
@@ -489,7 +492,9 @@ public sealed class Stage4EditSessionTests {
         using var temp = new TempDirectory();
         string archive = CreateIndirectArchive(temp, 2);
         string target = Path.Combine(Path.GetDirectoryName(archive)!, "copy.djvu");
-        var session = new ArchiveSession();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var session = testScope.Resolve<ArchiveSession>()!;
         session.Load(archive);
         await session.SaveAsAsync(target);
         ArchiveInfo copied = ArchiveInspector.Read(target);
@@ -508,7 +513,9 @@ public sealed class Stage4EditSessionTests {
         string archive = CreateIndirectArchive(temp, 2);
         Assert.True(DjVuIndirectLayout.TryRead(archive, 2, out DjVuIndirectLayout? layout));
         string component = layout!.Entries[0].FilePath;
-        var session = new ArchiveSession();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var session = testScope.Resolve<ArchiveSession>()!;
         session.Load(archive);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => session.SaveAsAsync(component));
@@ -527,7 +534,9 @@ public sealed class Stage4EditSessionTests {
         string archive = CreateBundledArchive(temp, 2);
         string corrupt = Path.Combine(temp.Root, "corrupt.djvu");
         File.WriteAllText(corrupt, "not a djvu document");
-        var session = new ArchiveSession();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var session = testScope.Resolve<ArchiveSession>()!;
         session.Load(archive);
         await session.RenameAsync("input/page-1.png", "cover.png");
 

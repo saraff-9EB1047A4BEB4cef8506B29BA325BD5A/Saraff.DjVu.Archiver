@@ -20,7 +20,41 @@ namespace Saraff.DjVu.Archiver.App.Services;
 
 internal sealed class ArchiveSession {
 
+    private readonly IArchiveInspector _inspector;
+    private readonly IArchiveCreator _creator;
+    private readonly IArchiveEditSessionFactory _editSessionFactory;
+    private readonly IArchiveExtractor _extractor;
+    private readonly IArchiveTextService _textService;
+    private readonly IArchiveOcrService _ocrService;
+    private readonly IPdfArchiveService _pdfService;
+    private readonly IPdfExporter _pdfExporter;
+    private readonly IMultiPageTiffExporter _tiffExporter;
+    private readonly CompressionProfileStore _profileStore;
     private ArchiveEditSession? editSession;
+
+    public ArchiveSession(
+        IArchiveInspector inspector,
+        IArchiveCreator creator,
+        IArchiveEditSessionFactory editSessionFactory,
+        IArchiveExtractor extractor,
+        IArchiveTextService textService,
+        IArchiveOcrService ocrService,
+        IPdfArchiveService pdfService,
+        IPdfExporter pdfExporter,
+        IMultiPageTiffExporter tiffExporter,
+        CompressionProfileStore profileStore) {
+
+        this._inspector = inspector ?? throw new ArgumentNullException(nameof(inspector));
+        this._creator = creator ?? throw new ArgumentNullException(nameof(creator));
+        this._editSessionFactory = editSessionFactory ?? throw new ArgumentNullException(nameof(editSessionFactory));
+        this._extractor = extractor ?? throw new ArgumentNullException(nameof(extractor));
+        this._textService = textService ?? throw new ArgumentNullException(nameof(textService));
+        this._ocrService = ocrService ?? throw new ArgumentNullException(nameof(ocrService));
+        this._pdfService = pdfService ?? throw new ArgumentNullException(nameof(pdfService));
+        this._pdfExporter = pdfExporter ?? throw new ArgumentNullException(nameof(pdfExporter));
+        this._tiffExporter = tiffExporter ?? throw new ArgumentNullException(nameof(tiffExporter));
+        this._profileStore = profileStore ?? throw new ArgumentNullException(nameof(profileStore));
+    }
 
     public ArchiveInfo? Info { get; private set; }
 
@@ -37,7 +71,7 @@ internal sealed class ArchiveSession {
     public bool CanRedo => this.editSession?.CanRedo == true;
 
     public void Load(string path) {
-        ArchiveInfo info = ArchiveInspector.Read(path);
+        ArchiveInfo info = this._inspector.Read(path);
         this.editSession = null;
         this.Info = info;
     }
@@ -50,7 +84,7 @@ internal sealed class ArchiveSession {
             return;
         }
         if (this.Info != null) {
-            this.Info = ArchiveInspector.Read(this.Info.Path);
+            this.Info = this._inspector.Read(this.Info.Path);
         }
     }
 
@@ -62,7 +96,7 @@ internal sealed class ArchiveSession {
             : StringComparison.Ordinal;
         if (this.editSession == null
             || !string.Equals(this.editSession.ArchivePath, info.Path, comparison)) {
-            this.editSession = ArchiveEditSession.Open(
+            this.editSession = this._editSessionFactory.Open(
                 info.Path,
                 CreateOptions(this.CreationSettings, cancellationToken),
                 cancellationToken);
@@ -192,7 +226,7 @@ internal sealed class ArchiveSession {
             ImportPlan plan = ImportPlanner.Create(request);
             ArchiveCreationOptions options = CreateOptions(settings, cancellationToken, allowOverwrite);
             options.ConfirmSkipImage = confirmSkipImage;
-            return ArchiveCreator.Create(
+            return this._creator.Create(
                 plan,
                 outputPath,
                 options,
@@ -221,7 +255,7 @@ internal sealed class ArchiveSession {
             ImportBatchPlan batch = ImportPlanner.CreateBatch(request);
             ArchiveCreationOptions options = CreateOptions(settings, cancellationToken, allowOverwrite);
             options.ConfirmSkipImage = confirmSkipImage;
-            return ArchiveCreator.CreateBatch(
+            return this._creator.CreateBatch(
                 batch,
                 outputDirectory,
                 options,
@@ -268,7 +302,7 @@ internal sealed class ArchiveSession {
         bool allowOverwrite = false) {
 
         await Task.Run(() => {
-            PdfArchiveService.CreateArchive(
+            this._pdfService.CreateArchive(
                 pdfPath,
                 outputPath,
                 renderOptions,
@@ -290,7 +324,7 @@ internal sealed class ArchiveSession {
         IProgress<ArchiveProgress>? progress = null) {
 
         await Task.Run(() => {
-            PdfArchiveService.AddToArchive(
+            this._pdfService.AddToArchive(
                 archivePath,
                 pdfPath,
                 folderPath,
@@ -309,7 +343,7 @@ internal sealed class ArchiveSession {
         IProgress<ArchiveProgress>? progress = null) {
 
         int count = await Task.Run(
-            () => ArchiveOcrService.Recognize(archivePath, options, cancellationToken, progress),
+            () => this._ocrService.Recognize(archivePath, options, cancellationToken, progress),
             cancellationToken).ConfigureAwait(false);
         this.Load(archivePath);
         return count;
@@ -323,7 +357,7 @@ internal sealed class ArchiveSession {
         IProgress<ArchiveProgress>? progress = null) {
 
         return await Task.Run(
-            () => ArchiveTextService.Search(archivePath, query, options, cancellationToken, progress),
+            () => this._textService.Search(archivePath, query, options, cancellationToken, progress),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -353,7 +387,7 @@ internal sealed class ArchiveSession {
                     temporary,
                     append: false,
                     new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true))) {
-                    result = ArchiveTextService.Export(
+                    result = this._textService.Export(
                         archivePath,
                         writer,
                         options,
@@ -402,7 +436,7 @@ internal sealed class ArchiveSession {
                 int count;
                 using (FileStream stream = File.Create(temporary)) {
                     if (exportOptions == null && nodePaths == null) {
-                        count = SkiaPdfExporter.Export(
+                        count = this._pdfExporter.Export(
                             archivePath,
                             stream,
                             nodePath,
@@ -421,7 +455,7 @@ internal sealed class ArchiveSession {
                             options.NodePaths = nodePaths is { Count: > 0 } ? nodePaths : null;
                         }
                         options.PageIndices ??= pageIndices;
-                        count = SkiaPdfExporter.Export(
+                        count = this._pdfExporter.Export(
                             archivePath,
                             stream,
                             options,
@@ -467,7 +501,7 @@ internal sealed class ArchiveSession {
             try {
                 int count;
                 using (FileStream stream = File.Create(temporary)) {
-                    count = MultiPageTiffExporter.Export(
+                    count = this._tiffExporter.Export(
                         archivePath,
                         stream,
                         nodePath,
@@ -654,7 +688,7 @@ internal sealed class ArchiveSession {
                 .Where(File.Exists)
                 .ToArray();
             try {
-                ArchiveExtractionResult result = ArchiveExtractor.Extract(
+                ArchiveExtractionResult result = this._extractor.Extract(
                     info,
                     plan,
                     format,
@@ -684,7 +718,7 @@ internal sealed class ArchiveSession {
             ?? throw new InvalidOperationException(Loc.T("Status.OpenFirst"));
         return Task.Run(() => {
             cancellationToken.ThrowIfCancellationRequested();
-            return ArchiveInspector.Read(info.Path);
+            return this._inspector.Read(info.Path);
         }, cancellationToken);
     }
 
@@ -762,16 +796,16 @@ internal sealed class ArchiveSession {
         return document.RenderThumbnail(pageIndex, options);
     }
 
-    private static ArchiveCreationOptions CreateOptions() {
+    private ArchiveCreationOptions CreateOptions() {
         return CreateOptions(ArchiveCreationSettings.Default, CancellationToken.None);
     }
 
-    private static ArchiveCreationOptions CreateOptions(
+    private ArchiveCreationOptions CreateOptions(
         ArchiveCreationSettings settings,
         CancellationToken cancellationToken,
         bool allowOverwrite = false) {
 
-        CompressionProfile profile = CompressionProfileStore.Shared.Get(settings.ProfileName);
+        CompressionProfile profile = this._profileStore.Get(settings.ProfileName);
         return new ArchiveCreationOptions {
             AllowOverwrite = allowOverwrite,
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),

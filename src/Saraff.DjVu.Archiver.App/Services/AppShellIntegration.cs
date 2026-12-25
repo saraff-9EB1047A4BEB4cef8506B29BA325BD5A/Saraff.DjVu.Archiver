@@ -10,8 +10,19 @@ namespace Saraff.DjVu.Archiver.App.Services;
 public static class AppShellIntegration {
 
     public static ShellIntegration Create(out ShellIntegrationOptions options) {
-        options = ShellIntegrationOptions.CreateForCurrentProcess(FindIconPath());
+        options = CreateOptions();
         return ShellIntegration.CreateDefault();
+    }
+
+    public static ShellIntegrationOptions CreateOptions() =>
+        ShellIntegrationOptions.CreateForCurrentProcess(FindIconPath());
+
+    public static ShellIntegrationOptions CreateOptionsSafe() {
+        try {
+            return CreateOptions();
+        } catch {
+            return new ShellIntegrationOptions();
+        }
     }
 
     private static string? FindIconPath() {

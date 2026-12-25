@@ -10,9 +10,23 @@ namespace Saraff.DjVu.Archiver.App.Views;
 
 public partial class ProfilesWindow : Window {
 
-    private CompressionProfileStore Store => CompressionProfileStore.Shared;
+    private readonly CompressionProfileStore _store;
+    private readonly AppWindowComposition? _defaultComposition;
 
-    public ProfilesWindow() {
+    private CompressionProfileStore Store => this._store;
+
+    public ProfilesWindow()
+        : this(AppServices.CreateDefaultMainWindow()) {
+    }
+
+    private ProfilesWindow(AppWindowComposition composition)
+        : this(composition.Dependencies.ProfileStore) {
+        this._defaultComposition = composition;
+        this.Closed += (_, _) => this._defaultComposition?.Dispose();
+    }
+
+    public ProfilesWindow(CompressionProfileStore store) {
+        this._store = store ?? throw new ArgumentNullException(nameof(store));
         this.InitializeComponent();
         this.Reload();
     }

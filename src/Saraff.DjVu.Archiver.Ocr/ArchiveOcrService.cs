@@ -42,8 +42,19 @@ public static class ArchiveOcrService {
         string archivePath,
         OcrOptions? options = null,
         CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) =>
+        RecognizeWithEngine(archivePath, options, new TesseractOcrEngine(), cancellationToken, progress);
+
+    internal static int RecognizeWithEngine(
+        string archivePath,
+        OcrOptions? options,
+        IOcrEngine engine,
+        CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null) {
 
+        if (engine == null) {
+            throw new ArgumentNullException(nameof(engine));
+        }
         options ??= new OcrOptions();
         if (double.IsNaN(options.MinConfidence)
             || double.IsInfinity(options.MinConfidence)
@@ -65,10 +76,12 @@ public static class ArchiveOcrService {
                 return 0;
             }
         }
-        string tessdataPath = TesseractOcrEngine.ResolveTessdata(options.TessdataPath);
-        TesseractOcrEngine.EnsureLanguages(tessdataPath, options.Language);
+        string? tessdataPath = options.TessdataPath;
+        if (engine is TesseractOcrEngine) {
+            tessdataPath = TesseractOcrEngine.ResolveTessdata(options.TessdataPath);
+            TesseractOcrEngine.EnsureLanguages(tessdataPath, options.Language);
+        }
 
-        var engine = new TesseractOcrEngine();
         var recognized = new Dictionary<int, DjVuPageText>();
         string tempDirectory = Path.Combine(
             Path.GetTempPath(),

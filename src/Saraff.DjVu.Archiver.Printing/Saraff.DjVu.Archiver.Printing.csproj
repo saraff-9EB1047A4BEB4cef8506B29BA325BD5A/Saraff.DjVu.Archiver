@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Core\Saraff.DjVu.Archiver.Core.csproj" />
     <ProjectReference Include="..\Saraff.DjVu.Archiver.Pdf\Saraff.DjVu.Archiver.Pdf.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Ocr\Saraff.DjVu.Archiver.Ocr.csproj" />
   </ItemGroup>
 
   <ItemGroup>

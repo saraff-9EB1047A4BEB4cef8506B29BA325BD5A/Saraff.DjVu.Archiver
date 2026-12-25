@@ -13,7 +13,7 @@ namespace Saraff.DjVu.Archiver.Ocr;
 /// <summary>
 /// Recognizes page images with the in-process Tesseract engine.
 /// </summary>
-public sealed class TesseractOcrEngine {
+public sealed class TesseractOcrEngine : IOcrEngine {
 
     private const int CliTimeoutMilliseconds = 300_000;
 

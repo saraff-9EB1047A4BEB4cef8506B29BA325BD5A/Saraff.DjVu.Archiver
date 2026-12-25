@@ -16,6 +16,8 @@ namespace Saraff.DjVu.Archiver.App.Views;
 public partial class SettingsWindow : Window {
 
     private readonly AppSettings _settings;
+    private readonly AppDependencies _dependencies;
+    private readonly AppWindowComposition? _defaultComposition;
     private readonly PrintSettings _printSettings;
     private readonly VirtualPrinterManager _printerManager;
     private readonly ShellIntegration _integration;
@@ -28,20 +30,27 @@ public partial class SettingsWindow : Window {
     private int _printStatusGeneration;
 
     public SettingsWindow()
-        : this(new AppSettings()) {
+        : this(AppServices.CreateDefaultMainWindow()) {
     }
 
-    public SettingsWindow(AppSettings settings) {
+    private SettingsWindow(AppWindowComposition composition)
+        : this(composition.Dependencies.Settings, composition.Dependencies) {
+        this._defaultComposition = composition;
+        this.Closed += (_, _) => this._defaultComposition?.Dispose();
+    }
+
+    public SettingsWindow(AppSettings settings, AppDependencies dependencies) {
         this.InitializeComponent();
         this._settings = settings;
+        this._dependencies = dependencies ?? throw new ArgumentNullException(nameof(dependencies));
         this.LanguageBox.SelectedItem = this.LanguageBox.Items.OfType<ComboBoxItem>()
             .FirstOrDefault(item => Equals(item.Tag, settings.Language)) ?? this.LanguageBox.Items[0];
         this.ThemeBox.SelectedItem = this.ThemeBox.Items.OfType<ComboBoxItem>()
             .FirstOrDefault(item => Equals(item.Tag, settings.Theme)) ?? this.ThemeBox.Items[0];
-        this.ProfileBox.ItemsSource = CompressionProfileStore.Shared.All;
-        this.ProfileBox.SelectedItem = CompressionProfileStore.Shared.All.FirstOrDefault(
+        this.ProfileBox.ItemsSource = this._dependencies.ProfileStore.All;
+        this.ProfileBox.SelectedItem = this._dependencies.ProfileStore.All.FirstOrDefault(
             profile => string.Equals(profile.Name, settings.DefaultProfile, StringComparison.OrdinalIgnoreCase))
-            ?? CompressionProfileStore.Shared.Get("auto");
+            ?? this._dependencies.ProfileStore.Get("auto");
         this.CreateDpiBox.Value = settings.CreateDpi;
         this.IncludeRootFolder.IsChecked = settings.IncludeRootFolder;
         this.Recursive.IsChecked = settings.Recursive;
@@ -68,20 +77,16 @@ public partial class SettingsWindow : Window {
         this.OcrTessdataBox.Text = settings.OcrTessdataPath ?? "";
         this.OcrMinConfidenceBox.Value = (decimal)Math.Clamp(settings.OcrMinConfidence, 0, 100);
         this.OcrReplaceBox.IsChecked = settings.OcrReplaceExisting;
-        this.SettingsPathBox.Text = AppSettingsService.FilePath;
-        this._printSettings = PrintSettingsStore.Load();
-        this._printerManager = VirtualPrinterManager.CreateDefault();
+        this.SettingsPathBox.Text = this._dependencies.SettingsStore.FilePath;
+        this._printSettings = this._dependencies.PrintSettingsStore.Load();
+        this._printerManager = this._dependencies.PrinterManager;
         this.InitializePrintSection();
         this.Opened += async (_, _) => await this.RefreshPrinterStatusAsync();
 
-        try {
-            this._integration = AppShellIntegration.Create(out this._integrationOptions);
-            this._integrationSupported = this._integration.IsSupported;
-        } catch (Exception) {
-            this._integration = ShellIntegration.CreateDefault();
-            this._integrationOptions = new ShellIntegrationOptions();
-            this._integrationSupported = false;
-        }
+        this._integration = this._dependencies.ShellIntegration;
+        this._integrationOptions = this._dependencies.IntegrationOptions;
+        this._integrationSupported = this._integration.IsSupported
+            && !string.IsNullOrWhiteSpace(this._integrationOptions.ExecutablePath);
         this.InitializeIntegrationSection();
     }
 
@@ -422,14 +427,14 @@ public partial class SettingsWindow : Window {
     }
 
     private async void EditProfiles_Click(object? sender, RoutedEventArgs e) {
-        var window = new ProfilesWindow();
+        var window = new ProfilesWindow(this._dependencies.ProfileStore);
         await window.ShowDialog(this);
-        CompressionProfileStore.Shared.Reload();
+        this._dependencies.ProfileStore.Reload();
         string? selectedName = (this.ProfileBox.SelectedItem as CompressionProfile)?.Name;
-        this.ProfileBox.ItemsSource = CompressionProfileStore.Shared.All;
-        this.ProfileBox.SelectedItem = CompressionProfileStore.Shared.All.FirstOrDefault(
+        this.ProfileBox.ItemsSource = this._dependencies.ProfileStore.All;
+        this.ProfileBox.SelectedItem = this._dependencies.ProfileStore.All.FirstOrDefault(
             profile => string.Equals(profile.Name, selectedName, StringComparison.OrdinalIgnoreCase))
-            ?? CompressionProfileStore.Shared.Get("auto");
+            ?? this._dependencies.ProfileStore.Get("auto");
     }
 
     private void Save_Click(object? sender, RoutedEventArgs e) {
@@ -448,7 +453,7 @@ public partial class SettingsWindow : Window {
             return;
         }
         try {
-            PrintSettingsStore.Save(printSettings);
+            this._dependencies.PrintSettingsStore.Save(printSettings);
         } catch (Exception exception) when (
             exception is IOException
             || exception is UnauthorizedAccessException
@@ -459,7 +464,7 @@ public partial class SettingsWindow : Window {
         }
         if (!this.ApplyIntegration()) {
             try {
-                PrintSettingsStore.Save(this._printSettings);
+                this._dependencies.PrintSettingsStore.Save(this._printSettings);
             } catch (Exception exception) when (
                 exception is IOException
                 || exception is UnauthorizedAccessException
@@ -471,7 +476,7 @@ public partial class SettingsWindow : Window {
         this._settings.Language = (this.LanguageBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ru";
         this._settings.Theme = (this.ThemeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system";
         CompressionProfile profile = this.ProfileBox.SelectedItem as CompressionProfile
-            ?? CompressionProfileStore.Shared.Get("auto");
+            ?? this._dependencies.ProfileStore.Get("auto");
         this._settings.DefaultProfile = profile.Name;
         this._settings.CreateDpi = (int)(this.CreateDpiBox.Value ?? 0);
         this._settings.IncludeRootFolder = this.IncludeRootFolder.IsChecked == true;

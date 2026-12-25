@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
+using Saraff.IoC;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Runtime;
 using Saraff.DjVu.Native;
@@ -17,6 +18,7 @@ using SkiaSharp;
 
 namespace Saraff.DjVu.Archiver.Tests;
 
+[Collection("Localization")]
 public sealed class Stage5UiInfrastructureTests {
 
     [Fact]
@@ -156,7 +158,9 @@ public sealed class Stage5UiInfrastructureTests {
         string archiveA = Stage4EditSessionTests.CreateBundledArchive(temp, 2);
         string archiveB = Path.Combine(temp.Root, "second.djvu");
         File.Copy(archiveA, archiveB);
-        var viewModel = new MainWindowViewModel();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(archiveA));
@@ -184,7 +188,9 @@ public sealed class Stage5UiInfrastructureTests {
         string archiveA = Stage4EditSessionTests.CreateBundledArchive(temp, 2);
         string archiveB = Path.Combine(temp.Root, "second.djvu");
         File.Copy(archiveA, archiveB);
-        var viewModel = new MainWindowViewModel();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(archiveA));
@@ -226,7 +232,9 @@ public sealed class Stage5UiInfrastructureTests {
         string archiveA = Stage4EditSessionTests.CreateBundledArchive(temp, 2);
         string archiveB = Path.Combine(temp.Root, "second.djvu");
         File.Copy(archiveA, archiveB);
-        var viewModel = new MainWindowViewModel();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(archiveA));
@@ -288,7 +296,11 @@ public sealed class Stage5UiInfrastructureTests {
             flatArchive,
             Stage4EditSessionTests.CreateOptions());
 
-        var viewModel = new MainWindowViewModel();
+        using var testContainer = TestServices.CreateContainer();
+
+        using var testScope = testContainer.CreateScope();
+
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(flatArchive));
@@ -496,7 +508,9 @@ public sealed class Stage5UiInfrastructureTests {
         using var temp = new TempDirectory();
         string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 3);
         string output = Path.Combine(temp.Root, "selected.pdf");
-        var viewModel = new MainWindowViewModel();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(archive));
@@ -530,7 +544,9 @@ public sealed class Stage5UiInfrastructureTests {
             IncludeTextLayer = false,
             IncludeOutline = false,
         };
-        var viewModel = new MainWindowViewModel();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(archive));
@@ -558,7 +574,9 @@ public sealed class Stage5UiInfrastructureTests {
         using var temp = new TempDirectory();
         string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 3);
         string output = Path.Combine(temp.Root, "out");
-        var viewModel = new MainWindowViewModel();
+        using var testContainer = TestServices.CreateContainer();
+        using var testScope = testContainer.CreateScope();
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(archive));

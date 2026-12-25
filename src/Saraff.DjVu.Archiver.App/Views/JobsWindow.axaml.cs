@@ -12,9 +12,16 @@ namespace Saraff.DjVu.Archiver.App.Views;
 public partial class JobsWindow : Window {
 
     private readonly MainWindowViewModel _viewModel;
+    private readonly AppWindowComposition? _defaultComposition;
 
     public JobsWindow()
-        : this(new MainWindowViewModel()) {
+        : this(AppServices.CreateDefaultMainWindow()) {
+    }
+
+    private JobsWindow(AppWindowComposition composition)
+        : this(composition.ViewModel) {
+        this._defaultComposition = composition;
+        this.Closed += (_, _) => this._defaultComposition?.Dispose();
     }
 
     public JobsWindow(MainWindowViewModel viewModel) {

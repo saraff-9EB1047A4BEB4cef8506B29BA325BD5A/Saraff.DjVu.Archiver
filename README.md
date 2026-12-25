@@ -23,6 +23,7 @@
 ```text
 src/
   Saraff.DjVu.Archiver.Core/               домен, дерево, манифест, импорт, извлечение
+  Saraff.DjVu.Archiver.Composition/        DI-композиция сервисов (Saraff.IoC)
   Saraff.DjVu.Archiver.Pdf/                импорт/экспорт PDF (PDFium, SkiaSharp)
   Saraff.DjVu.Archiver.Printing/           виртуальный принтер и приёмник печати
   Saraff.DjVu.Archiver.Ocr/                OCR (Tesseract) и текстовый слой

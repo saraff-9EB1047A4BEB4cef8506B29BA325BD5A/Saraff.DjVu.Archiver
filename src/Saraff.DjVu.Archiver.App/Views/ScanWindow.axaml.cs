@@ -14,6 +14,7 @@ namespace Saraff.DjVu.Archiver.App.Views;
 public partial class ScanWindow : Window {
 
     private readonly MainWindowViewModel _mainViewModel;
+    private readonly AppWindowComposition? _defaultComposition;
     private readonly bool _captureOnly;
     private CancellationTokenSource? _scanCancellation;
     private ScanCapture? _pendingCapture;
@@ -23,22 +24,30 @@ public partial class ScanWindow : Window {
     public ScanViewModel ViewModel => (ScanViewModel)this.DataContext!;
 
     public ScanWindow()
-        : this(new MainWindowViewModel(), null, false) {
+        : this(AppServices.CreateDefaultMainWindow()) {
     }
 
-    public ScanWindow(MainWindowViewModel mainViewModel, AppSettings? appSettings)
-        : this(mainViewModel, appSettings, false) {
+    private ScanWindow(AppWindowComposition composition)
+        : this(composition.ViewModel, null, composition.Dependencies, captureOnly: false) {
+        this._defaultComposition = composition;
     }
 
-    public ScanWindow(AppSettings? appSettings, bool captureOnly)
-        : this(new MainWindowViewModel(), appSettings, captureOnly) {
-    }
+    public ScanWindow(
+        MainWindowViewModel mainViewModel,
+        AppSettings? appSettings,
+        AppDependencies dependencies,
+        bool captureOnly = false) {
 
-    private ScanWindow(MainWindowViewModel mainViewModel, AppSettings? appSettings, bool captureOnly) {
-        this.InitializeComponent();
-        this._mainViewModel = mainViewModel;
+        this._mainViewModel = mainViewModel ?? throw new ArgumentNullException(nameof(mainViewModel));
+        if (dependencies == null) {
+            throw new ArgumentNullException(nameof(dependencies));
+        }
         this._captureOnly = captureOnly;
-        this.DataContext = new ScanViewModel(appSettings);
+        this.InitializeComponent();
+        this.DataContext = new ScanViewModel(
+            appSettings ?? dependencies.Settings,
+            dependencies.ScannerProviderFactory,
+            dependencies.ScanAcquisition);
         if (captureOnly) {
             this.Title = Loc.T("Scan.TitleForNew");
             this.ScanCaptureButton.IsVisible = true;
@@ -52,6 +61,7 @@ public partial class ScanWindow : Window {
             this._pendingCapture?.Dispose();
             this._pendingCapture = null;
             this.ViewModel.CancelPendingOperations();
+            this._defaultComposition?.Dispose();
         };
     }
 

@@ -40,7 +40,9 @@ public partial class MainWindow : Window {
     private const double MinPreviewZoomPercent = 10;
     private const double MaxPreviewZoomPercent = 400;
 
-    private readonly AppSettings _appSettings = AppSettingsService.Load();
+    private readonly AppSettings _appSettings;
+    private readonly AppDependencies _dependencies;
+    private readonly AppWindowComposition? _defaultComposition;
     private bool? _compactLayout;
     private string? _dropDestination;
     private bool _updatingPreviewZoom;
@@ -74,15 +76,26 @@ public partial class MainWindow : Window {
     private Task? _printWatcherTask;
 
     public MainWindow()
-        : this(StartupRequest.Empty) {
+        : this(AppServices.CreateDefaultMainWindow(), StartupRequest.Empty) {
     }
 
-    public MainWindow(StartupRequest startupRequest) {
+    private MainWindow(AppWindowComposition composition, StartupRequest startupRequest)
+        : this(composition.ViewModel, composition.Dependencies, startupRequest) {
+        this._defaultComposition = composition;
+    }
+
+    public MainWindow(
+        MainWindowViewModel viewModel,
+        AppDependencies dependencies,
+        StartupRequest startupRequest) {
+
+        this._dependencies = dependencies ?? throw new ArgumentNullException(nameof(dependencies));
+        this._appSettings = dependencies.Settings;
         LocalizationManager.Initialize(this._appSettings.Language);
         App.ApplyTheme(this._appSettings.Theme);
         this.InitializeComponent();
         this.StartVersionText.Text = Loc.F("Version", ProductVersion.Current);
-        this.DataContext = new MainWindowViewModel();
+        this.DataContext = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         this.ViewModel.ApplySettings(this._appSettings);
         this.ViewModel.UnsavedChangesPrompt = this.PromptUnsavedChangesAsync;
         this.ArchiveTree.GotFocus += (_, _) => this._selectionScope = SelectionScope.Tree;
@@ -92,6 +105,7 @@ public partial class MainWindow : Window {
             LocalizationManager.LanguageChanged -= this.Localization_LanguageChanged;
             this.CancelPrintWatcher();
             this.ViewModel.Dispose();
+            this._defaultComposition?.Dispose();
         };
         this.Closing += this.MainWindow_Closing;
         this.ViewModel.Nodes.CollectionChanged += (_, _) => this._contextNode = null;
@@ -198,7 +212,7 @@ public partial class MainWindow : Window {
 
     private void StartPrintWatcher() {
         try {
-            PrintSettings settings = PrintSettingsStore.Load();
+            PrintSettings settings = this._dependencies.PrintSettingsStore.Load();
             if (!settings.Enabled) {
                 return;
             }
@@ -212,7 +226,8 @@ public partial class MainWindow : Window {
             PrintJobTarget target = settings.CreateTarget();
             PdfRenderOptions renderOptions = settings.CreateRenderOptions();
             ArchiveCreationOptions creationOptions = settings.CreateCreationOptions(
-                this._appSettings.DefaultProfile);
+                this._appSettings.DefaultProfile,
+                this._dependencies.ProfileStore);
             PrintArchiveDelivery? archiveDelivery = null;
             if (settings.Mode == PrintDeliveryMode.AddToArchive) {
                 archiveDelivery = (sourcePath, cancellationToken, progress) => {
@@ -228,12 +243,12 @@ public partial class MainWindow : Window {
                     }).GetAwaiter().GetResult();
                 };
             }
-            var processor = new PrintJobProcessor(
+            var processor = this._dependencies.PrintJobProcessorFactory.Create(
                 target,
                 renderOptions,
                 creationOptions,
                 archiveDelivery);
-            var worker = new PrintInboxWorker(new PrintInboxWorkerOptions {
+            var worker = this._dependencies.PrintInboxWorkerFactory.Create(new PrintInboxWorkerOptions {
                 InboxDirectory = settings.ResolveInboxDirectory(),
                 Processor = processor,
                 KeepProcessedSource = settings.KeepProcessedSource,
@@ -1113,7 +1128,7 @@ public partial class MainWindow : Window {
     }
 
     private async Task ShowCreateWizardAsync(IReadOnlyList<string> initialSources) {
-        CreateArchiveResult? result = await new CreateArchiveWindow(initialSources, this._appSettings)
+        CreateArchiveResult? result = await new CreateArchiveWindow(initialSources, this._appSettings, this.ViewModel, this._dependencies)
             .ShowDialog<CreateArchiveResult?>(this);
         this.SaveSettingsSafe();
         if (result == null) {
@@ -1203,7 +1218,7 @@ public partial class MainWindow : Window {
     }
 
     private async void Scan_Click(object? sender, RoutedEventArgs e) {
-        var window = new ScanWindow(this.ViewModel, this._appSettings);
+        var window = new ScanWindow(this.ViewModel, this._appSettings, this._dependencies);
         await window.ShowDialog(this);
         window.ViewModel.SaveSettings(this._appSettings);
         this.SaveSettingsSafe();
@@ -1215,8 +1230,8 @@ public partial class MainWindow : Window {
 
     private async void Settings_Click(object? sender, RoutedEventArgs e) {
         string previousLanguage = this._appSettings.Language;
-        PrintSettings printSettingsBefore = PrintSettingsStore.Load();
-        bool saved = await new SettingsWindow(this._appSettings).ShowDialog<bool>(this);
+        PrintSettings printSettingsBefore = this._dependencies.PrintSettingsStore.Load();
+        bool saved = await new SettingsWindow(this._appSettings, this._dependencies).ShowDialog<bool>(this);
         if (saved) {
             App.ApplyTheme(this._appSettings.Theme);
             if (!string.Equals(previousLanguage, this._appSettings.Language, StringComparison.OrdinalIgnoreCase)) {
@@ -1224,7 +1239,7 @@ public partial class MainWindow : Window {
             }
             this.ViewModel.ApplySettings(this._appSettings);
             this.SaveSettingsSafe();
-            PrintSettings printSettingsAfter = PrintSettingsStore.Load();
+            PrintSettings printSettingsAfter = this._dependencies.PrintSettingsStore.Load();
             if (!printSettingsBefore.ContentEquals(printSettingsAfter)) {
                 await this.RestartPrintWatcherAsync();
             }
@@ -1235,7 +1250,7 @@ public partial class MainWindow : Window {
 
     private void SaveSettingsSafe() {
         try {
-            AppSettingsService.Save(this._appSettings);
+            this._dependencies.SettingsStore.Save(this._appSettings);
         } catch (Exception exception) {
             this.ViewModel.Status = Loc.F("Status.SettingsSaveFailed", exception.Message);
         }

@@ -10,10 +10,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Scanning;
-using Saraff.DjVu.Archiver.Scanning.TwainX;
-#if WINDOWS
-using Saraff.DjVu.Archiver.Scanning.Twain;
-#endif
 
 namespace Saraff.DjVu.Archiver.App.ViewModels;
 
@@ -22,6 +18,8 @@ public sealed record ScanPageSizeOption(ScanPageSize Value, string DisplayName);
 public sealed partial class ScanViewModel : ObservableObject {
 
     private readonly AppSettings? _appSettings;
+    private readonly IScanAcquisitionService _scanAcquisition;
+    private readonly IScannerProviderFactory? _providerFactory;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private IScannerProvider _provider;
     private CancellationTokenSource? _capabilitiesCancellation;
@@ -44,9 +42,32 @@ public sealed partial class ScanViewModel : ObservableObject {
     private bool _contrastPreferenceSet;
     private bool _suppressPreferenceTracking;
 
-    public ScanViewModel(AppSettings? appSettings = null, IScannerProvider? provider = null) {
+    public ScanViewModel(AppSettings? appSettings, IScannerProvider provider)
+        : this(appSettings, provider, new ScanAcquisitionServiceAdapter(), providerFactory: null) {
+    }
+
+    [Saraff.IoC.ServiceRequired]
+    public ScanViewModel(
+        AppSettings appSettings,
+        IScannerProviderFactory providerFactory,
+        IScanAcquisitionService scanAcquisition)
+        : this(
+            appSettings,
+            (providerFactory ?? throw new ArgumentNullException(nameof(providerFactory))).Create(),
+            scanAcquisition,
+            providerFactory) {
+    }
+
+    private ScanViewModel(
+        AppSettings? appSettings,
+        IScannerProvider? provider,
+        IScanAcquisitionService scanAcquisition,
+        IScannerProviderFactory? providerFactory) {
+
         this._appSettings = appSettings;
-        this._provider = provider ?? CreateProvider();
+        this._scanAcquisition = scanAcquisition ?? throw new ArgumentNullException(nameof(scanAcquisition));
+        this._providerFactory = providerFactory;
+        this._provider = provider ?? throw new ArgumentNullException(nameof(provider));
         if (appSettings != null) {
             this.Dpi = appSettings.ScanDpi;
             this.PixelType = appSettings.ScanPixelType;
@@ -96,16 +117,6 @@ public sealed partial class ScanViewModel : ObservableObject {
     }
 
     public string BackendName => this._provider.Id;
-
-    private static IScannerProvider CreateProvider() {
-#if WINDOWS
-        var aux = new TwainAuxScannerProvider();
-        if (aux.IsAvailable) {
-            return aux;
-        }
-#endif
-        return new TwainXScannerProvider();
-    }
 
     public ObservableCollection<ScannerDevice> Devices { get; } = new();
 
@@ -702,8 +713,11 @@ public sealed partial class ScanViewModel : ObservableObject {
             try {
                 await this.LoadDevicesFromAsync(this._provider);
             } catch (Exception exception) when (this._provider.Id == "twain-aux") {
+                if (this._providerFactory == null) {
+                    throw;
+                }
                 this.Status = Loc.F("Scan.Status.TwainAuxFallback", exception.Message);
-                this._provider = new TwainXScannerProvider();
+                this._provider = this._providerFactory.CreateTwainX();
                 await this.LoadDevicesFromAsync(this._provider);
             }
         } catch (Exception exception) {
@@ -764,7 +778,7 @@ public sealed partial class ScanViewModel : ObservableObject {
                             : Loc.F("Scan.Status.ScanningCount", report.Current);
                     }
                 });
-                ScanAcquisitionResult result = await ScanAcquisitionService.CaptureAsync(
+                ScanAcquisitionResult result = await this._scanAcquisition.CaptureAsync(
                     this._provider,
                     device,
                     settings,

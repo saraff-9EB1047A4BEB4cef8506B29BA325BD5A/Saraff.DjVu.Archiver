@@ -51,6 +51,15 @@ public static class SkiaPdfExporter {
         Stream output,
         PdfExportOptions options,
         CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) =>
+        ExportWithEngine(archivePath, output, options, null, cancellationToken, progress);
+
+    internal static int ExportWithEngine(
+        string archivePath,
+        Stream output,
+        PdfExportOptions options,
+        IOcrEngine? ocrEngine,
+        CancellationToken cancellationToken = default,
         IProgress<ArchiveProgress>? progress = null) {
 
         if (archivePath == null) {
@@ -82,13 +91,17 @@ public static class SkiaPdfExporter {
         using DjVuDocument document = DocumentAccess.Open(archivePath);
         OcrRenderContext? ocr = null;
         if (options.Ocr && options.IncludeTextLayer && RequiresOcr(document, pageIndexes, options)) {
-            string tessdataPath = TesseractOcrEngine.ResolveTessdata(options.OcrTessdataPath);
             string language = string.IsNullOrWhiteSpace(options.OcrLanguage)
                 ? "rus+eng"
                 : options.OcrLanguage;
-            TesseractOcrEngine.EnsureLanguages(tessdataPath, language);
+            IOcrEngine engine = ocrEngine ?? new TesseractOcrEngine();
+            string? tessdataPath = options.OcrTessdataPath;
+            if (engine is TesseractOcrEngine) {
+                tessdataPath = TesseractOcrEngine.ResolveTessdata(options.OcrTessdataPath);
+                TesseractOcrEngine.EnsureLanguages(tessdataPath, language);
+            }
             ocr = new OcrRenderContext(
-                new TesseractOcrEngine(),
+                engine,
                 tessdataPath,
                 language,
                 CreateTempDirectory());
@@ -598,8 +611,8 @@ public static class SkiaPdfExporter {
     }
 
     private sealed record OcrRenderContext(
-        TesseractOcrEngine Engine,
-        string TessdataPath,
+        IOcrEngine Engine,
+        string? TessdataPath,
         string Language,
         string TempDirectory);
 }

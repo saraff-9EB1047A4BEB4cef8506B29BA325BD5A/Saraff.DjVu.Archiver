@@ -105,7 +105,27 @@ public static class PdfArchiveService {
         PdfRenderOptions? renderOptions = null,
         ArchiveCreationOptions? creationOptions = null,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null) =>
+        CreateArchiveCore(pdfPath, outputPath, renderOptions, creationOptions, null, cancellationToken, progress);
+
+    internal static ArchiveCreationResult CreateArchiveWithEngine(
+        string pdfPath,
+        string outputPath,
+        PdfRenderOptions? renderOptions,
+        ArchiveCreationOptions? creationOptions,
+        IOcrEngine ocrEngine,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) =>
+        CreateArchiveCore(pdfPath, outputPath, renderOptions, creationOptions, ocrEngine, cancellationToken, progress);
+
+    private static ArchiveCreationResult CreateArchiveCore(
+        string pdfPath,
+        string outputPath,
+        PdfRenderOptions? renderOptions,
+        ArchiveCreationOptions? creationOptions,
+        IOcrEngine? ocrEngine,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress) {
 
         renderOptions ??= new PdfRenderOptions();
         creationOptions ??= new ArchiveCreationOptions {
@@ -167,7 +187,7 @@ public static class PdfArchiveService {
                     }
                 }
                 if (renderOptions.Ocr) {
-                    ArchiveOcrService.Recognize(
+                    ArchiveOcrService.RecognizeWithEngine(
                         stagingPath,
                         new OcrOptions {
                             Language = renderOptions.OcrLanguage,
@@ -175,6 +195,7 @@ public static class PdfArchiveService {
                             ReplaceExisting = renderOptions.OcrReplaceExisting,
                             MinConfidence = renderOptions.OcrMinConfidence,
                         },
+                        ocrEngine ?? new TesseractOcrEngine(),
                         cancellationToken,
                         progress);
                 }
@@ -198,7 +219,29 @@ public static class PdfArchiveService {
         PdfRenderOptions? renderOptions = null,
         ArchiveCreationOptions? creationOptions = null,
         CancellationToken cancellationToken = default,
-        IProgress<ArchiveProgress>? progress = null) {
+        IProgress<ArchiveProgress>? progress = null) =>
+        AddToArchiveCore(archivePath, pdfPath, folderPath, renderOptions, creationOptions, null, cancellationToken, progress);
+
+    internal static ArchiveEditResult AddToArchiveWithEngine(
+        string archivePath,
+        string pdfPath,
+        string? folderPath,
+        PdfRenderOptions? renderOptions,
+        ArchiveCreationOptions? creationOptions,
+        IOcrEngine ocrEngine,
+        CancellationToken cancellationToken = default,
+        IProgress<ArchiveProgress>? progress = null) =>
+        AddToArchiveCore(archivePath, pdfPath, folderPath, renderOptions, creationOptions, ocrEngine, cancellationToken, progress);
+
+    private static ArchiveEditResult AddToArchiveCore(
+        string archivePath,
+        string pdfPath,
+        string? folderPath,
+        PdfRenderOptions? renderOptions,
+        ArchiveCreationOptions? creationOptions,
+        IOcrEngine? ocrEngine,
+        CancellationToken cancellationToken,
+        IProgress<ArchiveProgress>? progress) {
 
         renderOptions ??= new PdfRenderOptions();
         creationOptions ??= new ArchiveCreationOptions {
@@ -262,7 +305,7 @@ public static class PdfArchiveService {
                 if (renderOptions.Ocr) {
                     int[] ocrPages = targetPages.Take(count).ToArray();
                     if (ocrPages.Length != 0) {
-                        ArchiveOcrService.Recognize(
+                        ArchiveOcrService.RecognizeWithEngine(
                             archivePath,
                             new OcrOptions {
                                 Language = renderOptions.OcrLanguage,
@@ -271,6 +314,7 @@ public static class PdfArchiveService {
                                 MinConfidence = renderOptions.OcrMinConfidence,
                                 PageIndices = ocrPages,
                             },
+                            ocrEngine ?? new TesseractOcrEngine(),
                             cancellationToken,
                             progress);
                     }

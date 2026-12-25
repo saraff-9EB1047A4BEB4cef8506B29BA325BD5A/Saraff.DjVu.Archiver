@@ -1,11 +1,13 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Saraff.DjVu;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
+using Saraff.IoC;
 using Saraff.DjVu.Archiver.Archives;
+using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Printing;
 using Saraff.DjVu.Archiver.Printing.Linux;
@@ -385,7 +387,11 @@ public sealed class PrintingTests {
         string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 2);
         string pdf = Path.Combine(temp.Root, "printed.pdf");
         CreatePdf(pdf, "PRINTED", pages: 1);
-        var viewModel = new MainWindowViewModel();
+        var engine = new FakeOcrEngine("PRINTED");
+        using var testContainer = TestServices.CreateContainer(
+            services => services.RegisterInstance<IOcrEngine>(engine));
+        using var testScope = testContainer.CreateScope();
+        var viewModel = testScope.Resolve<MainWindowViewModel>()!;
         try {
             viewModel.ApplySettings(new AppSettings());
             Assert.True(await viewModel.OpenAsync(archive));
@@ -395,10 +401,17 @@ public sealed class PrintingTests {
             PrintJobOutcome outcome = await viewModel.AddPrintedPdfAsync(
                 pdf,
                 PrintJobTarget.ToArchive(archive, "Printed"),
-                new PdfRenderOptions { Dpi = 100, TextMode = PdfTextMode.None },
+                new PdfRenderOptions {
+                    Dpi = 100,
+                    TextMode = PdfTextMode.None,
+                    Ocr = true,
+                    OcrLanguage = "eng",
+                    OcrTessdataPath = Path.Combine(temp.Root, "missing-tessdata"),
+                },
                 CreateOptions());
 
             Assert.True(outcome.Success, outcome.Error);
+            Assert.Equal(1, engine.Calls);
             Assert.False(viewModel.IsDirty);
             ArchiveInfo info = ArchiveInspector.Read(archive);
             Assert.Equal(3, info.PageCount);
@@ -408,6 +421,64 @@ public sealed class PrintingTests {
             Assert.Single(folder!.Children, node => node.Kind == ArchiveNodeKind.Page);
         } finally {
             viewModel.Dispose();
+        }
+    }
+
+    [SkippableFact]
+    public void PrintJobProcessorFactory_UsesInjectedOcrEngine() {
+        EnvironmentReport environment = DjVuEnvironment.Probe();
+        Skip.IfNot(NativeLibraryLoader.IsDjVuLibreAvailable, "libdjvulibre is not available.");
+        Skip.IfNot(environment.IsShimAvailable, "native shim is not available.");
+        using var temp = new TempDirectory();
+        string pdf = Path.Combine(temp.Root, "printed.pdf");
+        CreatePdf(pdf, "PRINTED", pages: 1);
+        string outputDirectory = Path.Combine(temp.Root, "out");
+        Directory.CreateDirectory(outputDirectory);
+        var engine = new FakeOcrEngine("PRINTED");
+        using var testContainer = TestServices.CreateContainer(
+            services => services.RegisterInstance<IOcrEngine>(engine));
+        using var testScope = testContainer.CreateScope();
+        IPrintJobProcessorFactory factory = testScope.Resolve<IPrintJobProcessorFactory>()!;
+        PrintJobProcessor processor = factory.Create(
+            PrintJobTarget.ToDirectory(outputDirectory),
+            new PdfRenderOptions {
+                Dpi = 100,
+                TextMode = PdfTextMode.None,
+                Ocr = true,
+                OcrLanguage = "eng",
+                OcrTessdataPath = Path.Combine(temp.Root, "missing-tessdata"),
+            },
+            CreateOptions());
+
+        PrintJobOutcome outcome = processor.Process(pdf);
+
+        Assert.True(outcome.Success, outcome.Error);
+        Assert.Equal(1, engine.Calls);
+        Assert.NotNull(outcome.OutputPath);
+        Assert.True(File.Exists(outcome.OutputPath));
+    }
+
+    private sealed class FakeOcrEngine : IOcrEngine {
+
+        private readonly string _text;
+
+        public FakeOcrEngine(string text) {
+            this._text = text;
+        }
+
+        public int Calls { get; private set; }
+
+        public OcrPage RecognizePng(
+            string pngPath,
+            string language = "rus+eng",
+            string? tessdataPath = null) {
+
+            this.Calls++;
+            return new OcrPage(new[] {
+                new OcrLine(new[] {
+                    new OcrWord(this._text, 10, 10, 30, 20, 99),
+                }),
+            });
         }
     }
 

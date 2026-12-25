@@ -22,8 +22,12 @@ namespace Saraff.DjVu.Archiver.App.ViewModels;
 
 public sealed partial class MainWindowViewModel : ObservableObject, IDisposable {
 
-    private readonly ArchiveSession _session = new();
-    private readonly JobQueue _jobs = new();
+    private readonly ArchiveSession _session;
+    private readonly JobQueue _jobs;
+    private readonly IPdfArchiveService _pdfService;
+    private readonly IArchiveInspector _inspector;
+    private readonly IArchiveEditor _editor;
+    private bool _disposed;
     private CancellationTokenSource? _previewCancellation;
     private CancellationTokenSource? _thumbnailCancellation;
     private int _generation;
@@ -34,7 +38,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     private int _documentVersion;
     private int _searchMatchCount;
 
-    public MainWindowViewModel() {
+    internal MainWindowViewModel(
+        ArchiveSession session,
+        JobQueue jobs,
+        IPdfArchiveService pdfService,
+        IArchiveInspector inspector,
+        IArchiveEditor editor) {
+
+        this._session = session ?? throw new ArgumentNullException(nameof(session));
+        this._jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
+        this._pdfService = pdfService ?? throw new ArgumentNullException(nameof(pdfService));
+        this._inspector = inspector ?? throw new ArgumentNullException(nameof(inspector));
+        this._editor = editor ?? throw new ArgumentNullException(nameof(editor));
         this.Status = Loc.T("Status.Initial");
         this._jobs.ActiveJobChanged += this.OnActiveJobChanged;
         this._jobs.QueueStateChanged += this.OnQueueStateChanged;
@@ -432,7 +447,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
                         renderOptions,
                         creationOptions,
                         linked.Token,
-                        progress),
+                        progress,
+                        this._pdfService,
+                        this._inspector,
+                        this._editor),
                     linked.Token).ConfigureAwait(true);
                 if (archiveIsOpen) {
                     this._documentVersion++;
@@ -983,6 +1001,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     }
 
     public void Dispose() {
+        if (this._disposed) {
+            return;
+        }
+        this._disposed = true;
         this._jobs.ActiveJobChanged -= this.OnActiveJobChanged;
         this._jobs.QueueStateChanged -= this.OnQueueStateChanged;
         this._jobs.JournalLogged -= this.OnJournalLogged;

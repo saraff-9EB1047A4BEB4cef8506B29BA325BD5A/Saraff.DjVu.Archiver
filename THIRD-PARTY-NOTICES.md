@@ -15,6 +15,7 @@ SARAFF DjVuFolio использует следующие сторонние ко
 | Saraff.Tiff | Чтение/запись TIFF | LGPL |
 | Saraff.Twain, Saraff.Twain.Aux | TWAIN на Windows | LGPL-3.0-or-later |
 | Saraff.TwainX | TWAIN на Windows/Linux | LGPL |
+| Saraff.IoC | DI-контейнер | LGPL-3.0-or-later |
 | Avalonia | UI-фреймворк | MIT |
 | CommunityToolkit.Mvvm | MVVM | MIT |
 | SkiaSharp | Растровые изображения и PDF | MIT |
@@ -24,6 +25,7 @@ SARAFF DjVuFolio использует следующие сторонние ко
 | Tesseract | OCR engine | Apache-2.0 |
 | Leptonica | Обработка изображений для Tesseract | BSD-2-Clause |
 | tessdata_fast (eng, rus) | Языковые модели OCR | Apache-2.0 |
+| Microsoft.Bcl.AsyncInterfaces | Транзитивная зависимость Saraff.IoC | MIT |
 
 ## Нативные артефакты
 
@@ -44,7 +46,7 @@ SARAFF DjVuFolio использует следующие сторонние ко
 - Компоненты Apache-2.0 (PDFiumCore, Tesseract и др.) требуют сохранения
   уведомлений и могут требовать юридической проверки совместимости с
   GPL-2.0-or-later при совместной поставке.
-- Для LGPL-компонентов (Saraff.Tiff, Saraff.Twain*) необходимо обеспечить
+- Для LGPL-компонентов (Saraff.Tiff, Saraff.Twain*, Saraff.IoC) необходимо обеспечить
   возможность замены библиотек и доступность исходного кода в соответствии
   с LGPL.
 - Полные тексты лицензий поставляются в NuGet-пакетах и исходных

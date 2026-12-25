@@ -18,10 +18,16 @@ public partial class PageViewerWindow : Window {
     private const double MaxZoomPercent = 400;
 
     private readonly MainWindowViewModel _viewModel;
+    private readonly AppWindowComposition? _defaultComposition;
     private int? _zoomPercent;
 
     public PageViewerWindow()
-        : this(new MainWindowViewModel()) {
+        : this(AppServices.CreateDefaultMainWindow()) {
+    }
+
+    private PageViewerWindow(AppWindowComposition composition)
+        : this(composition.ViewModel) {
+        this._defaultComposition = composition;
     }
 
     public PageViewerWindow(MainWindowViewModel viewModel) {
@@ -45,6 +51,7 @@ public partial class PageViewerWindow : Window {
         };
         this.Closed += (_, _) => {
             this._viewModel.PropertyChanged -= this.ViewModel_PropertyChanged;
+            this._defaultComposition?.Dispose();
         };
         this.UpdateImageSize();
         this.UpdatePageCounter();

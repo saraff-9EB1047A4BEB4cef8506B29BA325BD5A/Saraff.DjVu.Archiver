@@ -75,8 +75,13 @@ public sealed class PrintSettings {
         return PrintJobTarget.ToDirectory(this.OutputDirectory?.Trim() ?? "");
     }
 
-    public ArchiveCreationOptions CreateCreationOptions(string profileName = "auto") {
-        CompressionProfile profile = CompressionProfileStore.Shared.Get(profileName);
+    public ArchiveCreationOptions CreateCreationOptions(string profileName = "auto") =>
+        CreateCreationOptions(profileName, null);
+
+    public ArchiveCreationOptions CreateCreationOptions(
+        string profileName,
+        CompressionProfileStore? profileStore) {
+        CompressionProfile profile = (profileStore ?? CompressionProfileStore.Shared).Get(profileName);
         return new ArchiveCreationOptions {
             AllowOverwrite = true,
             EncoderOptions = DjVuEnvironment.CreateEncoderOptions(),

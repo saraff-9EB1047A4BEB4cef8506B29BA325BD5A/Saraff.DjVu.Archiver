@@ -76,7 +76,15 @@ public sealed class AppSettings {
     public bool PdfExportOcr { get; set; }
 }
 
-public static class AppSettingsService {
+public interface IAppSettingsStore {
+    string FilePath { get; }
+
+    AppSettings Load();
+
+    void Save(AppSettings settings);
+}
+
+public sealed class AppSettingsStore : IAppSettingsStore {
 
     private static readonly JsonSerializerOptions Options = new() {
         WriteIndented = true,
@@ -84,19 +92,18 @@ public static class AppSettingsService {
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public static string DirectoryPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "SARAFF",
-        "DjVuFolio");
+    public AppSettingsStore(string? filePath = null) {
+        this.FilePath = Path.GetFullPath(filePath ?? AppSettingsService.FilePath);
+    }
 
-    public static string FilePath => Path.Combine(DirectoryPath, "settings.json");
+    public string FilePath { get; }
 
-    public static AppSettings Load() {
+    public AppSettings Load() {
         try {
-            if (!File.Exists(FilePath)) {
+            if (!File.Exists(this.FilePath)) {
                 return new AppSettings();
             }
-            string json = File.ReadAllText(FilePath);
+            string json = File.ReadAllText(this.FilePath);
             return JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
         } catch (IOException) {
             return new AppSettings();
@@ -107,14 +114,32 @@ public static class AppSettingsService {
         }
     }
 
-    public static void Save(AppSettings settings) {
+    public void Save(AppSettings settings) {
         if (settings == null) {
             throw new ArgumentNullException(nameof(settings));
         }
+        string? directory = Path.GetDirectoryName(this.FilePath);
+        if (!string.IsNullOrEmpty(directory)) {
+            Directory.CreateDirectory(directory);
+        }
         string json = JsonSerializer.Serialize(settings, Options);
-        AtomicFile.Write(FilePath, stream => {
+        AtomicFile.Write(this.FilePath, stream => {
             using var writer = new StreamWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true);
             writer.Write(json);
         });
     }
+}
+
+public static class AppSettingsService {
+
+    public static string DirectoryPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "SARAFF",
+        "DjVuFolio");
+
+    public static string FilePath => Path.Combine(DirectoryPath, "settings.json");
+
+    public static AppSettings Load() => new AppSettingsStore().Load();
+
+    public static void Save(AppSettings settings) => new AppSettingsStore().Save(settings);
 }

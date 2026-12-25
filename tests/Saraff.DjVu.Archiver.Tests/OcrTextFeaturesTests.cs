@@ -13,6 +13,7 @@ using Xunit;
 
 namespace Saraff.DjVu.Archiver.Tests;
 
+[Collection("Localization")]
 public sealed class OcrTextFeaturesTests {
 
     [Fact]

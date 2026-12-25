@@ -22,6 +22,7 @@ an internal file system, scanning, OCR, and extraction with path restoration.
 ```text
 src/
   Saraff.DjVu.Archiver.Core/               domain, tree, manifest, import, extraction
+  Saraff.DjVu.Archiver.Composition/        DI composition (Saraff.IoC)
   Saraff.DjVu.Archiver.Pdf/                PDF import/export (PDFium, SkiaSharp)
   Saraff.DjVu.Archiver.Printing/           virtual printer and print inbox
   Saraff.DjVu.Archiver.Ocr/                OCR (Tesseract) and text layer
