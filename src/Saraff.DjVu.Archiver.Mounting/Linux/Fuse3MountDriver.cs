@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -30,11 +31,12 @@ public sealed class Fuse3MountDriver : IMountDriver {
                 "FUSE3 mount is currently supported on x64 Linux only.",
                 "Build/run on x64 Linux or use the CLI/WebDAV fallback when available.");
         }
-        if (!FuseNative.IsLibraryAvailable()) {
+        string? library = FuseNative.FindAvailableLibrary();
+        if (library == null) {
             return new MountAvailability(
                 false,
                 this.Name,
-                "libfuse3.so.3 is not installed.",
+                "libfuse3.so.3/libfuse3.so.4 is not installed.",
                 "Install fuse3/libfuse3 (for example: sudo apt install fuse3).");
         }
         if (FindExecutable("fusermount3") == null) {
@@ -44,7 +46,7 @@ public sealed class Fuse3MountDriver : IMountDriver {
                 "fusermount3 is not installed.",
                 "Install the fuse3 package (for example: sudo apt install fuse3).");
         }
-        return new MountAvailability(true, this.Name, "libfuse3.so.3");
+        return new MountAvailability(true, this.Name, library);
     }
 
     public IMountedVolume Mount(
@@ -929,6 +931,23 @@ internal struct FuseOperations {
 internal static class FuseNative {
 
     private const string Library = "libfuse3.so.3";
+    private static readonly string[] LibraryNames = ["libfuse3.so.3", "libfuse3.so.4"];
+
+    static FuseNative() {
+        NativeLibrary.SetDllImportResolver(typeof(FuseNative).Assembly, ResolveLibrary);
+    }
+
+    private static IntPtr ResolveLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath) {
+        if (!string.Equals(libraryName, Library, StringComparison.Ordinal)) {
+            return IntPtr.Zero;
+        }
+        foreach (string name in LibraryNames) {
+            if (NativeLibrary.TryLoad(name, assembly, searchPath, out IntPtr handle)) {
+                return handle;
+            }
+        }
+        return IntPtr.Zero;
+    }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate int GetAttrDelegate(IntPtr path, IntPtr statBuffer, IntPtr fileInfo);
@@ -996,15 +1015,22 @@ internal static class FuseNative {
     [DllImport(Library, EntryPoint = "fuse_exit", CallingConvention = CallingConvention.Cdecl)]
     public static extern void FuseExit(IntPtr fuse);
 
-    public static bool IsLibraryAvailable() {
+    public static bool IsLibraryAvailable() => FindAvailableLibrary() != null;
+
+    public static string? FindAvailableLibrary() {
         if (!OperatingSystem.IsLinux()) {
-            return false;
+            return null;
         }
-        try {
-            return NativeLibrary.TryLoad(Library, out IntPtr handle) && Free(handle);
-        } catch (Exception) {
-            return false;
+        foreach (string name in LibraryNames) {
+            try {
+                if (NativeLibrary.TryLoad(name, typeof(FuseNative).Assembly, searchPath: null, out IntPtr handle)) {
+                    Free(handle);
+                    return name;
+                }
+            } catch (Exception) {
+            }
         }
+        return null;
     }
 
     private static bool Free(IntPtr handle) {

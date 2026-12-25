@@ -30,7 +30,7 @@ echo "CLI: dvfolio doctor"
 echo "Per-user context menu and .djvu association: dvfolio integrate install"
 echo "  (run as your desktop user, not with sudo)"
 
-if ! ldconfig -p 2>/dev/null | grep -q 'libfuse3\.so\.3' || ! command -v fusermount3 >/dev/null 2>&1; then
+if ! ldconfig -p 2>/dev/null | grep -Eq 'libfuse3\.so\.[34]' || ! command -v fusermount3 >/dev/null 2>&1; then
     echo "Virtual disk (mount) requires fuse3/libfuse3 and fusermount3."
     echo "Install them, for example: sudo apt install fuse3"
 fi
