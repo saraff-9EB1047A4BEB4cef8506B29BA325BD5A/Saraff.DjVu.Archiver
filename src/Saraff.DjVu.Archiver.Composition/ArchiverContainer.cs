@@ -4,11 +4,13 @@ using Saraff.DjVu.Archiver.Compression;
 using Saraff.DjVu.Archiver.Exporting;
 using Saraff.DjVu.Archiver.Extraction;
 using Saraff.DjVu.Archiver.Integration;
+using Saraff.DjVu.Archiver.Mounting;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Printing;
 using Saraff.DjVu.Archiver.Scanning;
 using Saraff.DjVu.Archiver.Scanning.TwainX;
+using Saraff.DjVu.Archiver.VirtualFileSystem;
 #if WINDOWS
 using Saraff.DjVu.Archiver.Scanning.Twain;
 #endif
@@ -82,6 +84,14 @@ public static class ArchiverContainer {
             ServiceLifetime.Singleton);
         container.Register<VirtualPrinterManager>(
             services => VirtualPrinterManager.CreateDefault(),
+            ServiceLifetime.Singleton);
+        container.Register<IMountDriver>(
+            services => MountProvider.CreateDefault(),
+            ServiceLifetime.Singleton);
+        container.Register<MountService>(
+            services => new MountService(
+                GetRequired<IMountDriver>(services),
+                inspector: path => GetRequired<IArchiveInspector>(services).Read(path)),
             ServiceLifetime.Singleton);
 
         options.OverrideServices?.Invoke(container);

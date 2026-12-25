@@ -17,6 +17,10 @@ internal static class ShellLabels {
         ? "Открыть в DjVuFolio"
         : "Open in DjVuFolio";
 
+    public static string MountVerb(ShellIntegrationOptions options) => options.IsRussianCulture()
+        ? "Подключить как диск"
+        : "Mount as disk";
+
     public static string ProgIdDescription(ShellIntegrationOptions options) => options.IsRussianCulture()
         ? "Документ DjVu (SARAFF DjVu Folio)"
         : "DjVu document (SARAFF DjVu Folio)";

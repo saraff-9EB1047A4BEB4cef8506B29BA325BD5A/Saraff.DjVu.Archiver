@@ -116,6 +116,7 @@
         <MenuItem Header="{DynamicResource Loc_Menu_AddFolder}" Click="AddFolder_Click" IsEnabled="{Binding HasArchive}" />
         <MenuItem Header="{DynamicResource Loc_Menu_AddPdf}" Click="AddPdf_Click" IsEnabled="{Binding HasArchive}" />
         <MenuItem Header="{DynamicResource Loc_Menu_Scan}" Click="Scan_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Mount}" Click="Mount_Click" IsEnabled="{Binding HasArchive}" />
         <Separator />
         <MenuItem Header="{DynamicResource Loc_Menu_Test}" InputGesture="F5" Click="Test_Click" IsEnabled="{Binding HasArchive}" />
         <MenuItem Header="{DynamicResource Loc_Menu_Refresh}" Click="Refresh_Click" IsEnabled="{Binding HasArchive}" />
@@ -220,6 +221,7 @@
               <MenuItem x:Name="ExportTextMenuItem" Header="{DynamicResource Loc_Toolbar_ExportText}" Click="ExportText_Click" />
               <MenuItem x:Name="PdfMenuItem" Header="{DynamicResource Loc_Toolbar_ExportPdf}" Click="ExportPdf_Click" />
               <MenuItem x:Name="TiffMenuItem" Header="{DynamicResource Loc_Toolbar_ExportTiff}" Click="ExportTiff_Click" />
+              <MenuItem Header="{DynamicResource Loc_Menu_Mount}" Click="Mount_Click" />
               <Separator />
               <MenuItem x:Name="TestMenuItem" Header="{DynamicResource Loc_Toolbar_Test}" Click="Test_Click" />
               <MenuItem x:Name="RefreshMenuItem" Header="{DynamicResource Loc_Toolbar_Refresh}" Click="Refresh_Click" />

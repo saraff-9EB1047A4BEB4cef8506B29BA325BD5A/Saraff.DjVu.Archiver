@@ -49,6 +49,10 @@ public static class WindowsIntegrationPlanBuilder {
     private const string CreateVerbName = "Archive";
     private const string QuickCreateVerbName = "QuickArchive";
     private const string OpenVerbName = "Open";
+    private const string MountVerbName = "Mount";
+
+    internal static string DjvuMountVerbKeyPath(string extension) =>
+        @"Software\Classes\SystemFileAssociations\" + extension + @"\shell\" + ContextMenuPrefix + MountVerbName;
 
     public static string ProgIdKeyPath(ShellIntegrationOptions options) =>
         ClassesRoot + @"\" + options.ProgId;
@@ -117,6 +121,7 @@ public static class WindowsIntegrationPlanBuilder {
         string createLabel = ShellLabels.CreateVerb(options);
         string quickLabel = ShellLabels.QuickCreateVerb(options);
         string openLabel = ShellLabels.OpenVerb(options);
+        string mountLabel = ShellLabels.MountVerb(options);
 
         AddVerb(
             plan,
@@ -175,6 +180,13 @@ public static class WindowsIntegrationPlanBuilder {
                 openLabel,
                 options.BuildCommand("\"%1\""),
                 icon);
+            AddVerb(
+                plan,
+                shellKey,
+                MountVerbName,
+                mountLabel,
+                options.BuildCommand("--mount \"%1\""),
+                icon);
         }
     }
 
@@ -231,6 +243,7 @@ public static class WindowsIntegrationPlanBuilder {
         foreach (string extension in ShellIntegrationOptions.DjVuExtensions) {
             string shellKey = @"Software\Classes\SystemFileAssociations\" + extension + @"\shell";
             plan.DeleteKeys.Add(shellKey + @"\" + ContextMenuPrefix + OpenVerbName);
+            plan.DeleteKeys.Add(shellKey + @"\" + ContextMenuPrefix + MountVerbName);
         }
         AddDirectoryVerbDeletions(plan, @"Software\Classes\Directory\shell");
         AddDirectoryVerbDeletions(plan, @"Software\Classes\Directory\Background\shell");

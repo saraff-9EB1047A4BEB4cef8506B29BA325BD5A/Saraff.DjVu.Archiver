@@ -223,6 +223,101 @@ internal static class DjVuIff {
                 && string.Equals(chunk.Id, DjVuChunkIds.Incl, StringComparison.Ordinal));
     }
 
+    internal static bool ContainsInclude(Stream stream) {
+        return TryGetIncludeReferences(stream, out List<string> references) && references.Count > 0;
+    }
+
+    internal static bool TryGetIncludeReferences(Stream stream, out List<string> references) {
+        references = new List<string>();
+        if (stream == null || !stream.CanSeek) {
+            return false;
+        }
+        long start = stream.Position;
+        try {
+            byte[] header = new byte[12];
+            int read = ReadExactly(stream, header, 0, 4);
+            int offset = 0;
+            if (read == 4
+                && header[0] == Magic[0]
+                && header[1] == Magic[1]
+                && header[2] == Magic[2]
+                && header[3] == Magic[3]) {
+                offset = 4;
+            } else {
+                stream.Position = start;
+            }
+            long formStart = start + offset;
+            if (ReadExactly(stream, header, 0, 12) != 12
+                || !IsTag(header, 0, "FORM")) {
+                return false;
+            }
+            uint declared = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4, 4));
+            long formEnd = formStart + 8 + declared;
+            if (formEnd > stream.Length || formEnd < formStart + 12) {
+                return false;
+            }
+            long position = formStart + 12;
+            byte[] chunkHeader = new byte[8];
+            while (position < formEnd) {
+                if (position + 8 > formEnd) {
+                    return false;
+                }
+                stream.Position = position;
+                if (ReadExactly(stream, chunkHeader, 0, 8) != 8) {
+                    return false;
+                }
+                string id = Encoding.ASCII.GetString(chunkHeader, 0, 4);
+                uint length = BinaryPrimitives.ReadUInt32BigEndian(chunkHeader.AsSpan(4, 4));
+                if (length > int.MaxValue) {
+                    return false;
+                }
+                long next = position + 8 + length + (length & 1L);
+                if (next > formEnd) {
+                    return false;
+                }
+                if (string.Equals(id, DjVuChunkIds.Incl, StringComparison.Ordinal)) {
+                    if (length > 4096) {
+                        return false;
+                    }
+                    byte[] data = new byte[length];
+                    if (ReadExactly(stream, data, 0, data.Length) != data.Length) {
+                        return false;
+                    }
+                    string reference = Encoding.UTF8.GetString(data).TrimEnd('\0', ' ');
+                    if (!string.IsNullOrWhiteSpace(reference)) {
+                        references.Add(reference);
+                    }
+                }
+                position = next;
+            }
+            return position == formEnd;
+        } catch (Exception exception) when (
+            exception is IOException
+            || exception is UnauthorizedAccessException
+            || exception is NotSupportedException
+            || exception is ObjectDisposedException) {
+            references.Clear();
+            return false;
+        } finally {
+            try {
+                stream.Position = start;
+            } catch (Exception) {
+            }
+        }
+    }
+
+    private static int ReadExactly(Stream stream, byte[] buffer, int offset, int count) {
+        int total = 0;
+        while (total < count) {
+            int read = stream.Read(buffer, offset + total, count - total);
+            if (read <= 0) {
+                break;
+            }
+            total += read;
+        }
+        return total;
+    }
+
     public static bool TryMaterializePage(
         byte[] pageBytes,
         Func<string, byte[]?> resolveComponent,

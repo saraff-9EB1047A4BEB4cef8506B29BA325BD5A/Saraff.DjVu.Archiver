@@ -1,6 +1,7 @@
 #pragma warning disable CA1416 // Registry calls are guarded by OperatingSystem.IsWindows().
 using System;
 using System.Diagnostics;
+using System.Linq;
 using Microsoft.Win32;
 
 namespace Saraff.DjVu.Archiver.Integration.Windows;
@@ -39,9 +40,30 @@ public sealed class WindowsShellIntegration : ShellIntegration {
         bool associationInstalled = KeyExists(progKey)
             && HasValue(@"Software\RegisteredApplications", options.ApplicationId)
             && HasValue(@"Software\Classes\.djvu\OpenWithProgids", options.ProgId);
+        WindowsIntegrationPlan contextPlan = WindowsIntegrationPlanBuilder.BuildContextMenuInstall(options);
+        string[] expectedContextKeys = contextPlan.Values
+            .Select(value => value.KeyPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        bool contextMenuPresent = expectedContextKeys.Any(KeyExists);
+        bool contextMenuInstalled = expectedContextKeys.Length > 0
+            && expectedContextKeys.All(KeyExists);
+        if (!string.IsNullOrWhiteSpace(options.ExecutablePath)) {
+            foreach (WindowsRegistryValue value in contextPlan.Values) {
+                if (!value.KeyPath.EndsWith(@"\command", StringComparison.OrdinalIgnoreCase)) {
+                    continue;
+                }
+                string? existing = ReadString(value.KeyPath, value.Name);
+                if (existing != null
+                    && !string.Equals(existing, value.Value, StringComparison.OrdinalIgnoreCase)) {
+                    matches = false;
+                }
+            }
+        }
         return new ShellIntegrationStatus {
             IsSupported = true,
-            ContextMenuInstalled = KeyExists(DirectoryCreateKey) && KeyExists(DirectoryOpenKey),
+            ContextMenuInstalled = contextMenuInstalled,
+            ContextMenuPresent = contextMenuPresent,
             FileAssociationInstalled = associationInstalled,
             MatchesCurrentExecutable = matches,
             RegisteredExecutablePath = registeredExecutable,

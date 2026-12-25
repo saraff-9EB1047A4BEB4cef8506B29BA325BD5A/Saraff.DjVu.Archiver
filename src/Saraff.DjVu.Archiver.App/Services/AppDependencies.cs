@@ -2,6 +2,7 @@
 using Saraff.DjVu.Archiver.Integration;
 using Saraff.DjVu.Archiver.Printing;
 using Saraff.DjVu.Archiver.Scanning;
+using Saraff.DjVu.Archiver.VirtualFileSystem;
 
 namespace Saraff.DjVu.Archiver.App.Services;
 
@@ -16,4 +17,5 @@ public sealed record AppDependencies(
     ShellIntegration ShellIntegration,
     ShellIntegrationOptions IntegrationOptions,
     IPrintJobProcessorFactory PrintJobProcessorFactory,
-    IPrintInboxWorkerFactory PrintInboxWorkerFactory);
+    IPrintInboxWorkerFactory PrintInboxWorkerFactory,
+    MountService MountService);

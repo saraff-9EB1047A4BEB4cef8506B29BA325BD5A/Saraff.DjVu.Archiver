@@ -24,6 +24,7 @@ public partial class SettingsWindow : Window {
     private readonly ShellIntegrationOptions _integrationOptions;
     private readonly bool _integrationSupported;
     private bool _contextMenuInstalled;
+    private bool _contextMenuPresent;
     private bool _fileAssociationInstalled;
     private bool _integrationNeedsUpdate;
     private bool _printInitializing;
@@ -348,6 +349,7 @@ public partial class SettingsWindow : Window {
         }
         ShellIntegrationStatus status = this._integration.GetStatus(this._integrationOptions);
         this._contextMenuInstalled = status.ContextMenuInstalled;
+        this._contextMenuPresent = status.ContextMenuPresent;
         this._fileAssociationInstalled = status.FileAssociationInstalled;
         this._integrationNeedsUpdate = !status.MatchesCurrentExecutable;
         this.ContextMenuCheck.IsChecked = status.ContextMenuInstalled;
@@ -390,10 +392,12 @@ public partial class SettingsWindow : Window {
         bool wantAssociation = this.FileAssociationCheck.IsChecked == true;
         try {
             bool contextMenuChanged = wantContextMenu != this._contextMenuInstalled
-                || (wantContextMenu && this._integrationNeedsUpdate);
+                || (wantContextMenu && this._integrationNeedsUpdate)
+                || (!wantContextMenu && this._contextMenuPresent);
             if (contextMenuChanged) {
                 this._integration.SetContextMenu(this._integrationOptions, wantContextMenu);
                 this._contextMenuInstalled = wantContextMenu;
+                this._contextMenuPresent = wantContextMenu;
             }
             bool associationChanged = wantAssociation != this._fileAssociationInstalled
                 || (wantAssociation && this._integrationNeedsUpdate);
@@ -404,6 +408,7 @@ public partial class SettingsWindow : Window {
             if (contextMenuChanged || associationChanged) {
                 ShellIntegrationStatus status = this._integration.GetStatus(this._integrationOptions);
                 this._contextMenuInstalled = status.ContextMenuInstalled;
+                this._contextMenuPresent = status.ContextMenuPresent;
                 this._fileAssociationInstalled = status.FileAssociationInstalled;
                 this._integrationNeedsUpdate = !status.MatchesCurrentExecutable;
                 this.UpdateIntegrationStatusText(status);

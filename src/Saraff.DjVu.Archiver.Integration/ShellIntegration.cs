@@ -9,6 +9,11 @@ public sealed record ShellIntegrationStatus {
 
     public bool ContextMenuInstalled { get; init; }
 
+    /// <summary>
+    /// Gets a value indicating whether any version of the Explorer context menu is present.
+    /// </summary>
+    public bool ContextMenuPresent { get; init; }
+
     public bool FileAssociationInstalled { get; init; }
 
     /// <summary>

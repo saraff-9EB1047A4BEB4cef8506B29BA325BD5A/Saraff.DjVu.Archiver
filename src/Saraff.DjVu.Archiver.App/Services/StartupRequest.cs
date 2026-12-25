@@ -18,6 +18,8 @@ public sealed class StartupRequest {
 
     public bool QuickCreate { get; init; }
 
+    public bool MountRequested { get; init; }
+
     public bool IsEmpty =>
         string.IsNullOrWhiteSpace(this.ArchivePath) && this.CreateSources.Length == 0;
 
@@ -25,6 +27,7 @@ public sealed class StartupRequest {
         var sources = new List<string>();
         bool createMode = false;
         bool quickCreate = false;
+        bool mountRequested = false;
         string? archivePath = null;
 
         for (int i = 0; i < args.Length; i++) {
@@ -55,12 +58,24 @@ public sealed class StartupRequest {
                 }
                 continue;
             }
+            if (string.Equals(arg, "--mount", StringComparison.Ordinal)) {
+                mountRequested = true;
+                continue;
+            }
+            if (arg.StartsWith("--mount=", StringComparison.Ordinal)) {
+                mountRequested = true;
+                string value = arg.Substring("--mount=".Length);
+                if (!string.IsNullOrWhiteSpace(value)) {
+                    archivePath = value;
+                }
+                continue;
+            }
             if (arg.StartsWith("-", StringComparison.Ordinal)) {
                 continue;
             }
             if (createMode) {
                 sources.Add(arg);
-            } else if (archivePath == null && File.Exists(arg)) {
+            } else if (archivePath == null && (File.Exists(arg) || mountRequested)) {
                 archivePath = arg;
             }
         }
@@ -71,6 +86,9 @@ public sealed class StartupRequest {
                 QuickCreate = quickCreate,
             };
         }
-        return new StartupRequest { ArchivePath = archivePath ?? args.FirstOrDefault(File.Exists) };
+        return new StartupRequest {
+            ArchivePath = archivePath ?? args.FirstOrDefault(File.Exists),
+            MountRequested = mountRequested,
+        };
     }
 }

@@ -29,6 +29,8 @@ src/
   Saraff.DjVu.Archiver.App/                Avalonia 11 UI
   Saraff.DjVu.Archiver.Cli/                CLI dvfolio
   Saraff.DjVu.Archiver.Integration/        shell integration (Windows/Linux)
+  Saraff.DjVu.Archiver.VirtualFileSystem/  read-only virtual file system and page cache
+  Saraff.DjVu.Archiver.Mounting/           WinFsp (Windows) and FUSE3 (Linux) mount drivers
   Saraff.DjVu.Archiver.Scanning.Twain/     TwainAux provider (Windows)
   Saraff.DjVu.Archiver.Scanning.TwainX/    TwainX provider (Windows/Linux)
   Saraff.DjVu.Archiver.Scanning.Twain.Host/ out-of-process TWAIN host
@@ -51,7 +53,11 @@ docs/
   `cpaldjvu`, `djvm`, `djvused`) for fallback rebuilding; `dvfolio doctor`
   reports availability;
 - for scanning: TWAIN DSM and a scanner driver; the TWAIN Aux host is
-  shipped for `net10`/`net8`/`net48` in `x64` and `x86` variants.
+  shipped for `net10`/`net8`/`net48` in `x64` and `x86` variants;
+- for the virtual disk (optional): WinFsp on Windows (installed separately;
+  driver installation requires administrator rights) or `fuse3`
+  (`libfuse3.so.3` and `fusermount3`) on x64 Linux; `dvfolio doctor` reports
+  availability.
 
 The `Saraff.DjVu` (`0.3.0`) and `Saraff.DjVu.Tiff` (`0.3.0`) libraries are
 referenced as NuGet packages; source code lives in the `Saraff.DjVu.NET` repository.
@@ -107,6 +113,48 @@ dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --l
 dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --source 0 --dpi 300 --pixel-type color --output scan.djvu
 ```
 
+## Virtual disk (mounting)
+
+An archive can be mounted as a read-only disk (Windows) or directory (Linux)
+and its internal tree becomes available as a regular file system:
+
+```text
+dvfolio mount archive.djvu
+dvfolio mount archive.djvu X: --view djvu
+dvfolio mount archive.djvu --view original --dpi 300
+dvfolio mount archive.djvu --view rendered --format png --dpi 150
+dvfolio mount archive.djvu --writable --dpi 300
+dvfolio mount archive.djvu --writable --dpi 300 --conflict replace --allow-delete
+dvfolio mounts
+dvfolio unmount X:
+```
+
+- the default `--view djvu` exposes each page as a standalone `.djvu` file
+  without re-encoding; `original` keeps source names/extensions (raster pages
+  are rendered to the matching format) and `rendered` renders all pages to the
+  selected format; the user selects DPI and format for these two modes;
+- mounts are read-only by default; writing is opt-in with `--writable`
+  (`--view original` and `--dpi` are required): new files (images/TIFF/DjVu)
+  are spooled and imported as pages, folders can be created and nodes
+  renamed/moved; deletion requires `--allow-delete` and replacing existing
+  pages requires `--conflict replace` (default `error`); changes are saved in
+  batches (on close/timeout/Flush/unmount) through `ArchiveEditSession` with a
+  journal under `%AppData%\SARAFF\DjVuFolio\MountWork` and crash recovery;
+  PDF import and editing pages with a PDF source are not supported in this
+  mode;
+- background `--detach` is not implemented yet; by default Windows picks a free
+  drive letter from `Z:` down, Linux mounts under `~/mnt/<archive-stem>`;
+- Windows requires WinFsp installed (https://winfsp.dev/), x64 Linux requires
+  the `fuse3` package; `dvfolio doctor` reports missing prerequisites;
+- the GUI provides Archive → Mount as disk…, a list of active mounts and
+  unmounting; a Mount as disk context-menu item is registered for
+  `.djvu`/`.djv`; mounts owned by the GUI are unmounted on exit;
+- materialized page content is cached under
+  `%LocalAppData%\SARAFF\DjVuFolio\MountCache` (Linux:
+  `~/.cache/saraff-djvufolio/mount-cache`) with a `--cache-limit` option;
+- if the archive changes after mounting, the mount becomes stale (`STALE`) and
+  must be remounted; there is no automatic reload.
+
 ## Virtual printer (print to DjVu)
 
 Printing from any application is converted to `.djvu` automatically:
@@ -151,8 +199,8 @@ dvfolio integrate open-default-apps
 
 `--app <path>` overrides the GUI executable path; `--no-context-menu` and
 `--no-assoc` toggle individual parts. Menu commands launch the GUI with
-`--create <path>` or `--create-quick <path>`, and a second launch forwards the
-request to the running window. Windows protects the default app choice, so the
+`--create <path>`, `--create-quick <path>` or `--mount <path>`, and a second
+launch forwards the request to the running window. Windows protects the default app choice, so the
 default handler is selected via Settings → System integration → Default app or
 Windows Settings. On Linux a `.desktop` file with
 `image/vnd.djvu;image/vnd.djvu+multipage`, a Dolphin service menu and Nautilus

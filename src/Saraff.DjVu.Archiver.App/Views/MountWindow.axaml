@@ -1,0 +1,54 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.MountWindow"
+        x:CompileBindings="False"
+        Width="560"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="9">
+    <TextBlock x:Name="ArchiveText" TextWrapping="Wrap" FontWeight="SemiBold" />
+    <TextBlock x:Name="MountPointLabel" />
+    <TextBox x:Name="MountPointBox" />
+    <TextBlock x:Name="ViewLabel" />
+    <ComboBox x:Name="ViewBox" SelectionChanged="ViewBox_SelectionChanged" />
+    <StackPanel Orientation="Horizontal" Spacing="12">
+      <StackPanel>
+        <TextBlock x:Name="FormatLabel" />
+        <ComboBox x:Name="FormatBox" MinWidth="140" />
+      </StackPanel>
+      <StackPanel>
+        <TextBlock x:Name="DpiLabel" />
+        <TextBox x:Name="DpiBox" Width="100" />
+      </StackPanel>
+    </StackPanel>
+    <CheckBox x:Name="WritableBox" Click="WritableBox_Click" />
+    <CheckBox x:Name="AllowDeleteBox" />
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <TextBlock x:Name="ConflictLabel" VerticalAlignment="Center" />
+      <ComboBox x:Name="ConflictBox" MinWidth="140" />
+    </StackPanel>
+    <TextBlock x:Name="InfoText"
+               TextWrapping="Wrap"
+               Foreground="{DynamicResource FolioSecondaryTextBrush}" />
+    <TextBlock x:Name="ErrorText"
+               Foreground="{DynamicResource FolioErrorBrush}"
+               TextWrapping="Wrap"
+               IsVisible="False" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CloseButton" Content="{DynamicResource Loc_Common_Close}" IsCancel="True" Click="Close_Click" />
+      <Button x:Name="MountButton" IsDefault="True" Click="Mount_Click" />
+    </StackPanel>
+    <Border Height="1" Background="{DynamicResource FolioDividerBrush}" />
+    <TextBlock x:Name="ActiveLabel" FontWeight="SemiBold" />
+    <TextBlock x:Name="NoMountsText"
+               TextWrapping="Wrap"
+               Foreground="{DynamicResource FolioSecondaryTextBrush}" />
+    <ListBox x:Name="MountList" Height="110" />
+    <Button x:Name="UnmountButton" HorizontalAlignment="Right" Click="Unmount_Click" />
+    <TextBlock x:Name="AttributionText"
+               FontSize="10"
+               TextWrapping="Wrap"
+               Foreground="{DynamicResource FolioSecondaryTextBrush}" />
+  </StackPanel>
+</Window>

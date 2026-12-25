@@ -8,6 +8,7 @@ using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Printing;
 using Saraff.DjVu.Archiver.Scanning;
+using Saraff.DjVu.Archiver.VirtualFileSystem;
 using Saraff.IoC;
 
 namespace Saraff.DjVu.Archiver.Cli;
@@ -63,6 +64,8 @@ internal sealed class CliServices : IDisposable {
     public IPrintJobProcessorFactory PrintProcessorFactory => this.GetRequired<IPrintJobProcessorFactory>();
 
     public IPrintInboxWorkerFactory PrintInboxWorkerFactory => this.GetRequired<IPrintInboxWorkerFactory>();
+
+    public MountService MountService => this.GetRequired<MountService>();
 
     public void Dispose() {
         if (this._ownsContainer && this._container.IsValueCreated) {

@@ -79,6 +79,10 @@ public sealed class ShellIntegrationTests {
             "Open in DjVuFolio", exe + " \"%1\"");
         AssertVerb(plan, @"Software\Classes\SystemFileAssociations\.djv\shell\SaraffDjVuFolio.Open",
             "Open in DjVuFolio", exe + " \"%1\"");
+        AssertVerb(plan, @"Software\Classes\SystemFileAssociations\.djvu\shell\SaraffDjVuFolio.Mount",
+            "Mount as disk", exe + " --mount \"%1\"");
+        AssertVerb(plan, @"Software\Classes\SystemFileAssociations\.djv\shell\SaraffDjVuFolio.Mount",
+            "Mount as disk", exe + " --mount \"%1\"");
     }
 
     [Fact]
@@ -90,6 +94,8 @@ public sealed class ShellIntegrationTests {
             "Создать DjVu-архив в DjVuFolio...");
         AssertVerbContainsLabel(plan, @"Software\Classes\SystemFileAssociations\.djvu\shell\SaraffDjVuFolio.Open",
             "Открыть в DjVuFolio");
+        AssertVerbContainsLabel(plan, @"Software\Classes\SystemFileAssociations\.djvu\shell\SaraffDjVuFolio.Mount",
+            "Подключить как диск");
     }
 
     [Fact]
@@ -127,6 +133,8 @@ public sealed class ShellIntegrationTests {
         Assert.Contains(@"Software\Classes\SystemFileAssociations\.png\shell\SaraffDjVuFolio.Archive", plan.DeleteKeys);
         Assert.Contains(@"Software\Classes\SystemFileAssociations\.pdf\shell\SaraffDjVuFolio.QuickArchive", plan.DeleteKeys);
         Assert.Contains(@"Software\Classes\SystemFileAssociations\.djvu\shell\SaraffDjVuFolio.Open", plan.DeleteKeys);
+        Assert.Contains(@"Software\Classes\SystemFileAssociations\.djvu\shell\SaraffDjVuFolio.Mount", plan.DeleteKeys);
+        Assert.Contains(@"Software\Classes\SystemFileAssociations\.djv\shell\SaraffDjVuFolio.Mount", plan.DeleteKeys);
 
         Assert.Contains(plan.DeleteValues, value =>
             value.KeyPath == @"Software\RegisteredApplications" && value.Name == options.ApplicationId);
@@ -192,23 +200,61 @@ public sealed class ShellIntegrationTests {
         LinuxIntegrationPlan plan = LinuxIntegrationPlanBuilder.BuildContextMenuInstall(options, temp.Root);
         LinuxIntegrationPaths paths = LinuxIntegrationPlanBuilder.GetPaths(temp.Root);
 
-        Assert.Equal(3, plan.Files.Count);
+        Assert.Equal(5, plan.Files.Count);
         Assert.Contains(paths.ServiceMenuFilePath, plan.Files.Keys);
         Assert.Contains(paths.NautilusCreateScriptPath, plan.Files.Keys);
         Assert.Contains(paths.NautilusQuickScriptPath, plan.Files.Keys);
+        Assert.Contains(paths.MountServiceMenuFilePath, plan.Files.Keys);
+        Assert.Contains(paths.NautilusMountScriptPath, plan.Files.Keys);
         Assert.Contains(paths.NautilusCreateScriptPath, plan.ExecutableFiles);
         Assert.Contains(paths.NautilusQuickScriptPath, plan.ExecutableFiles);
+        Assert.Contains(paths.NautilusMountScriptPath, plan.ExecutableFiles);
 
         string serviceMenu = plan.Files[paths.ServiceMenuFilePath];
         Assert.Contains("Exec=\"/opt/saraff-djvufolio/DjVuFolio/DjVuFolio\" --create %F", serviceMenu);
         Assert.Contains("Exec=\"/opt/saraff-djvufolio/DjVuFolio/DjVuFolio\" --create-quick %f", serviceMenu);
         Assert.Contains("Создать DjVu-архив в DjVuFolio...", serviceMenu);
 
+        string mountMenu = plan.Files[paths.MountServiceMenuFilePath];
+        Assert.Contains("MimeType=image/vnd.djvu;image/vnd.djvu+multipage;", mountMenu);
+        Assert.Contains("--mount %f", mountMenu);
+        Assert.Contains("Подключить как диск", mountMenu);
+
         string createScript = plan.Files[paths.NautilusCreateScriptPath];
         Assert.Contains("#!/bin/sh", createScript);
         Assert.Contains("--create \"$@\"", createScript);
         string quickScript = plan.Files[paths.NautilusQuickScriptPath];
         Assert.Contains("--create-quick \"$1\"", quickScript);
+        string mountScript = plan.Files[paths.NautilusMountScriptPath];
+        Assert.Contains("--mount \"$1\"", mountScript);
+    }
+
+    [SkippableFact]
+    public void LinuxStatus_ReportsLegacyPartialContextMenuAsPresentButNotInstalled() {
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux desktop integration status is Linux-only.");
+        using var temp = new TempDirectory();
+        var options = new ShellIntegrationOptions {
+            ExecutablePath = "/opt/saraff-djvufolio/DjVuFolio/DjVuFolio",
+        };
+        LinuxIntegrationPlan plan = LinuxIntegrationPlanBuilder.BuildContextMenuInstall(options, temp.Root);
+        LinuxIntegrationPaths paths = LinuxIntegrationPlanBuilder.GetPaths(temp.Root);
+        foreach (string path in new[] {
+            paths.ServiceMenuFilePath,
+            paths.NautilusCreateScriptPath,
+            paths.NautilusQuickScriptPath,
+        }) {
+            string? directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) {
+                Directory.CreateDirectory(directory);
+            }
+            File.WriteAllText(path, plan.Files[path]);
+        }
+
+        var integration = new LinuxShellIntegration(temp.Root);
+        ShellIntegrationStatus status = integration.GetStatus(options);
+
+        Assert.True(status.ContextMenuPresent);
+        Assert.False(status.ContextMenuInstalled);
     }
 
     [Fact]
@@ -226,7 +272,7 @@ public sealed class ShellIntegrationTests {
 
         LinuxIntegrationPlan contextOnly = LinuxIntegrationPlanBuilder.BuildInstall(
             options, contextMenu: true, fileAssociation: false, dataHome: temp.Root);
-        Assert.Equal(3, contextOnly.Files.Count);
+        Assert.Equal(5, contextOnly.Files.Count);
         Assert.DoesNotContain(paths.DesktopFilePath, contextOnly.Files.Keys);
 
         Assert.Contains(paths.DesktopFilePath, LinuxIntegrationPlanBuilder.BuildAssociationUninstall(temp.Root).DeleteFiles);

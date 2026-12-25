@@ -104,6 +104,10 @@ public partial class MainWindow : Window {
         this.Closed += (_, _) => {
             LocalizationManager.LanguageChanged -= this.Localization_LanguageChanged;
             this.CancelPrintWatcher();
+            try {
+                this._dependencies.MountService.Dispose();
+            } catch (Exception) {
+            }
             this.ViewModel.Dispose();
             this._defaultComposition?.Dispose();
         };
@@ -368,11 +372,27 @@ public partial class MainWindow : Window {
                 if (!await this.PrepareForArchiveChangeAsync()) {
                     return;
                 }
-                await this.ViewModel.OpenAsync(request.ArchivePath!);
+                bool opened = await this.ViewModel.OpenAsync(request.ArchivePath!);
+                if (request.MountRequested && opened && this.ViewModel.HasArchive) {
+                    await this.ShowMountDialogAsync();
+                }
             }
         } finally {
             this._handlingStartupRequest = false;
         }
+    }
+
+    private async void Mount_Click(object? sender, RoutedEventArgs e) {
+        await this.ShowMountDialogAsync();
+    }
+
+    private async Task ShowMountDialogAsync() {
+        if (!this.ViewModel.HasArchive || string.IsNullOrWhiteSpace(this.ViewModel.ArchivePath)) {
+            this.ViewModel.Status = Loc.T("Status.OpenFirst");
+            return;
+        }
+        var window = new MountWindow(this.ViewModel.ArchivePath, this._dependencies.MountService);
+        await window.ShowDialog(this);
     }
 
     private void Localization_LanguageChanged() {

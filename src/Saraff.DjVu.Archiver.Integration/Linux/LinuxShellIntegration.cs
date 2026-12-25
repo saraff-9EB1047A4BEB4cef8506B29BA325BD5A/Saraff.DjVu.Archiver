@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Saraff.DjVu.Archiver.Integration.Linux;
@@ -30,9 +31,15 @@ public sealed class LinuxShellIntegration : ShellIntegration {
         options ??= new ShellIntegrationOptions();
         LinuxIntegrationPaths paths = LinuxIntegrationPlanBuilder.GetPaths(this._dataHome);
         bool association = File.Exists(paths.DesktopFilePath);
-        bool contextMenu = File.Exists(paths.ServiceMenuFilePath)
-            || File.Exists(paths.NautilusCreateScriptPath)
-            || File.Exists(paths.NautilusQuickScriptPath);
+        string[] contextFiles = {
+            paths.ServiceMenuFilePath,
+            paths.NautilusCreateScriptPath,
+            paths.NautilusQuickScriptPath,
+            paths.MountServiceMenuFilePath,
+            paths.NautilusMountScriptPath,
+        };
+        bool contextMenuPresent = contextFiles.Any(File.Exists);
+        bool contextMenu = contextFiles.All(File.Exists);
 
         string? execLine = null;
         if (association) {
@@ -45,14 +52,26 @@ public sealed class LinuxShellIntegration : ShellIntegration {
         }
         string? registered = ParseFirstExecToken(execLine);
         bool matches = true;
-        if (!string.IsNullOrWhiteSpace(options.ExecutablePath) && execLine != null) {
-            matches = execLine.StartsWith(
-                BuildExpectedPrefix(options),
-                StringComparison.Ordinal);
+        if (!string.IsNullOrWhiteSpace(options.ExecutablePath)) {
+            if (execLine != null) {
+                matches = execLine.StartsWith(
+                    BuildExpectedPrefix(options),
+                    StringComparison.Ordinal);
+            }
+            if (matches) {
+                foreach (string file in contextFiles) {
+                    if (File.Exists(file)
+                        && !ContainsExecutable(File.ReadAllText(file), options)) {
+                        matches = false;
+                        break;
+                    }
+                }
+            }
         }
         return new ShellIntegrationStatus {
             IsSupported = true,
             ContextMenuInstalled = contextMenu,
+            ContextMenuPresent = contextMenuPresent,
             FileAssociationInstalled = association,
             MatchesCurrentExecutable = matches,
             RegisteredExecutablePath = registered,
@@ -136,6 +155,23 @@ public sealed class LinuxShellIntegration : ShellIntegration {
                 .Replace("%", "%%") + "\"";
         }
         return prefix;
+    }
+
+    private static bool ContainsExecutable(string content, ShellIntegrationOptions options) {
+        if (content.Contains(options.ExecutablePath, StringComparison.Ordinal)) {
+            return true;
+        }
+        string desktopEscaped = options.ExecutablePath
+            .Replace("\\", "\\\\")
+            .Replace("\"", "\\\"")
+            .Replace("`", "\\`")
+            .Replace("$", "\\$")
+            .Replace("%", "%%");
+        if (content.Contains(desktopEscaped, StringComparison.Ordinal)) {
+            return true;
+        }
+        string shellEscaped = options.ExecutablePath.Replace("'", "'\\''");
+        return content.Contains(shellEscaped, StringComparison.Ordinal);
     }
 
     private static string? ParseFirstExecToken(string? execLine) {

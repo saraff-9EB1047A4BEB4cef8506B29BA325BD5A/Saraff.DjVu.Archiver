@@ -19,11 +19,12 @@ using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Paths;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Printing;
+using Saraff.DjVu.Archiver.VirtualFileSystem;
 using Saraff.IoC;
 
 namespace Saraff.DjVu.Archiver.Cli;
 
-internal sealed class CliApplication {
+internal sealed partial class CliApplication {
 
     private const string ProductName = "SARAFF DjVuFolio";
 
@@ -277,6 +278,9 @@ internal sealed class CliApplication {
             "export-pdf" => ExportPdfCommand(args.Skip(1).ToArray()),
             "export-tiff" => ExportTiffCommand(args.Skip(1).ToArray()),
             "integrate" => IntegrateCommand(args.Skip(1).ToArray()),
+            "mount" => MountCommand(StripCommonOptions(args.Skip(1).ToArray())),
+            "unmount" => UnmountCommand(StripCommonOptions(args.Skip(1).ToArray())),
+            "mounts" => MountsCommand(StripCommonOptions(args.Skip(1).ToArray())),
             "tree" => Tree(args.Skip(1).ToArray()),
             "info" => InfoCommand(args.Skip(1).ToArray()),
             "test" => TestCommand(args.Skip(1).ToArray()),
@@ -2673,7 +2677,21 @@ internal sealed class CliApplication {
         Console.Out.WriteLine("Предпросмотр/рендер: " + (report.CanRender ? "да" : "нет"));
         Console.Out.WriteLine("Извлечение страниц: " + (report.CanExtractPages ? "да" : "нет"));
         Console.Out.WriteLine("Native-сборка: " + (report.CanUseNativeComposition ? "да" : "нет"));
+        this.PrintMountDoctor();
         return 0;
+    }
+
+    private void PrintMountDoctor() {
+        MountAvailability availability = this._services.MountService.GetAvailability();
+        Console.Out.WriteLine();
+        PrintStatus(
+            "mount/" + availability.DriverName,
+            availability.IsSupported,
+            string.IsNullOrWhiteSpace(availability.Detail) ? "недоступно" : availability.Detail!);
+        if (!availability.IsSupported && !string.IsNullOrWhiteSpace(availability.InstallHint)) {
+            Console.Out.WriteLine("  " + availability.InstallHint);
+        }
+        Console.Out.WriteLine("Кэш монтирования: " + MountSession.GetDefaultCacheDirectory());
     }
 
     private int IntegrateCommand(string[] args) {
@@ -2963,6 +2981,9 @@ internal sealed class CliApplication {
         Console.Out.WriteLine("  dvfolio print convert <file.pdf> (--output <dir|file.djvu> | --archive <archive.djvu> [--at <folder>]) [--dpi N] [--ocr] [--profile auto] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio print watch (--output <dir> | --archive <archive.djvu> [--at <folder>]) [--inbox <dir>] [--dpi N] [--ocr] [--profile auto] [--keep-source] [--once] [--json]");
         Console.Out.WriteLine("  dvfolio print printer status|install|uninstall [--name \"SARAFF DjVuFolio\"] [--inbox <dir>] [--json]");
+        Console.Out.WriteLine("  dvfolio mount <archive.djvu> [X: | <dir>] [--view djvu|original|rendered] [--format png|jpeg|tiff|bmp|webp] [--dpi N] [--mountpoint <X:|dir>] [--label <text>] [--cache <dir>] [--cache-limit <bytes>] [--writable --conflict error|replace --allow-delete] [--readonly] [--json]");
+        Console.Out.WriteLine("  dvfolio unmount <X:|dir|archive.djvu> [--force] [--json]");
+        Console.Out.WriteLine("  dvfolio mounts [--json]");
         Console.Out.WriteLine("  dvfolio doctor");
         Console.Out.WriteLine("  dvfolio integrate install|uninstall|status|open-default-apps [--app <path>] [--context-menu|--no-context-menu] [--assoc|--no-assoc] [--json]");
         Console.Out.WriteLine("  dvfolio profiles list|show <name>|import <file>|export <file>");
@@ -3021,6 +3042,7 @@ internal sealed class CliApplication {
             "--max-pages", "--output", "--add-to", "--dsm", "--host",
             "--pdf", "--password", "--lang", "--tessdata", "--app",
             "--inbox", "--archive", "--name",
+            "--view", "--mountpoint", "--label", "--cache", "--cache-limit", "--conflict",
             "--min-confidence", "--confidence", "--max",
             "--sort", "--merge-policy", "--jobs", "--temp", "--log",
             "--compression", "--quality", "--jpeg-quality", "--rotate", "--rotation", "--angle",

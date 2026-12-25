@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Saraff.DjVu.Archiver.Mounting</RootNamespace>
+    <AssemblyName>Saraff.DjVu.Archiver.Mounting</AssemblyName>
+    <Description>Platform mount drivers (WinFsp and FUSE3) for SARAFF DjVuFolio archives.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="winfsp.net" Version="2.2.26323" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.Core\Saraff.DjVu.Archiver.Core.csproj" />
+    <ProjectReference Include="..\Saraff.DjVu.Archiver.VirtualFileSystem\Saraff.DjVu.Archiver.VirtualFileSystem.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Saraff.DjVu.Archiver.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+</Project>

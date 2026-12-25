@@ -30,6 +30,8 @@ src/
   Saraff.DjVu.Archiver.App/                Avalonia 11 UI
   Saraff.DjVu.Archiver.Cli/                CLI dvfolio
   Saraff.DjVu.Archiver.Integration/        интеграция с системой (Windows/Linux)
+  Saraff.DjVu.Archiver.VirtualFileSystem/  read-only виртуальная ФС и кэш страниц
+  Saraff.DjVu.Archiver.Mounting/           драйверы WinFsp (Windows) и FUSE3 (Linux)
   Saraff.DjVu.Archiver.Scanning.Twain/     TwainAux provider (Windows)
   Saraff.DjVu.Archiver.Scanning.TwainX/    TwainX provider (Windows/Linux)
   Saraff.DjVu.Archiver.Scanning.Twain.Host/ out-of-process TWAIN host
@@ -52,7 +54,11 @@ docs/
   `djvm`, `djvused`) для fallback-пересборки; `dvfolio doctor` показывает
   доступность;
 - для сканирования: TWAIN DSM и драйвер сканера; TWAIN Aux host
-  поставляется для `net10`/`net8`/`net48` в вариантах `x64` и `x86`.
+  поставляется для `net10`/`net8`/`net48` в вариантах `x64` и `x86`;
+- для виртуального диска (опционально): WinFsp на Windows (устанавливается
+  отдельно, требует прав администратора при установке драйвера) или `fuse3`
+  (`libfuse3.so.3` и `fusermount3`) на Linux x64; `dvfolio doctor` показывает
+  доступность.
 
 Библиотеки `Saraff.DjVu` (`0.3.0`) и `Saraff.DjVu.Tiff` (`0.3.0`)
 подключаются из NuGet-пакетов; исходный код — в репозитории `Saraff.DjVu.NET`.
@@ -109,6 +115,52 @@ dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --l
 dotnet run -f net10.0-windows --project src/Saraff.DjVu.Archiver.Cli -- scan --source 0 --dpi 300 --pixel-type color --output scan.djvu
 ```
 
+## Виртуальный диск (монтирование)
+
+Документ `.djvu` можно подключить как read-only диск (Windows) или каталог
+(Linux) и работать с его внутренним деревом как с обычной файловой системой:
+
+```text
+dvfolio mount archive.djvu
+dvfolio mount archive.djvu X: --view djvu
+dvfolio mount archive.djvu --view original --dpi 300
+dvfolio mount archive.djvu --view rendered --format png --dpi 150
+dvfolio mount archive.djvu --writable --dpi 300
+dvfolio mount archive.djvu --writable --dpi 300 --conflict replace --allow-delete
+dvfolio mounts
+dvfolio unmount X:
+```
+
+- основное представление `--view djvu` (по умолчанию) отдаёт каждую страницу
+  отдельным `.djvu`-файлом без перекодирования; `original` сохраняет исходные
+  имена/расширения (растровые страницы рендерятся в соответствующий формат), а
+  `rendered` рендерит все страницы в выбранный формат; DPI и формат для этих
+  режимов выбирает пользователь;
+- по умолчанию монтирование read-only; запись включается явно `--writable`
+  (только с `--view original` и `--dpi`): новые файлы (изображения/TIFF/DjVu)
+  пишутся в spool и импортируются страницами, поддерживаются создание папок,
+  переименование/перемещение; удаление — только с `--allow-delete`, замена
+  существующих страниц — с `--conflict replace` (по умолчанию `error`);
+  изменения сохраняются пакетно (по закрытию/таймауту/Flush/отмонтированию)
+  через `ArchiveEditSession` с журналом в
+  `%AppData%\SARAFF\DjVuFolio\MountWork` и восстановлением после сбоя;
+  импорт PDF и правка страниц с исходным PDF в этом режиме не поддерживаются;
+- фоновый `--detach` пока не реализован; по умолчанию Windows выбирает
+  свободную букву от `Z:` вниз, Linux монтирует в `~/mnt/<имя-архива>`;
+- Windows требует установленного WinFsp (https://winfsp.dev/), Linux x64 —
+  пакета `fuse3`; при отсутствии зависимостей `dvfolio doctor` подскажет, что
+  установить;
+- в GUI доступны команда «Архив → Подключить как диск…», список активных
+  монтирований и отмонтирование; пункт «Подключить как диск» добавлен в
+  контекстное меню `.djvu`/`.djv`; при выходе GUI его монтирования
+  освобождаются;
+- кэш материализованных страниц хранится в
+  `%LocalAppData%\SARAFF\DjVuFolio\MountCache` (Linux:
+  `~/.cache/saraff-djvufolio/mount-cache`), лимит задаётся `--cache-limit`;
+- если архив изменился после монтирования, монтирование помечается
+  устаревшим (`STALE`) и требует перемонтирования — автоматической
+  перезагрузки нет.
+
 ## Виртуальный принтер (печать в DjVu)
 
 Печать из любого приложения превращается в `.djvu` автоматически:
@@ -155,9 +207,10 @@ dvfolio integrate open-default-apps
 - `--app <path>` задаёт путь к `DjVuFolio.exe`/`DjVuFolio`, если его не удалось
   найти рядом с `dvfolio`;
 - `--no-context-menu`, `--no-assoc` отключают соответствующую часть;
-- пункты меню вызывают GUI с `--create <path>` (мастер создания) или
-  `--create-quick <path>` (создать `.djvu` рядом с источником); повторный
-  запуск передаёт запрос уже открытому окну;
+- пункты меню вызывают GUI с `--create <path>` (мастер создания),
+  `--create-quick <path>` (создать `.djvu` рядом с источником) или
+  `--mount <path>` (диалог подключения как диска); повторный запуск передаёт
+  запрос уже открытому окну;
 - Windows 10/11 не позволяют тихо менять приложение по умолчанию: установщик
   и `integrate install` регистрируют ProgID и пункт «Открыть с помощью», а
   назначение по умолчанию выполняется через «Настройки → Интеграция с

@@ -9,6 +9,7 @@ using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Printing;
 using Saraff.DjVu.Archiver.Scanning;
+using Saraff.DjVu.Archiver.VirtualFileSystem;
 using Saraff.IoC;
 
 namespace Saraff.DjVu.Archiver.App.Services;
@@ -39,7 +40,8 @@ internal static class AppServices {
                 GetRequired<ShellIntegration>(services),
                 GetRequired<ShellIntegrationOptions>(services),
                 GetRequired<IPrintJobProcessorFactory>(services),
-                GetRequired<IPrintInboxWorkerFactory>(services)),
+                GetRequired<IPrintInboxWorkerFactory>(services),
+                GetRequired<MountService>(services)),
             ServiceLifetime.Singleton);
         container.Register<ArchiveSession>(
             services => new ArchiveSession(

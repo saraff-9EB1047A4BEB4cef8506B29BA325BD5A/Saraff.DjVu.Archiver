@@ -15,7 +15,9 @@ public sealed record LinuxIntegrationPaths(
     string ServiceMenuFilePath,
     string NautilusScriptsDirectory,
     string NautilusCreateScriptPath,
-    string NautilusQuickScriptPath);
+    string NautilusQuickScriptPath,
+    string MountServiceMenuFilePath,
+    string NautilusMountScriptPath);
 
 /// <summary>
 /// Describes files to create or remove on Linux.
@@ -36,8 +38,10 @@ public static class LinuxIntegrationPlanBuilder {
 
     private const string DesktopFileName = "saraff-djvufolio.desktop";
     private const string ServiceMenuFileName = "saraff-djvufolio.desktop";
+    private const string MountServiceMenuFileName = "saraff-djvufolio-mount.desktop";
     private const string NautilusCreateScriptName = "SARAFF DjVuFolio - Create archive";
     private const string NautilusQuickScriptName = "SARAFF DjVu Folio - Quick create";
+    private const string NautilusMountScriptName = "SARAFF DjVu Folio - Mount as disk";
 
     public static LinuxIntegrationPaths GetPaths(string? dataHome = null) {
         string root = !string.IsNullOrWhiteSpace(dataHome)
@@ -53,7 +57,9 @@ public static class LinuxIntegrationPlanBuilder {
             Path.Combine(serviceMenuDirectory, ServiceMenuFileName),
             nautilusScriptsDirectory,
             Path.Combine(nautilusScriptsDirectory, NautilusCreateScriptName),
-            Path.Combine(nautilusScriptsDirectory, NautilusQuickScriptName));
+            Path.Combine(nautilusScriptsDirectory, NautilusQuickScriptName),
+            Path.Combine(serviceMenuDirectory, MountServiceMenuFileName),
+            Path.Combine(nautilusScriptsDirectory, NautilusMountScriptName));
     }
 
     public static LinuxIntegrationPlan BuildInstall(
@@ -103,6 +109,8 @@ public static class LinuxIntegrationPlanBuilder {
         plan.DeleteFiles.Add(paths.ServiceMenuFilePath);
         plan.DeleteFiles.Add(paths.NautilusCreateScriptPath);
         plan.DeleteFiles.Add(paths.NautilusQuickScriptPath);
+        plan.DeleteFiles.Add(paths.MountServiceMenuFilePath);
+        plan.DeleteFiles.Add(paths.NautilusMountScriptPath);
         return plan;
     }
 
@@ -164,6 +172,35 @@ public static class LinuxIntegrationPlanBuilder {
         return builder.ToString();
     }
 
+    public static string BuildMountServiceMenu(ShellIntegrationOptions options) {
+        string icon = string.IsNullOrWhiteSpace(options.IconPath)
+            ? "saraff-djvufolio"
+            : options.IconPath!;
+        string prefix = BuildExecPrefix(options, DesktopExecQuote);
+        var builder = new StringBuilder();
+        builder.AppendLine("[Desktop Entry]");
+        builder.AppendLine("Type=Service");
+        builder.AppendLine("ServiceTypes=KonqPopupMenu/Plugin");
+        builder.AppendLine("MimeType=image/vnd.djvu;image/vnd.djvu+multipage;");
+        builder.AppendLine("Actions=SaraffMount;");
+        builder.AppendLine("X-KDE-ServiceTypes=KonqPopupMenu/Plugin");
+        builder.AppendLine("X-KDE-Priority=TopLevel");
+        builder.AppendLine();
+        builder.AppendLine("[Desktop Action SaraffMount]");
+        builder.AppendLine("Name=" + EscapeDesktopValue(ShellLabels.MountVerb(options)));
+        builder.AppendLine("Icon=" + EscapeDesktopValue(icon));
+        builder.AppendLine("Exec=" + prefix + " --mount %f");
+        return builder.ToString();
+    }
+
+    public static string BuildMountNautilusScript(ShellIntegrationOptions options) {
+        string prefix = BuildExecPrefix(options, ShellQuote);
+        var builder = new StringBuilder();
+        builder.AppendLine("#!/bin/sh");
+        builder.AppendLine("exec " + prefix + " --mount \"$1\"");
+        return builder.ToString();
+    }
+
     private static void AddAssociationInstall(
         LinuxIntegrationPlan plan,
         ShellIntegrationOptions options,
@@ -182,6 +219,9 @@ public static class LinuxIntegrationPlanBuilder {
         plan.ExecutableFiles.Add(paths.NautilusCreateScriptPath);
         plan.Files[paths.NautilusQuickScriptPath] = BuildNautilusScript(options, quick: true);
         plan.ExecutableFiles.Add(paths.NautilusQuickScriptPath);
+        plan.Files[paths.MountServiceMenuFilePath] = BuildMountServiceMenu(options);
+        plan.Files[paths.NautilusMountScriptPath] = BuildMountNautilusScript(options);
+        plan.ExecutableFiles.Add(paths.NautilusMountScriptPath);
     }
 
     private static string BuildExecPrefix(ShellIntegrationOptions options, Func<string, string> quote) {

@@ -39,6 +39,8 @@ russian.TaskContextMenu=Контекстное меню Проводника д�
 english.TaskContextMenu=Explorer context menu for files and folders
 russian.TaskAssociateDjvu=Связать файлы .djvu/.djv с SARAFF DjVuFolio
 english.TaskAssociateDjvu=Associate .djvu/.djv files with SARAFF DjVu Folio
+russian.WinFspMissing=WinFsp не обнаружен. Для подключения архивов как виртуального диска установите WinFsp с https://winfsp.dev/ (требуются права администратора). Проверить окружение: dvfolio doctor.
+english.WinFspMissing=WinFsp is not installed. To mount archives as a virtual disk, install WinFsp from https://winfsp.dev/ (administrator rights required). Check the environment with: dvfolio doctor.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -72,6 +74,23 @@ begin
     Exec(CliPath, Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
+function WinFspInstalled: Boolean;
+var
+  InstallDir: String;
+begin
+  Result := False;
+  if RegQueryStringValue(HKLM32, 'SOFTWARE\WinFsp', 'InstallDir', InstallDir)
+    and FileExists(InstallDir + '\bin\winfsp-x64.dll') then
+    Result := True;
+  if (not Result)
+    and RegQueryStringValue(HKLM64, 'SOFTWARE\WinFsp', 'InstallDir', InstallDir)
+    and FileExists(InstallDir + '\bin\winfsp-x64.dll') then
+    Result := True;
+  if not Result then
+    Result := FileExists(ExpandConstant('{pf32}\WinFsp\bin\winfsp-x64.dll'))
+      or FileExists(ExpandConstant('{pf64}\WinFsp\bin\winfsp-x64.dll'));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Parameters: String;
@@ -88,6 +107,8 @@ begin
     else
       Parameters := Parameters + ' --no-assoc';
     RunIntegration(Parameters);
+    if (not WinFspInstalled) and (not WizardSilent) then
+      MsgBox(ExpandConstant('{cm:WinFspMissing}'), mbInformation, MB_OK);
   end;
 end;
 

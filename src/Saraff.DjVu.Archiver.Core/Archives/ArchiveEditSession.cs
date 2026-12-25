@@ -4,6 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Saraff.DjVu;
+using Saraff.DjVu.Archiver.Exporting;
+using Saraff.DjVu.Archiver.Extraction;
+using Saraff.DjVu.Tiff;
 
 namespace Saraff.DjVu.Archiver.Archives;
 
@@ -194,6 +197,58 @@ public sealed class ArchiveEditSession {
         string? afterPath) {
 
         this.MoveMany(new[] { path }, destinationFolderPath, beforePath, afterPath);
+    }
+
+    /// <summary>
+    /// Atomically replaces an optional target node, moves the source node into the
+    /// destination folder and optionally renames it.
+    /// </summary>
+    public void MoveReplacing(
+        string path,
+        string destinationFolderPath,
+        string? newName = null,
+        string? replacePath = null) {
+
+        if (string.IsNullOrWhiteSpace(path)) {
+            throw new ArgumentException("A source node path is required.", nameof(path));
+        }
+        if (replacePath != null
+            && string.Equals(path, replacePath, StringComparison.Ordinal)) {
+            throw new ArgumentException("The replacement target must differ from the source.", nameof(replacePath));
+        }
+        if (newName != null
+            && (string.IsNullOrWhiteSpace(newName)
+                || newName.IndexOf('/') >= 0
+                || newName.IndexOf('\\') >= 0)) {
+            throw new ArgumentException("The new name is not valid.", nameof(newName));
+        }
+        lock (this.syncRoot) {
+            SessionSnapshot before = this.CaptureSnapshot();
+            try {
+                if (replacePath != null) {
+                    ArchiveEditor.RemoveCore(this.context, replacePath, keepPages: false);
+                }
+                ArchiveNode source = this.context.Tree.FindNode(path)
+                    ?? throw new InvalidOperationException("The archive node was not found: " + path);
+                string currentParentPath = source.Parent?.Path ?? "";
+                if (!string.Equals(currentParentPath, destinationFolderPath ?? "", StringComparison.Ordinal)) {
+                    ArchiveEditor.MoveManyCore(
+                        this.context,
+                        new[] { path },
+                        destinationFolderPath ?? "",
+                        beforePath: null,
+                        afterPath: null);
+                }
+                if (newName != null
+                    && !string.Equals(source.Name, newName, StringComparison.Ordinal)) {
+                    ArchiveEditor.RenameCore(this.context, source.Path, newName);
+                }
+            } catch {
+                this.RestoreSnapshot(before);
+                throw;
+            }
+            this.CommitMutation(before);
+        }
     }
 
     /// <summary>
@@ -437,6 +492,72 @@ public sealed class ArchiveEditSession {
                 return document.RenderPage(originalIndex, options ?? new DjVuRenderOptions());
             }
             throw new InvalidOperationException("Page data is not available for: " + page.Path);
+        }
+    }
+
+    /// <summary>
+    /// Gets standalone single-page DjVu bytes for a page, including unsaved edits.
+    /// </summary>
+    public byte[] GetStandalonePageBytes(int pageIndex) {
+        lock (this.syncRoot) {
+            ArchivePage page = this.FindPage(pageIndex);
+            return ArchiveEditor.GetEditablePageBytes(this.context, page, CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// Renders a page, including unsaved edits, into a raster format with the selected DPI.
+    /// </summary>
+    public void WriteRenderedPage(
+        int pageIndex,
+        Stream output,
+        ArchivePageImageFormat format,
+        int dpi,
+        int jpegQuality = 90,
+        CancellationToken cancellationToken = default) {
+
+        if (output == null) {
+            throw new ArgumentNullException(nameof(output));
+        }
+        if (dpi < 25 || dpi > 6000) {
+            throw new ArgumentOutOfRangeException(nameof(dpi), "DPI must be between 25 and 6000.");
+        }
+        if (jpegQuality < 1 || jpegQuality > 100) {
+            throw new ArgumentOutOfRangeException(nameof(jpegQuality), "JPEG quality must be between 1 and 100.");
+        }
+        lock (this.syncRoot) {
+            cancellationToken.ThrowIfCancellationRequested();
+            ArchivePage page = this.FindPage(pageIndex);
+            if (format == ArchivePageImageFormat.Tiff) {
+                byte[] bytes = ArchiveEditor.GetEditablePageBytes(this.context, page, cancellationToken);
+                using var stream = new MemoryStream(bytes, writable: false);
+                using DjVuDocument document = DjVuDocument.Open(stream);
+                var converter = new DjVuToTiffConverter(new DjVuToTiffOptions { Dpi = dpi });
+                converter.ConvertPage(
+                    document,
+                    0,
+                    output,
+                    new DjVuToTiffOptions {
+                        Dpi = dpi,
+                        Layout = TiffOutputLayout.Strips,
+                    },
+                    cancellationToken);
+                return;
+            }
+            DjVuBitmap bitmap = this.RenderPage(pageIndex, new DjVuRenderOptions {
+                PixelFormat = DjVuPixelFormat.Rgb24,
+                Dpi = dpi,
+                Timeout = TimeSpan.FromMinutes(2),
+                CancellationToken = cancellationToken,
+            });
+            RasterImageFormat rasterFormat = format switch {
+                ArchivePageImageFormat.Png => RasterImageFormat.Png,
+                ArchivePageImageFormat.Jpeg => RasterImageFormat.Jpeg,
+                ArchivePageImageFormat.Bmp => RasterImageFormat.Bmp,
+                ArchivePageImageFormat.WebP => RasterImageFormat.WebP,
+                _ => throw new ArgumentOutOfRangeException(nameof(format)),
+            };
+            SkiaPageImageEncoder.Encode(bitmap, output, rasterFormat, jpegQuality);
         }
     }
 
