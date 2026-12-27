@@ -52,6 +52,33 @@ internal sealed class MountRegistry {
         }
     }
 
+    public void Update(string mountPoint, Func<MountStatus, MountStatus> update) {
+        if (update == null) {
+            throw new ArgumentNullException(nameof(update));
+        }
+        lock (this.syncRoot) {
+            using FileStream? fileLock = this.TryAcquireFileLock();
+            if (fileLock == null) {
+                return;
+            }
+            List<MountStatus> items = this.LoadCore();
+            bool changed = false;
+            for (int index = 0; index < items.Count; index++) {
+                if (!PathComparer.Equals(items[index].MountPoint, mountPoint)) {
+                    continue;
+                }
+                MountStatus updated = update(items[index]);
+                if (!ReferenceEquals(updated, items[index])) {
+                    items[index] = updated;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                this.SaveCore(items);
+            }
+        }
+    }
+
     public void Remove(string mountPoint) {
         lock (this.syncRoot) {
             using FileStream? fileLock = this.TryAcquireFileLock();

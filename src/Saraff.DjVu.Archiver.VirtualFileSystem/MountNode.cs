@@ -49,6 +49,11 @@ public sealed class MountNode {
 
     public DateTimeOffset ModifiedUtc { get; }
 
+    /// <summary>
+    /// Gets whether the file size is only known after rendering the page content.
+    /// </summary>
+    public bool IsRenderedContent => !this.IsDirectory && !this.Content.Standalone;
+
     public long? KnownSize { get; internal set; }
 
     internal MountContentSpec Content { get; set; }

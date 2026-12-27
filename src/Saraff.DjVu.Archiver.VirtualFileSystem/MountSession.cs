@@ -130,6 +130,11 @@ public sealed class MountSession : IDisposable {
     public string? LastWriteError => this.lastWriteError;
 
     /// <summary>
+    /// Raised after pending write changes have been saved to the archive.
+    /// </summary>
+    public event Action? ArchiveSaved;
+
+    /// <summary>
     /// Gets whether the archive was changed or removed after the mount started.
     /// </summary>
     public bool IsStale => this.CheckStale();
@@ -1198,6 +1203,10 @@ public sealed class MountSession : IDisposable {
             }
             this.CleanupSpoolLocked();
             this.rebuildTreeLocked();
+            try {
+                this.ArchiveSaved?.Invoke();
+            } catch (Exception) {
+            }
         } finally {
             this.ownSaveInProgress = false;
         }

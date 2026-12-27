@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Exporting;
 using Saraff.DjVu.Archiver.Runtime;
@@ -323,6 +324,53 @@ public sealed class VirtualFileSystemWriteTests {
         session.AbandonForRecoveryTest();
     }
 
+    [SkippableFact]
+    public async Task Writable_AutoSaveUpdatesRegistryIdentityForOtherProcesses() {
+        RequireNative();
+        using var temp = new TempDirectory();
+        string archive = Stage4EditSessionTests.CreateBundledArchive(temp, 1);
+        string work = Path.Combine(temp.Root, "work");
+        string state = Path.Combine(temp.Root, "state");
+        MountSession? mountedSession = null;
+        using var owner = new MountService(
+            new CapturingMountDriver(session => mountedSession = session),
+            state,
+            enableControlServer: false);
+        using MountLease lease = owner.Mount(new MountOptions {
+            ArchivePath = archive,
+            MountPoint = "FAKE:",
+            View = MountView.Original,
+            Dpi = 100,
+            Writable = true,
+            WorkDirectory = work,
+            CacheDirectory = Path.Combine(temp.Root, "cache"),
+            AutoSaveDelay = TimeSpan.FromMilliseconds(50),
+        });
+        Assert.NotNull(mountedSession);
+        long originalLength = new FileInfo(archive).Length;
+        mountedSession!.CreateDirectory("autosaved");
+
+        using var observer = new MountService(
+            new UnsupportedMountDriver(),
+            state,
+            enableControlServer: false);
+        MountStatus? status = null;
+        for (int attempt = 0; attempt < 100; attempt++) {
+            await Task.Delay(50);
+            status = observer.List().SingleOrDefault(item => item.MountPoint == "FAKE:");
+            if (status != null
+                && status.ArchiveLength == new FileInfo(archive).Length
+                && status.ArchiveLength != originalLength
+                && !status.IsStale) {
+                break;
+            }
+        }
+        Assert.NotNull(status);
+        Assert.NotEqual(originalLength, new FileInfo(archive).Length);
+        Assert.Equal(new FileInfo(archive).Length, status!.ArchiveLength);
+        Assert.False(status.IsStale);
+    }
+
     private static MountOptions CreateOptions(string archive, TempDirectory temp, string work) {
         return new MountOptions {
             ArchivePath = archive,
@@ -351,6 +399,53 @@ public sealed class VirtualFileSystemWriteTests {
         using var stream = new MemoryStream();
         content.WriteStandalonePage(pageIndex, stream);
         return stream.ToArray();
+    }
+
+    private sealed class CapturingMountDriver : IMountDriver {
+
+        private readonly Action<MountSession> onMount;
+
+        public CapturingMountDriver(Action<MountSession> onMount) {
+            this.onMount = onMount;
+        }
+
+        public string Name => "capturing";
+
+        public MountAvailability GetAvailability() => new(true, this.Name, "Capturing mount driver.");
+
+        public IMountedVolume Mount(
+            MountSession session,
+            string? mountPoint,
+            CancellationToken cancellationToken = default) {
+            this.onMount(session);
+            return new FakeVolume(mountPoint ?? "FAKE:");
+        }
+    }
+
+    private sealed class FakeVolume : IMountedVolume {
+
+        private readonly TaskCompletionSource<bool> terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public FakeVolume(string mountPoint) {
+            this.MountPoint = mountPoint;
+        }
+
+        public string MountPoint { get; }
+
+        public bool IsReadOnly => false;
+
+        public Task WaitForTerminationAsync(CancellationToken cancellationToken = default) {
+            return this.terminated.Task.WaitAsync(cancellationToken);
+        }
+
+        public Task UnmountAsync(CancellationToken cancellationToken = default) {
+            this.terminated.TrySetResult(true);
+            return Task.CompletedTask;
+        }
+
+        public void Dispose() {
+            this.terminated.TrySetResult(true);
+        }
     }
 
     private static void RequireNative() {

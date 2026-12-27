@@ -152,6 +152,20 @@ internal sealed class FuseMountState : IMountedVolume {
         this.ready.TrySetResult(true);
     }
 
+    internal void InvalidatePath(string path) {
+        IntPtr handle = this.fuseHandle;
+        if (handle == IntPtr.Zero || string.IsNullOrEmpty(path) || this.disposed != 0) {
+            return;
+        }
+        IntPtr utf8 = Marshal.StringToCoTaskMemUTF8(path);
+        try {
+            FuseNative.FuseInvalidatePath(handle, utf8);
+        } catch (Exception) {
+        } finally {
+            Marshal.FreeCoTaskMem(utf8);
+        }
+    }
+
     public void Start() {
         this.thread = new Thread(this.Run) {
             IsBackground = true,
@@ -398,7 +412,7 @@ internal sealed class FuseCallbacks {
             if (node == null) {
                 return -LinuxErrno.NoEnt;
             }
-            MountEntry entry = this.state.Session.GetEntry(node, ensureSize: false);
+            MountEntry entry = this.state.Session.GetEntry(node, ensureSize: node.IsRenderedContent);
             LinuxX64Stat.Fill(
                 statBuffer,
                 entry,
@@ -423,14 +437,6 @@ internal sealed class FuseCallbacks {
 
     private long Read(IntPtr pathPtr, IntPtr buffer, nuint size, long offset, IntPtr fileInfo) {
         try {
-            string path = Marshal.PtrToStringUTF8(pathPtr) ?? "";
-            MountNode? node = this.state.Session.FindNode(path);
-            if (node == null) {
-                return -LinuxErrno.NoEnt;
-            }
-            if (node.IsDirectory) {
-                return -LinuxErrno.IsDir;
-            }
             if (offset < 0) {
                 return -LinuxErrno.Invalid;
             }
@@ -439,6 +445,28 @@ internal sealed class FuseCallbacks {
                 : (int)size;
             if (requested <= 0) {
                 return 0;
+            }
+            OpenFileHandle? handle = this.GetHandle(fileInfo);
+            PageLease? openLease = handle?.Lease;
+            if (openLease != null) {
+                if (offset >= openLease.Length) {
+                    return 0;
+                }
+                int handleToRead = (int)Math.Min(requested, openLease.Length - offset);
+                var handleBytes = new byte[handleToRead];
+                int handleRead = openLease.Read(offset, handleBytes);
+                if (handleRead > 0) {
+                    Marshal.Copy(handleBytes, 0, buffer, handleRead);
+                }
+                return handleRead;
+            }
+            string path = Marshal.PtrToStringUTF8(pathPtr) ?? "";
+            MountNode? node = this.state.Session.FindNode(path);
+            if (node == null) {
+                return -LinuxErrno.NoEnt;
+            }
+            if (node.IsDirectory) {
+                return -LinuxErrno.IsDir;
             }
             using PageLease lease = this.state.Session.OpenPage(node);
             if (offset >= lease.Length) {
@@ -528,14 +556,29 @@ internal sealed class FuseCallbacks {
             }
             int flags = fileInfo == IntPtr.Zero ? 0 : Marshal.ReadInt32(fileInfo, 0);
             int accessMode = flags & 3;
+            if (session.IsWritable) {
+                EnableDirectIo(fileInfo);
+            }
             if (accessMode == 0) {
+                if (node.IsDirectory) {
+                    return -LinuxErrno.IsDir;
+                }
+                PageLease lease = session.OpenPage(node);
+                this.SetHandle(fileInfo, new OpenFileHandle(path, lease, writable: false));
                 return 0;
             }
             if (!session.IsWritable) {
                 return -LinuxErrno.ReadOnly;
             }
+            if (node.IsDirectory) {
+                return -LinuxErrno.IsDir;
+            }
             bool truncate = (flags & 0x200) != 0;
             session.OpenWriteFile(path, overwrite: truncate, truncate: truncate);
+            this.SetHandle(fileInfo, new OpenFileHandle(path, null, writable: true));
+            if (truncate) {
+                this.state.InvalidatePath(path);
+            }
             return 0;
         } catch (MountWriteException exception) {
             return -MapErrno(exception.Code);
@@ -554,6 +597,8 @@ internal sealed class FuseCallbacks {
             }
             string path = Marshal.PtrToStringUTF8(pathPtr) ?? "";
             session.CreateFile(path);
+            EnableDirectIo(fileInfo);
+            this.SetHandle(fileInfo, new OpenFileHandle(path, null, writable: true));
             return 0;
         } catch (MountWriteException exception) {
             return -MapErrno(exception.Code);
@@ -600,6 +645,7 @@ internal sealed class FuseCallbacks {
             }
             string path = Marshal.PtrToStringUTF8(pathPtr) ?? "";
             session.TruncateFile(path, size);
+            this.state.InvalidatePath(path);
             return 0;
         } catch (MountWriteException exception) {
             return -MapErrno(exception.Code);
@@ -614,6 +660,10 @@ internal sealed class FuseCallbacks {
         try {
             MountSession session = this.state.Session;
             if (!session.IsWritable) {
+                return 0;
+            }
+            OpenFileHandle? handle = this.GetHandle(fileInfo);
+            if (handle != null && !handle.Writable) {
                 return 0;
             }
             string path = Marshal.PtrToStringUTF8(pathPtr) ?? "";
@@ -632,6 +682,10 @@ internal sealed class FuseCallbacks {
             if (!session.IsWritable) {
                 return 0;
             }
+            OpenFileHandle? handle = this.GetHandle(fileInfo);
+            if (handle != null && !handle.Writable) {
+                return 0;
+            }
             string path = Marshal.PtrToStringUTF8(pathPtr) ?? "";
             session.GetActiveWriteLease(path)?.Flush();
             session.Flush();
@@ -648,13 +702,31 @@ internal sealed class FuseCallbacks {
     private int Release(IntPtr pathPtr, IntPtr fileInfo) {
         try {
             MountSession session = this.state.Session;
-            if (!session.IsWritable) {
-                return 0;
-            }
             string path = Marshal.PtrToStringUTF8(pathPtr) ?? "";
-            MountWriteLease? lease = session.GetActiveWriteLease(path);
-            lease?.Dispose();
-            return 0;
+            OpenFileHandle? handle = this.TakeHandle(fileInfo);
+            try {
+                if (handle != null) {
+                    if (handle.Writable && session.IsWritable) {
+                        MountWriteLease? lease = session.GetActiveWriteLease(path);
+                        if (lease != null) {
+                            lease.Dispose();
+                            this.state.InvalidatePath(path);
+                        }
+                    }
+                    return 0;
+                }
+                if (!session.IsWritable) {
+                    return 0;
+                }
+                MountWriteLease? fallback = session.GetActiveWriteLease(path);
+                if (fallback != null) {
+                    fallback.Dispose();
+                    this.state.InvalidatePath(path);
+                }
+                return 0;
+            } finally {
+                handle?.Dispose();
+            }
         } catch (Exception) {
             return 0;
         }
@@ -713,6 +785,8 @@ internal sealed class FuseCallbacks {
             string newPath = Marshal.PtrToStringUTF8(newPathPtr) ?? "";
             bool replaceIfExists = (flags & 1) == 0;
             session.Rename(oldPath, newPath, replaceIfExists);
+            this.state.InvalidatePath(oldPath);
+            this.state.InvalidatePath(newPath);
             return 0;
         } catch (MountWriteException exception) {
             return -MapErrno(exception.Code);
@@ -739,6 +813,55 @@ internal sealed class FuseCallbacks {
         _ => LinuxErrno.Io,
     };
 
+    private const int FileInfoFhOffset = 16;
+
+    private OpenFileHandle? GetHandle(IntPtr fileInfo) {
+        if (fileInfo == IntPtr.Zero) {
+            return null;
+        }
+        long raw = Marshal.ReadInt64(fileInfo, FileInfoFhOffset);
+        if (raw == 0) {
+            return null;
+        }
+        var handle = GCHandle.FromIntPtr(new IntPtr(raw));
+        return handle.IsAllocated ? handle.Target as OpenFileHandle : null;
+    }
+
+    private OpenFileHandle? TakeHandle(IntPtr fileInfo) {
+        if (fileInfo == IntPtr.Zero) {
+            return null;
+        }
+        long raw = Marshal.ReadInt64(fileInfo, FileInfoFhOffset);
+        if (raw == 0) {
+            return null;
+        }
+        Marshal.WriteInt64(fileInfo, FileInfoFhOffset, 0);
+        var handle = GCHandle.FromIntPtr(new IntPtr(raw));
+        if (!handle.IsAllocated) {
+            return null;
+        }
+        var target = handle.Target as OpenFileHandle;
+        handle.Free();
+        return target;
+    }
+
+    private void SetHandle(IntPtr fileInfo, OpenFileHandle openHandle) {
+        if (fileInfo == IntPtr.Zero) {
+            openHandle.Dispose();
+            return;
+        }
+        IntPtr raw = GCHandle.ToIntPtr(GCHandle.Alloc(openHandle));
+        Marshal.WriteInt64(fileInfo, FileInfoFhOffset, raw.ToInt64());
+    }
+
+    private static void EnableDirectIo(IntPtr fileInfo) {
+        if (fileInfo == IntPtr.Zero) {
+            return;
+        }
+        int bits = Marshal.ReadInt32(fileInfo, 4);
+        Marshal.WriteInt32(fileInfo, 4, bits | 0x2);
+    }
+
     private static int AddDirEntry(FuseNative.FillDirDelegate filler, IntPtr buffer, string name, IntPtr stat, long offset) {
         IntPtr namePtr = Marshal.StringToCoTaskMemUTF8(name);
         try {
@@ -746,6 +869,28 @@ internal sealed class FuseCallbacks {
         } finally {
             Marshal.FreeCoTaskMem(namePtr);
         }
+    }
+}
+
+internal sealed class OpenFileHandle : IDisposable {
+
+    private PageLease? lease;
+
+    public OpenFileHandle(string path, PageLease? lease, bool writable) {
+        this.Path = path;
+        this.lease = lease;
+        this.Writable = writable;
+    }
+
+    public string Path { get; }
+
+    public bool Writable { get; }
+
+    public PageLease? Lease => this.lease;
+
+    public void Dispose() {
+        PageLease? current = Interlocked.Exchange(ref this.lease, null);
+        current?.Dispose();
     }
 }
 
@@ -1014,6 +1159,9 @@ internal static class FuseNative {
 
     [DllImport(Library, EntryPoint = "fuse_exit", CallingConvention = CallingConvention.Cdecl)]
     public static extern void FuseExit(IntPtr fuse);
+
+    [DllImport(Library, EntryPoint = "fuse_invalidate_path", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FuseInvalidatePath(IntPtr fuse, IntPtr path);
 
     public static bool IsLibraryAvailable() => FindAvailableLibrary() != null;
 

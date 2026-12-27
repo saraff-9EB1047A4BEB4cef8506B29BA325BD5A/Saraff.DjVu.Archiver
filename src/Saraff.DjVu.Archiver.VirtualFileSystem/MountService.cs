@@ -131,6 +131,7 @@ public sealed class MountService : IDisposable {
         }
         this.CleanupDeadRegistryEntries();
         this.registry.Add(status);
+        session.ArchiveSaved += () => this.UpdateSavedMount(activeMount);
         return new MountLease(this, status);
     }
 
@@ -384,6 +385,24 @@ public sealed class MountService : IDisposable {
         return string.Equals(left, right, PathComparison);
     }
 
+    private void UpdateSavedMount(ActiveMount mount) {
+        if (mount.Unmounted) {
+            return;
+        }
+        MountStatus updated = mount.Status with {
+            ArchiveLength = mount.Session.ArchiveLength,
+            ArchiveLastWriteUtcTicks = mount.Session.ArchiveLastWriteUtcTicks,
+            WriteError = mount.Session.LastWriteError,
+            IsStale = false,
+        };
+        mount.Status = updated;
+        this.registry.Update(updated.MountPoint, existing => existing with {
+            ArchiveLength = updated.ArchiveLength,
+            ArchiveLastWriteUtcTicks = updated.ArchiveLastWriteUtcTicks,
+            WriteError = updated.WriteError,
+        });
+    }
+
     private void CleanupDeadRegistryEntries() {
         foreach (MountStatus status in this.registry.Load()) {
             if (!IsProcessDead(status)) {
@@ -490,7 +509,7 @@ public sealed class MountService : IDisposable {
 
         public IMountedVolume Volume { get; }
 
-        public MountStatus Status { get; }
+        public MountStatus Status { get; set; }
 
         public SemaphoreSlim UnmountGate { get; } = new(1, 1);
 
