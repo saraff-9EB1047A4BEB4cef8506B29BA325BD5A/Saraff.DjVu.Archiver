@@ -57,6 +57,7 @@
         <Border Width="1" Background="#44FFFFFF" Margin="4,2" />
         <TextBlock x:Name="ZoomText" Foreground="#DDDDDD" VerticalAlignment="Center" MinWidth="64" TextAlignment="Center" />
         <Button x:Name="FitButton" Classes="viewerButton" Content="{DynamicResource Loc_Viewer_Fit}" Click="Fit_Click" />
+        <Button x:Name="PrintButton" Classes="viewerButton" Content="{DynamicResource Loc_Viewer_Print}" Click="Print_Click" />
         <Button Classes="viewerButton" Content="{DynamicResource Loc_Viewer_Close}" Click="Close_Click" />
       </StackPanel>
     </Border>

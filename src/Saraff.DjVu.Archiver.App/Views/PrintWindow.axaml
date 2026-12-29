@@ -1,0 +1,91 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Saraff.DjVu.Archiver.App.Views.PrintWindow"
+        Title="{DynamicResource Loc_Print_Title}"
+        Width="980"
+        Height="680"
+        MinWidth="820"
+        MinHeight="560"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.printSection">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,4,0,0" />
+    </Style>
+  </Window.Styles>
+  <Grid Margin="16" ColumnDefinitions="360,*" ColumnSpacing="16" RowDefinitions="*,Auto" RowSpacing="12">
+    <ScrollViewer Grid.Row="0" Grid.Column="0" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="10">
+        <TextBlock Classes="printSection" Text="{DynamicResource Loc_Print_PrinterSection}" />
+        <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+          <TextBlock Text="{DynamicResource Loc_Print_PrinterLabel}" VerticalAlignment="Center" />
+          <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <ComboBox x:Name="PrinterBox" HorizontalAlignment="Stretch" SelectionChanged="Printer_Changed" />
+            <Button Grid.Column="1" Content="{DynamicResource Loc_Common_Refresh}" Click="RefreshPrinters_Click" Padding="8,6" />
+          </Grid>
+
+          <TextBlock Grid.Row="1" Text="{DynamicResource Loc_Print_PaperLabel}" VerticalAlignment="Center" />
+          <ComboBox x:Name="PaperBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="Setting_Changed" />
+
+          <TextBlock Grid.Row="2" Text="{DynamicResource Loc_Print_OrientationLabel}" VerticalAlignment="Center" />
+          <ComboBox x:Name="OrientationBox" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="Setting_Changed">
+            <ComboBoxItem Content="{DynamicResource Loc_Print_OrientationAuto}" Tag="auto" />
+            <ComboBoxItem Content="{DynamicResource Loc_Print_OrientationPortrait}" Tag="portrait" />
+            <ComboBoxItem Content="{DynamicResource Loc_Print_OrientationLandscape}" Tag="landscape" />
+          </ComboBox>
+
+          <TextBlock Grid.Row="3" Text="{DynamicResource Loc_Print_PagesPerSheetLabel}" VerticalAlignment="Center" />
+          <ComboBox x:Name="SheetsBox" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="Setting_Changed">
+            <ComboBoxItem Content="1" Tag="1" />
+            <ComboBoxItem Content="2" Tag="2" />
+            <ComboBoxItem Content="4" Tag="4" />
+            <ComboBoxItem Content="6" Tag="6" />
+            <ComboBoxItem Content="9" Tag="9" />
+          </ComboBox>
+
+          <TextBlock Grid.Row="4" Text="{DynamicResource Loc_Print_CopiesLabel}" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="CopiesBox" Grid.Row="4" Grid.Column="1" Minimum="1" Maximum="99" Increment="1" Value="1" />
+        </Grid>
+
+        <TextBlock Classes="printSection" Text="{DynamicResource Loc_Print_ScopeSection}" />
+        <StackPanel Spacing="6">
+          <RadioButton x:Name="ScopeCurrent" GroupName="PrintScope" Content="{DynamicResource Loc_Print_ScopeCurrent}"
+                       Checked="Scope_Changed" />
+          <RadioButton x:Name="ScopeSelected" GroupName="PrintScope" Content="{DynamicResource Loc_Print_ScopeSelected}"
+                       Checked="Scope_Changed" />
+          <RadioButton x:Name="ScopeRange" GroupName="PrintScope" Content="{DynamicResource Loc_Print_ScopeRange}"
+                       Checked="Scope_Changed" />
+          <TextBox x:Name="RangeBox" Margin="26,0,0,0" Text="1" TextChanged="Range_Changed"
+                   Watermark="{DynamicResource Loc_Print_RangeWatermark}" />
+          <RadioButton x:Name="ScopeAll" GroupName="PrintScope" Content="{DynamicResource Loc_Print_ScopeAll}"
+                       Checked="Scope_Changed" />
+        </StackPanel>
+
+        <TextBlock x:Name="ErrorText" Foreground="#CC3A3A" TextWrapping="Wrap" IsVisible="False" />
+        <TextBlock x:Name="SummaryText" Foreground="{DynamicResource FolioSecondaryTextBrush}" TextWrapping="Wrap" />
+      </StackPanel>
+    </ScrollViewer>
+
+    <DockPanel Grid.Row="0" Grid.Column="1">
+      <DockPanel DockPanel.Dock="Top">
+        <TextBlock Text="{DynamicResource Loc_Print_Preview}" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+          <Button x:Name="PreviousSheetButton" Content="{DynamicResource Loc_Print_PreviousSheet}" Click="PreviousSheet_Click" />
+          <TextBlock x:Name="SheetLabel" VerticalAlignment="Center" MinWidth="90" TextAlignment="Center" />
+          <Button x:Name="NextSheetButton" Content="{DynamicResource Loc_Print_NextSheet}" Click="NextSheet_Click" />
+        </StackPanel>
+      </DockPanel>
+      <Border Grid.Row="0" Background="{DynamicResource FolioThumbnailBrush}" CornerRadius="6" Padding="10" Margin="0,8,0,0">
+        <Viewbox Stretch="Uniform">
+          <Canvas x:Name="PreviewCanvas" Background="White" Width="420" Height="594" />
+        </Viewbox>
+      </Border>
+    </DockPanel>
+
+    <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="{DynamicResource Loc_Common_Cancel}" IsCancel="True" Click="Cancel_Click" />
+      <Button x:Name="PrintButton" Content="{DynamicResource Loc_Print_Print}" IsDefault="True" Click="Print_Click" />
+    </StackPanel>
+  </Grid>
+</Window>

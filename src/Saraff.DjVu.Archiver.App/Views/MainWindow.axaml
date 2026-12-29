@@ -132,6 +132,7 @@
         <MenuItem Header="{DynamicResource Loc_Menu_ExportText}" Click="ExportText_Click" />
         <MenuItem Header="{DynamicResource Loc_Menu_ExportPdf}" Click="ExportPdf_Click" />
         <MenuItem Header="{DynamicResource Loc_Menu_ExportTiff}" Click="ExportTiff_Click" />
+        <MenuItem Header="{DynamicResource Loc_Menu_Print}" InputGesture="Ctrl+P" Click="Print_Click" />
       </MenuItem>
       <MenuItem Header="{DynamicResource Loc_Menu_View}">
         <MenuItem Header="{DynamicResource Loc_Menu_Fullscreen}" InputGesture="F11" Click="Fullscreen_Click" IsEnabled="{Binding HasArchive}" />
@@ -221,6 +222,7 @@
               <MenuItem x:Name="ExportTextMenuItem" Header="{DynamicResource Loc_Toolbar_ExportText}" Click="ExportText_Click" />
               <MenuItem x:Name="PdfMenuItem" Header="{DynamicResource Loc_Toolbar_ExportPdf}" Click="ExportPdf_Click" />
               <MenuItem x:Name="TiffMenuItem" Header="{DynamicResource Loc_Toolbar_ExportTiff}" Click="ExportTiff_Click" />
+              <MenuItem x:Name="PrintMenuItem" Header="{DynamicResource Loc_Toolbar_Print}" Click="Print_Click" />
               <MenuItem Header="{DynamicResource Loc_Menu_Mount}" Click="Mount_Click" />
               <Separator />
               <MenuItem x:Name="TestMenuItem" Header="{DynamicResource Loc_Toolbar_Test}" Click="Test_Click" />
@@ -334,6 +336,7 @@
                     <MenuItem x:Name="ExportTextNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportText}" Click="ExportTextNode_Click" />
                     <MenuItem x:Name="ExportPdfNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportPdf}" Click="ExportPdfNode_Click" />
                     <MenuItem x:Name="ExportTiffNodeMenuItem" Header="{DynamicResource Loc_Tree_ExportTiff}" Click="ExportTiffNode_Click" />
+                    <MenuItem x:Name="PrintNodeMenuItem" Header="{DynamicResource Loc_Tree_Print}" Click="PrintNode_Click" />
                   </ContextMenu>
                 </TreeView.ContextMenu>
                 <TreeView.ItemTemplate>
@@ -513,6 +516,11 @@
                          SelectionMode="Multiple"
                          ItemsSource="{Binding Pages}"
                          SelectedItem="{Binding SelectedPage, Mode=TwoWay}">
+                  <ListBox.ContextMenu>
+                    <ContextMenu>
+                      <MenuItem Header="{DynamicResource Loc_Pages_Print}" Click="PrintSelectedPages_Click" />
+                    </ContextMenu>
+                  </ListBox.ContextMenu>
                   <ListBox.ItemTemplate>
                     <DataTemplate>
                       <Grid ColumnDefinitions="76,*" Margin="2" ColumnSpacing="6" Background="Transparent" ToolTip.Tip="{Binding Path}">

@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -9,6 +10,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Saraff.DjVu.Archiver.App.Services;
 using Saraff.DjVu.Archiver.App.ViewModels;
+using Saraff.DjVu.Archiver.Printing;
 
 namespace Saraff.DjVu.Archiver.App.Views;
 
@@ -188,6 +190,11 @@ public partial class PageViewerWindow : Window {
 
     private void Viewer_KeyDown(object? sender, KeyEventArgs e) {
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (e.Key == Key.P && e.KeyModifiers.HasFlag(KeyModifiers.Control)) {
+            e.Handled = true;
+            _ = this.RunPrintAsync();
+            return;
+        }
         switch (e.Key) {
             case Key.Escape:
             case Key.F11:
@@ -271,6 +278,47 @@ public partial class PageViewerWindow : Window {
 
     private void Close_Click(object? sender, RoutedEventArgs e) {
         this.Close();
+    }
+
+    private void Print_Click(object? sender, RoutedEventArgs e) {
+        _ = this.RunPrintAsync();
+    }
+
+    private async Task RunPrintAsync() {
+        if (this._viewModel.PageCount <= 0
+            || this._viewModel.SelectedPage is null
+            || string.IsNullOrWhiteSpace(this._viewModel.ArchivePath)) {
+            return;
+        }
+        if (!await this._viewModel.SavePendingForPrintAsync()) {
+            return;
+        }
+        if (this._viewModel.PageCount <= 0
+            || this._viewModel.SelectedPage is not { } refreshedPage
+            || string.IsNullOrWhiteSpace(this._viewModel.ArchivePath)) {
+            return;
+        }
+        var request = new PrintDialogRequest(
+            this._viewModel.ArchivePath,
+            this._viewModel.PageCount,
+            refreshedPage.PageIndex,
+            null,
+            PrintInitialScope.CurrentPage);
+        PrintDialogResult? result = await new PrintWindow(this._viewModel, request)
+            .ShowDialog<PrintDialogResult?>(this);
+        if (result == null
+            || string.IsNullOrWhiteSpace(this._viewModel.ArchivePath)) {
+            return;
+        }
+        await this._viewModel.PrintAsync(new ArchivePrintRequest {
+            ArchivePath = this._viewModel.ArchivePath,
+            PageIndices = result.PageIndices,
+            PrinterName = result.PrinterName,
+            Paper = result.Paper,
+            Orientation = result.Orientation,
+            PagesPerSheet = result.PagesPerSheet,
+            Copies = result.Copies,
+        });
     }
 
     private void ViewerScroll_SizeChanged(object? sender, SizeChangedEventArgs e) {

@@ -205,6 +205,8 @@ public sealed class JobContext {
             "ocr" => Loc.T("Progress.Stage.Ocr"),
             "extract" => Loc.T("Progress.Stage.Extract"),
             "save" => Loc.T("Progress.Stage.Save"),
+            "print" => Loc.T("Progress.Stage.Print"),
+            "print-spool" => Loc.T("Progress.Stage.PrintSpool"),
             _ => "",
         };
     }

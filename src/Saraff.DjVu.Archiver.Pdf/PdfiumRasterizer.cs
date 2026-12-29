@@ -53,6 +53,46 @@ public static class PdfiumRasterizer {
     }
 
     /// <summary>
+    /// Gets the page size in PDF points (1/72 inch).
+    /// </summary>
+    public static (double WidthPoints, double HeightPoints) GetPageSize(
+        string path,
+        int pageIndex,
+        string? password = null) {
+
+        if (path == null) {
+            throw new ArgumentNullException(nameof(path));
+        }
+        lock (Gate) {
+            EnsureInitialized();
+            FpdfDocumentT? document = fpdfview.FPDF_LoadDocument(path, password);
+            if (document == null) {
+                throw new InvalidOperationException(
+                    "Не удалось открыть PDF (код PDFium " + fpdfview.FPDF_GetLastError() + "): " + path);
+            }
+            try {
+                int pageCount = fpdfview.FPDF_GetPageCount(document);
+                if (pageIndex < 0 || pageIndex >= pageCount) {
+                    throw new ArgumentOutOfRangeException(nameof(pageIndex));
+                }
+                FpdfPageT? page = fpdfview.FPDF_LoadPage(document, pageIndex);
+                if (page == null) {
+                    throw new InvalidOperationException("Не удалось загрузить страницу PDF: " + pageIndex);
+                }
+                try {
+                    return (
+                        fpdfview.FPDF_GetPageWidthF(page),
+                        fpdfview.FPDF_GetPageHeightF(page));
+                } finally {
+                    fpdfview.FPDF_ClosePage(page);
+                }
+            } finally {
+                fpdfview.FPDF_CloseDocument(document);
+            }
+        }
+    }
+
+    /// <summary>
     /// Reads the standard document information metadata of a PDF document.
     /// </summary>
     public static PdfMetadata GetMetadata(string path, string? password = null) {

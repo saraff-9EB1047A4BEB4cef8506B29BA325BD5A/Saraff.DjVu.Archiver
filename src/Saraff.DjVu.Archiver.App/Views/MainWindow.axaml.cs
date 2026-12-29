@@ -513,6 +513,7 @@ public partial class MainWindow : Window {
         this.ExportTextMenuItem.IsEnabled = hasArchive;
         this.PdfMenuItem.IsEnabled = hasArchive;
         this.TiffMenuItem.IsEnabled = hasArchive;
+        this.PrintMenuItem.IsEnabled = hasArchive;
         this.TestMenuItem.IsEnabled = hasArchive;
         this.RefreshMenuItem.IsEnabled = hasArchive;
     }
@@ -745,6 +746,15 @@ public partial class MainWindow : Window {
                     e.Handled = true;
                     if (this.ViewModel.HasArchive) {
                         await this.RunExtractAsync(this.GetTreeSelection());
+                    }
+                    return;
+                case Key.P:
+                    if (textEditing) {
+                        return;
+                    }
+                    e.Handled = true;
+                    if (this.ViewModel.HasArchive) {
+                        await this.RunPrintAsync(this.GetTreeSelection());
                     }
                     return;
                 case Key.F:
@@ -1896,6 +1906,7 @@ public partial class MainWindow : Window {
         this.ExportTextNodeMenuItem.IsEnabled = hasNode;
         this.ExportPdfNodeMenuItem.IsEnabled = hasNode;
         this.ExportTiffNodeMenuItem.IsEnabled = hasNode;
+        this.PrintNodeMenuItem.IsEnabled = hasNode && hasArchive;
         this.CopyCliNodeMenuItem.IsEnabled = hasNode;
     }
 
@@ -2482,6 +2493,113 @@ public partial class MainWindow : Window {
             result.AllPages || targetPaths.Length != 1 ? null : targetPaths[0],
             result.IncludePageHeaders,
             result.AllPages || targetPaths.Length <= 1 ? null : targetPaths);
+    }
+
+    private async void Print_Click(object? sender, RoutedEventArgs e) {
+        if (this._selectionScope == SelectionScope.Pages
+            && this.PageList.SelectedItems is System.Collections.IEnumerable selectedPages) {
+            var indices = new HashSet<int>();
+            foreach (object? item in selectedPages) {
+                if (item is PageItemViewModel page) {
+                    indices.Add(page.PageIndex);
+                }
+            }
+            if (indices.Count != 0) {
+                await this.ShowPrintDialogAsync(
+                    indices.OrderBy(index => index).ToArray(),
+                    PrintInitialScope.SelectedPages);
+                return;
+            }
+        }
+        await this.RunPrintAsync(this.GetTreeSelection());
+    }
+
+    private async void PrintNode_Click(object? sender, RoutedEventArgs e) {
+        IReadOnlyList<ArchiveNodeViewModel> selection = this.GetContextSelection();
+        if (selection.Count != 0) {
+            await this.RunPrintAsync(selection);
+        }
+    }
+
+    private async void PrintSelectedPages_Click(object? sender, RoutedEventArgs e) {
+        var indices = new HashSet<int>();
+        if (this.PageList.SelectedItems is System.Collections.IEnumerable selectedPages) {
+            foreach (object? item in selectedPages) {
+                if (item is PageItemViewModel page) {
+                    indices.Add(page.PageIndex);
+                }
+            }
+        }
+        if (indices.Count == 0 && this.ViewModel.SelectedPage is { } current) {
+            indices.Add(current.PageIndex);
+        }
+        if (indices.Count == 0 || !this.ViewModel.HasArchive) {
+            return;
+        }
+        await this.ShowPrintDialogAsync(
+            indices.OrderBy(index => index).ToArray(),
+            PrintInitialScope.SelectedPages);
+    }
+
+    private async Task RunPrintAsync(IReadOnlyList<ArchiveNodeViewModel> targetNodes) {
+        if (!this.ViewModel.HasArchive) {
+            this.ViewModel.Status = Loc.T("Status.OpenFirst");
+            return;
+        }
+        if (targetNodes.Count != 0 && !this.AreCurrentTreeNodes(targetNodes)) {
+            return;
+        }
+        var indices = new HashSet<int>();
+        foreach (ArchiveNodeViewModel node in targetNodes) {
+            CollectPageIndices(node.Node, indices);
+        }
+        if (indices.Count != 0) {
+            await this.ShowPrintDialogAsync(
+                indices.OrderBy(index => index).ToArray(),
+                PrintInitialScope.SelectedPages);
+            return;
+        }
+        await this.ShowPrintDialogAsync(null, PrintInitialScope.All);
+    }
+
+    private async Task ShowPrintDialogAsync(
+        IReadOnlyList<int>? selectedPageIndices,
+        PrintInitialScope initialScope) {
+
+        if (!this.ViewModel.HasArchive) {
+            return;
+        }
+        if (!await this.ViewModel.SavePendingForPrintAsync()) {
+            return;
+        }
+        if (!this.ViewModel.HasArchive) {
+            return;
+        }
+        string archivePath = this.ViewModel.ArchivePath;
+        int? currentPageIndex = this.ViewModel.SelectedPage?.PageIndex;
+        var request = new PrintDialogRequest(
+            archivePath,
+            this.ViewModel.PageCount,
+            currentPageIndex,
+            selectedPageIndices,
+            initialScope);
+        PrintDialogResult? result = await new PrintWindow(this.ViewModel, request)
+            .ShowDialog<PrintDialogResult?>(this);
+        if (result == null || !this.ViewModel.HasArchive) {
+            return;
+        }
+        if (!string.Equals(this.ViewModel.ArchivePath, archivePath, StringComparison.OrdinalIgnoreCase)) {
+            return;
+        }
+        await this.ViewModel.PrintAsync(new ArchivePrintRequest {
+            ArchivePath = archivePath,
+            PageIndices = result.PageIndices,
+            PrinterName = result.PrinterName,
+            Paper = result.Paper,
+            Orientation = result.Orientation,
+            PagesPerSheet = result.PagesPerSheet,
+            Copies = result.Copies,
+        });
     }
 
     private async Task RunExportPdfAsync(IReadOnlyList<ArchiveNodeViewModel> targetNodes) {

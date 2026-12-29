@@ -25,7 +25,8 @@ src/
   Saraff.DjVu.Archiver.Core/               домен, дерево, манифест, импорт, извлечение
   Saraff.DjVu.Archiver.Composition/        DI-композиция сервисов (Saraff.IoC)
   Saraff.DjVu.Archiver.Pdf/                импорт/экспорт PDF (PDFium, SkiaSharp)
-  Saraff.DjVu.Archiver.Printing/           виртуальный принтер и приёмник печати
+  Saraff.DjVu.Archiver.Printing/           виртуальный принтер, приёмник и исходящая печать
+  Saraff.DjVu.Archiver.Printing.Windows/   WinSpool/GDI-бэкенд печати для Windows
   Saraff.DjVu.Archiver.Ocr/                OCR (Tesseract) и текстовый слой
   Saraff.DjVu.Archiver.App/                Avalonia 11 UI
   Saraff.DjVu.Archiver.Cli/                CLI dvfolio
@@ -191,6 +192,32 @@ dvfolio print printer uninstall
   при старте; настройки хранятся в `printing.json`;
 - ошибочные задания переносятся в `PrintInbox\failed` с рядом
   `.error.txt`, успешные — удаляются (или попадают в `processed`).
+
+## Печать страниц архива
+
+Печать выбранной страницы, диапазона (`1-5, 8`), выбранных узлов или всего
+архива на системный принтер:
+
+```text
+dvfolio print pages archive.djvu --pages 1-5,8
+dvfolio print pages archive.djvu --node "Документы" --paper A4 --orientation auto --pages-per-sheet 2 --copies 2
+dvfolio print pages --list-printers
+dvfolio print pages --list-printers --paper-for "Microsoft Print to PDF"
+```
+
+- в GUI: «Страницы → Печать…» (`Ctrl+P`), пункт «Печать…» в меню «Ещё»,
+  контекстное меню дерева/списка страниц и кнопка в полноэкранном просмотре;
+  диалог показывает предпросмотр листов;
+- выбор принтера, формата бумаги, ориентации (авто/книжная/альбомная),
+  количества страниц на листе (1/2/4/6/9) и копий (1–99);
+- Windows: прямой WinSpool/GDI-бэкенд (`net10.0-windows`); Linux: CUPS
+  (`lp`, `lpstat`, `lpoptions`); при отсутствии принтера/бэкенда выводится
+  понятная ошибка, `dvfolio doctor` показывает состояние печати;
+- перед печатью из GUI отложенные правки сохраняются; архив не изменяется;
+  временный PDF с листами удаляется после задания; `--keep-pdf <file>`
+  сохраняет подготовленный PDF;
+- отмена прерывает подготовку/печать до отправки или между листами; уже
+  отправленное в спулер задание не отзывается.
 
 ## Интеграция с системой
 

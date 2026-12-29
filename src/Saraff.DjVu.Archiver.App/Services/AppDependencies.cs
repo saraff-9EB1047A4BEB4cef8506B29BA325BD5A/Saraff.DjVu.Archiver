@@ -18,4 +18,5 @@ public sealed record AppDependencies(
     ShellIntegrationOptions IntegrationOptions,
     IPrintJobProcessorFactory PrintJobProcessorFactory,
     IPrintInboxWorkerFactory PrintInboxWorkerFactory,
+    IArchivePrintService ArchivePrintService,
     MountService MountService);

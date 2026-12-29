@@ -65,6 +65,8 @@ internal sealed class CliServices : IDisposable {
 
     public IPrintInboxWorkerFactory PrintInboxWorkerFactory => this.GetRequired<IPrintInboxWorkerFactory>();
 
+    public IArchivePrintService ArchivePrintService => this.GetRequired<IArchivePrintService>();
+
     public MountService MountService => this.GetRequired<MountService>();
 
     public void Dispose() {

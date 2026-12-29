@@ -2166,32 +2166,7 @@ internal sealed partial class CliApplication {
     }
 
     private IReadOnlyList<int>? ParsePageSelection(string? value) {
-        if (string.IsNullOrWhiteSpace(value) || string.Equals(value, "all", StringComparison.OrdinalIgnoreCase)) {
-            return null;
-        }
-
-        var pages = new List<int>();
-        foreach (string part in value!.Split(',', StringSplitOptions.RemoveEmptyEntries)) {
-            string range = part.Trim();
-            int dash = range.IndexOf('-');
-            if (dash > 0) {
-                if (!int.TryParse(range.Substring(0, dash), out int start)
-                    || !int.TryParse(range.Substring(dash + 1), out int end)
-                    || start <= 0
-                    || end < start) {
-                    throw new ArgumentException("Некорректный диапазон страниц: " + part);
-                }
-                for (int page = start; page <= end; page++) {
-                    pages.Add(page - 1);
-                }
-            } else {
-                if (!int.TryParse(range, out int page) || page <= 0) {
-                    throw new ArgumentException("Некорректный номер страницы: " + part);
-                }
-                pages.Add(page - 1);
-            }
-        }
-        return pages.Distinct().ToList();
+        return PageSelectionParser.Parse(value);
     }
 
     private string? ParseOutputExtension(string? format) {
@@ -2382,6 +2357,7 @@ internal sealed partial class CliApplication {
             "convert" => PrintConvertCommand(rest),
             "watch" => PrintWatchCommand(rest),
             "printer" => PrintPrinterCommand(rest),
+            "pages" => PrintPagesCommand(rest),
             _ => UnknownPrintAction(action),
         };
     }
@@ -2396,7 +2372,174 @@ internal sealed partial class CliApplication {
         Console.Error.WriteLine(
             "Использование: dvfolio print convert <file.pdf> (--output <dir|file.djvu> | --archive <archive.djvu> [--at <folder>]) [--dpi N] [--ocr] [--profile auto] [--overwrite] [--json]\n"
             + "             dvfolio print watch (--output <dir> | --archive <archive.djvu> [--at <folder>]) [--inbox <dir>] [--dpi N] [--ocr] [--profile auto] [--keep-source] [--once] [--json]\n"
-            + "             dvfolio print printer status|install|uninstall [--name \"SARAFF DjVuFolio\"] [--inbox <dir>] [--json]");
+            + "             dvfolio print printer status|install|uninstall [--name \"SARAFF DjVuFolio\"] [--inbox <dir>] [--json]\n"
+            + "             dvfolio print pages <archive.djvu> [--node <path>] [--pages 1-5,8] [--printer <name>] [--paper A4] [--orientation auto|portrait|landscape] [--pages-per-sheet 1|2|4|6|9] [--copies N] [--keep-pdf <file>] [--json]\n"
+            + "             dvfolio print pages --list-printers [--paper-for <printer>] [--json]");
+    }
+
+    private int PrintPagesCommand(string[] args) {
+        ParsedArguments parsed = ParsedArguments.Parse(args);
+        bool json = parsed.Has("--json");
+        if (parsed.Has("--list-printers")) {
+            IArchivePrintService service = this._services.ArchivePrintService;
+            string? paperFor = parsed.GetValue("--paper-for");
+            if (!string.IsNullOrWhiteSpace(paperFor)) {
+                IReadOnlyList<PaperFormat> formats = service.ListPaperFormats(paperFor!.Trim());
+                if (json) {
+                    Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                        product = ProductName,
+                        printer = paperFor!.Trim(),
+                        papers = formats.Select(format => new {
+                            id = format.Id,
+                            name = format.Name,
+                            widthMm = format.WidthMm,
+                            heightMm = format.HeightMm,
+                        }).ToArray(),
+                    }, JsonOptions));
+                } else {
+                    foreach (PaperFormat format in formats) {
+                        Console.Out.WriteLine(format.Id + "\t" + format.Name + "\t"
+                            + PrintLayoutEngine.FormatSize(format.WidthMm, format.HeightMm));
+                    }
+                }
+                return 0;
+            }
+            IReadOnlyList<PrinterInfo> printers = service.ListPrinters();
+            PrinterInfo? defaultPrinter = service.GetDefaultPrinter();
+            if (json) {
+                Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                    product = ProductName,
+                    backend = service.Backend.Name,
+                    defaultPrinter = defaultPrinter?.Name,
+                    printers = printers.Select(printer => new {
+                        name = printer.Name,
+                        isDefault = printer.IsDefault
+                            || (defaultPrinter != null
+                                && string.Equals(printer.Name, defaultPrinter.Name, StringComparison.OrdinalIgnoreCase)),
+                    }).ToArray(),
+                }, JsonOptions));
+            } else {
+                foreach (PrinterInfo printer in printers) {
+                    bool isDefault = defaultPrinter != null
+                        && string.Equals(printer.Name, defaultPrinter.Name, StringComparison.OrdinalIgnoreCase);
+                    Console.Out.WriteLine((isDefault ? "* " : "  ") + printer.Name);
+                }
+            }
+            return 0;
+        }
+        if (parsed.Positionals.Count != 1) {
+            PrintPrintUsage();
+            return 2;
+        }
+        string archivePath = parsed.Positionals[0];
+        string? node = parsed.GetValue("--node");
+        bool hasPages = parsed.Has("--pages");
+        IReadOnlyList<int>? pageIndices = hasPages ? ParsePageSelection(parsed.GetValue("--pages")) : null;
+        if (!string.IsNullOrWhiteSpace(node) && hasPages) {
+            throw new ArgumentException("Нельзя одновременно указывать --pages и --node.");
+        }
+        ArchiveInfo archive = this._services.Inspector.Read(archivePath);
+        IReadOnlyList<int> resolved;
+        if (!string.IsNullOrWhiteSpace(node)) {
+            resolved = ArchivePageSelection.Resolve(
+                archive.Tree,
+                nodePaths: new[] { node!.Trim() });
+        } else if (hasPages) {
+            resolved = ArchivePageSelection.Resolve(
+                archive.Tree,
+                pageIndices: pageIndices);
+        } else {
+            resolved = ArchivePageSelection.Resolve(archive.Tree, allPages: true);
+        }
+        if (resolved.Count == 0) {
+            throw new InvalidOperationException("Нет страниц для печати.");
+        }
+        string? printerName = parsed.GetValue("--printer")?.Trim();
+        IArchivePrintService printService = this._services.ArchivePrintService;
+        PaperFormat? paper = null;
+        string? paperValue = parsed.GetValue("--paper");
+        if (!string.IsNullOrWhiteSpace(paperValue)) {
+            string requested = paperValue!.Trim();
+            if (PaperFormats.TryFind(requested, out PaperFormat standard)) {
+                paper = standard;
+            } else {
+                string lookupPrinter = !string.IsNullOrWhiteSpace(printerName)
+                    ? printerName!
+                    : printService.GetDefaultPrinter()?.Name ?? "";
+                paper = string.IsNullOrWhiteSpace(lookupPrinter)
+                    ? null
+                    : printService.ListPaperFormats(lookupPrinter)
+                        .FirstOrDefault(format => format.Matches(requested));
+                if (paper == null) {
+                    throw new ArgumentException("Формат бумаги не поддерживается: " + requested);
+                }
+            }
+        }
+        PrintOrientation orientation = (parsed.GetValue("--orientation") ?? "auto").Trim().ToLowerInvariant() switch {
+            "auto" => PrintOrientation.Auto,
+            "portrait" => PrintOrientation.Portrait,
+            "landscape" => PrintOrientation.Landscape,
+            string other => throw new ArgumentException(
+                "Некорректная ориентация: " + other + " (ожидается auto, portrait или landscape)."),
+        };
+        int pagesPerSheet = 1;
+        string? pagesPerSheetValue = parsed.GetValue("--pages-per-sheet");
+        if (!string.IsNullOrWhiteSpace(pagesPerSheetValue)
+            && (!int.TryParse(pagesPerSheetValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out pagesPerSheet)
+                || !PrintLayoutOptions.IsSupportedPagesPerSheet(pagesPerSheet))) {
+            throw new ArgumentException(
+                "Некорректное значение --pages-per-sheet: " + pagesPerSheetValue + " (ожидается 1, 2, 4, 6 или 9).");
+        }
+        int copies = 1;
+        string? copiesValue = parsed.GetValue("--copies");
+        if (!string.IsNullOrWhiteSpace(copiesValue)
+            && (!int.TryParse(copiesValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out copies)
+                || copies < ArchivePrintService.MinCopies
+                || copies > ArchivePrintService.MaxCopies)) {
+            throw new ArgumentException(
+                "Некорректное значение --copies: " + copiesValue + " (ожидается 1..99).");
+        }
+        using var cancellation = new ConsoleCancellation();
+        ArchivePrintResult result = printService.Print(
+            new ArchivePrintRequest {
+                ArchivePath = archivePath,
+                PageIndices = resolved,
+                PrinterName = string.IsNullOrWhiteSpace(printerName) ? null : printerName,
+                Paper = paper,
+                Orientation = orientation,
+                PagesPerSheet = pagesPerSheet,
+                Copies = copies,
+                KeepPdfPath = parsed.GetValue("--keep-pdf"),
+            },
+            cancellation.Token,
+            CreateProgress());
+        if (json) {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new {
+                product = ProductName,
+                archive = Path.GetFullPath(archivePath),
+                printer = result.PrinterName,
+                paper = result.Paper.Id,
+                paperName = result.Paper.Name,
+                orientation = result.Orientation.ToString().ToLowerInvariant(),
+                pagesPerSheet = result.PagesPerSheet,
+                copies,
+                pages = result.PageCount,
+                sheets = result.SheetCount,
+                jobId = result.JobId,
+                keptPdf = result.KeptPdfPath,
+            }, JsonOptions));
+        } else {
+            Console.Out.WriteLine("Напечатано: " + result.PageCount.ToString(CultureInfo.InvariantCulture)
+                + " стр. на " + result.SheetCount.ToString(CultureInfo.InvariantCulture)
+                + " листах на принтере " + result.PrinterName);
+            if (!string.IsNullOrWhiteSpace(result.JobId)) {
+                Console.Out.WriteLine("Задание: " + result.JobId);
+            }
+            if (!string.IsNullOrWhiteSpace(result.KeptPdfPath)) {
+                Console.Out.WriteLine("PDF: " + result.KeptPdfPath);
+            }
+        }
+        return 0;
     }
 
     private PrintJobTarget BuildPrintTarget(ParsedArguments parsed, bool allowExplicitFile) {
@@ -2678,7 +2821,40 @@ internal sealed partial class CliApplication {
         Console.Out.WriteLine("Извлечение страниц: " + (report.CanExtractPages ? "да" : "нет"));
         Console.Out.WriteLine("Native-сборка: " + (report.CanUseNativeComposition ? "да" : "нет"));
         this.PrintMountDoctor();
+        this.PrintSystemPrintDoctor();
         return 0;
+    }
+
+    private void PrintSystemPrintDoctor() {
+        IArchivePrintService service = this._services.ArchivePrintService;
+        Console.Out.WriteLine();
+        PrintStatus(
+            "print",
+            service.Backend.IsAvailable,
+            service.Backend.Name + ": "
+                + (string.IsNullOrWhiteSpace(service.Backend.AvailabilityDetail)
+                    ? "недоступно"
+                    : service.Backend.AvailabilityDetail!));
+        if (service.Backend.IsAvailable) {
+            try {
+                IReadOnlyList<PrinterInfo> printers = service.ListPrinters();
+                PrinterInfo? defaultPrinter = service.GetDefaultPrinter();
+                Console.Out.WriteLine("Принтеров: " + printers.Count.ToString(CultureInfo.InvariantCulture));
+                foreach (PrinterInfo printer in printers) {
+                    bool isDefault = defaultPrinter != null
+                        && string.Equals(printer.Name, defaultPrinter.Name, StringComparison.OrdinalIgnoreCase);
+                    Console.Out.WriteLine("  " + (isDefault ? "* " : "  ") + printer.Name);
+                }
+                if (defaultPrinter != null) {
+                    IReadOnlyList<PaperFormat> formats = service.ListPaperFormats(defaultPrinter.Name);
+                    Console.Out.WriteLine("Форматы бумаги (" + defaultPrinter.Name + "): "
+                        + string.Join(", ", formats.Select(format => format.Id)));
+                }
+            } catch (Exception exception) {
+                Console.Out.WriteLine("  " + exception.Message);
+            }
+        }
+        Console.Out.WriteLine("Каталог заданий печати: " + service.JobsRoot);
     }
 
     private void PrintMountDoctor() {
@@ -2981,6 +3157,8 @@ internal sealed partial class CliApplication {
         Console.Out.WriteLine("  dvfolio print convert <file.pdf> (--output <dir|file.djvu> | --archive <archive.djvu> [--at <folder>]) [--dpi N] [--ocr] [--profile auto] [--overwrite] [--json]");
         Console.Out.WriteLine("  dvfolio print watch (--output <dir> | --archive <archive.djvu> [--at <folder>]) [--inbox <dir>] [--dpi N] [--ocr] [--profile auto] [--keep-source] [--once] [--json]");
         Console.Out.WriteLine("  dvfolio print printer status|install|uninstall [--name \"SARAFF DjVuFolio\"] [--inbox <dir>] [--json]");
+        Console.Out.WriteLine("  dvfolio print pages <archive.djvu> [--node <path>] [--pages 1-5,8] [--printer <name>] [--paper A4] [--orientation auto|portrait|landscape] [--pages-per-sheet 1|2|4|6|9] [--copies N] [--keep-pdf <file>] [--json]");
+        Console.Out.WriteLine("  dvfolio print pages --list-printers [--paper-for <printer>] [--json]");
         Console.Out.WriteLine("  dvfolio mount <archive.djvu> [X: | <dir>] [--view djvu|original|rendered] [--format png|jpeg|tiff|bmp|webp] [--dpi N] [--mountpoint <X:|dir>] [--label <text>] [--cache <dir>] [--cache-limit <bytes>] [--writable --conflict error|replace --allow-delete] [--readonly] [--json]");
         Console.Out.WriteLine("  dvfolio unmount <X:|dir|archive.djvu> [--force] [--json]");
         Console.Out.WriteLine("  dvfolio mounts [--json]");
@@ -3042,6 +3220,7 @@ internal sealed partial class CliApplication {
             "--max-pages", "--output", "--add-to", "--dsm", "--host",
             "--pdf", "--password", "--lang", "--tessdata", "--app",
             "--inbox", "--archive", "--name",
+            "--printer", "--paper", "--paper-for", "--orientation", "--pages-per-sheet", "--copies", "--keep-pdf",
             "--view", "--mountpoint", "--label", "--cache", "--cache-limit", "--conflict",
             "--min-confidence", "--confidence", "--max",
             "--sort", "--merge-policy", "--jobs", "--temp", "--log",

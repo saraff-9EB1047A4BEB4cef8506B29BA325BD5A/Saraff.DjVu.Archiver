@@ -1,4 +1,4 @@
-using Saraff.DjVu.Archiver.App.ViewModels;
+﻿using Saraff.DjVu.Archiver.App.ViewModels;
 using Saraff.DjVu.Archiver.Archives;
 using Saraff.DjVu.Archiver.Composition;
 using Saraff.DjVu.Archiver.Compression;
@@ -41,6 +41,7 @@ internal static class AppServices {
                 GetRequired<ShellIntegrationOptions>(services),
                 GetRequired<IPrintJobProcessorFactory>(services),
                 GetRequired<IPrintInboxWorkerFactory>(services),
+                GetRequired<IArchivePrintService>(services),
                 GetRequired<MountService>(services)),
             ServiceLifetime.Singleton);
         container.Register<ArchiveSession>(
@@ -63,7 +64,8 @@ internal static class AppServices {
                 GetRequired<JobQueue>(services),
                 GetRequired<IPdfArchiveService>(services),
                 GetRequired<IArchiveInspector>(services),
-                GetRequired<IArchiveEditor>(services)),
+                GetRequired<IArchiveEditor>(services),
+                GetRequired<IArchivePrintService>(services)),
             ServiceLifetime.Scoped);
     }
 

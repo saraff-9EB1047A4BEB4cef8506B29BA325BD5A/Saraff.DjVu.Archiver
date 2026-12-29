@@ -24,7 +24,8 @@ src/
   Saraff.DjVu.Archiver.Core/               domain, tree, manifest, import, extraction
   Saraff.DjVu.Archiver.Composition/        DI composition (Saraff.IoC)
   Saraff.DjVu.Archiver.Pdf/                PDF import/export (PDFium, SkiaSharp)
-  Saraff.DjVu.Archiver.Printing/           virtual printer and print inbox
+  Saraff.DjVu.Archiver.Printing/           virtual printer, print inbox and outbound printing
+  Saraff.DjVu.Archiver.Printing.Windows/   WinSpool/GDI printing backend for Windows
   Saraff.DjVu.Archiver.Ocr/                OCR (Tesseract) and text layer
   Saraff.DjVu.Archiver.App/                Avalonia 11 UI
   Saraff.DjVu.Archiver.Cli/                CLI dvfolio
@@ -184,6 +185,32 @@ dvfolio print printer uninstall
   stored in `printing.json`;
 - failed jobs are moved to `PrintInbox\failed` with a matching `.error.txt`;
   successful jobs are deleted (or stored in `processed`).
+
+## Printing archive pages
+
+Print a selected page, a range (`1-5, 8`), selected nodes, or the whole archive
+to a system printer:
+
+```text
+dvfolio print pages archive.djvu --pages 1-5,8
+dvfolio print pages archive.djvu --node "Documents" --paper A4 --orientation auto --pages-per-sheet 2 --copies 2
+dvfolio print pages --list-printers
+dvfolio print pages --list-printers --paper-for "Microsoft Print to PDF"
+```
+
+- GUI: "Pages → Print…" (`Ctrl+P`), "Print…" in the "More" menu, tree/page
+  list context menus, and the full-screen viewer button; the dialog shows a
+  sheet preview;
+- choose printer, paper format, orientation (auto/portrait/landscape), pages
+  per sheet (1/2/4/6/9), and copies (1–99);
+- Windows uses a direct WinSpool/GDI backend (`net10.0-windows`); Linux uses
+  CUPS (`lp`, `lpstat`, `lpoptions`); missing printers/backends produce a clear
+  error, and `dvfolio doctor` reports printing availability;
+- GUI printing saves pending edits first; the archive itself is not modified;
+  temporary sheet PDFs are deleted after the job, `--keep-pdf <file>` keeps
+  the prepared PDF;
+- cancel stops preparation or printing between sheets; a job already sent to
+  the spooler is not recalled.
 
 ## Shell integration
 

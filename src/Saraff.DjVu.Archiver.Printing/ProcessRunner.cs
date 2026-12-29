@@ -13,8 +13,10 @@ internal static class ProcessRunner {
         string fileName,
         IReadOnlyList<string> arguments,
         int timeoutMilliseconds = 120000,
-        IReadOnlyDictionary<string, string>? environment = null) {
+        IReadOnlyDictionary<string, string>? environment = null,
+        CancellationToken cancellationToken = default) {
 
+        cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo {
             FileName = fileName,
             UseShellExecute = false,
@@ -34,7 +36,8 @@ internal static class ProcessRunner {
         }
         using Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start process: " + fileName);
-        using var deadline = new CancellationTokenSource(timeoutMilliseconds);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeoutMilliseconds);
         Task<string> stdout = ReadBoundedAsync(process.StandardOutput, deadline.Token);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, deadline.Token);
         try {
@@ -45,18 +48,25 @@ internal static class ProcessRunner {
                 stdout.GetAwaiter().GetResult(),
                 stderr.GetAwaiter().GetResult());
         } catch (OperationCanceledException) {
-            try {
-                if (!process.HasExited) {
-                    process.Kill(entireProcessTree: true);
-                }
-            } catch (InvalidOperationException) {
-            } catch (System.ComponentModel.Win32Exception) {
-            }
-            try {
-                process.WaitForExit(5000);
-            } catch (InvalidOperationException) {
+            KillProcess(process);
+            if (cancellationToken.IsCancellationRequested) {
+                throw new OperationCanceledException("Process canceled: " + fileName, cancellationToken);
             }
             throw new TimeoutException("Process timed out: " + fileName);
+        }
+    }
+
+    private static void KillProcess(Process process) {
+        try {
+            if (!process.HasExited) {
+                process.Kill(entireProcessTree: true);
+            }
+        } catch (InvalidOperationException) {
+        } catch (System.ComponentModel.Win32Exception) {
+        }
+        try {
+            process.WaitForExit(5000);
+        } catch (InvalidOperationException) {
         }
     }
 

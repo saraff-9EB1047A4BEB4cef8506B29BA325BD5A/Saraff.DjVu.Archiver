@@ -8,6 +8,9 @@ using Saraff.DjVu.Archiver.Mounting;
 using Saraff.DjVu.Archiver.Ocr;
 using Saraff.DjVu.Archiver.Pdf;
 using Saraff.DjVu.Archiver.Printing;
+#if WINDOWS
+using Saraff.DjVu.Archiver.Printing.Windows;
+#endif
 using Saraff.DjVu.Archiver.Scanning;
 using Saraff.DjVu.Archiver.Scanning.TwainX;
 using Saraff.DjVu.Archiver.VirtualFileSystem;
@@ -78,6 +81,19 @@ public static class ArchiverContainer {
                 GetRequired<IArchiveEditor>(services)),
             ServiceLifetime.Singleton);
         container.Register<IPrintInboxWorkerFactory, PrintInboxWorkerFactory>(ServiceLifetime.Singleton);
+#if WINDOWS
+        container.Register<ISystemPrintBackend, WinSpoolPrintBackend>(ServiceLifetime.Singleton);
+#else
+        container.Register<ISystemPrintBackend>(
+            services => OperatingSystem.IsWindows()
+                ? new UnavailablePrintBackend(
+                    "Windows-печать доступна в сборке net10.0-windows (WinSpool).")
+                : new LinuxCupsPrintBackend(),
+            ServiceLifetime.Singleton);
+#endif
+        container.Register<IArchivePrintService>(
+            services => new ArchivePrintService(GetRequired<ISystemPrintBackend>(services)),
+            ServiceLifetime.Singleton);
 
         container.Register<ShellIntegration>(
             services => ShellIntegration.CreateDefault(),

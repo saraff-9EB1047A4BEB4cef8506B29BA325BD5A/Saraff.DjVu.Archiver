@@ -27,6 +27,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     private readonly IPdfArchiveService _pdfService;
     private readonly IArchiveInspector _inspector;
     private readonly IArchiveEditor _editor;
+    private readonly IArchivePrintService _printService;
     private bool _disposed;
     private CancellationTokenSource? _previewCancellation;
     private CancellationTokenSource? _thumbnailCancellation;
@@ -43,13 +44,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
         JobQueue jobs,
         IPdfArchiveService pdfService,
         IArchiveInspector inspector,
-        IArchiveEditor editor) {
+        IArchiveEditor editor,
+        IArchivePrintService? printService = null) {
 
         this._session = session ?? throw new ArgumentNullException(nameof(session));
         this._jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         this._pdfService = pdfService ?? throw new ArgumentNullException(nameof(pdfService));
         this._inspector = inspector ?? throw new ArgumentNullException(nameof(inspector));
         this._editor = editor ?? throw new ArgumentNullException(nameof(editor));
+        this._printService = printService
+            ?? new ArchivePrintService(new UnavailablePrintBackend("Печать недоступна в этой сборке."));
         this.Status = Loc.T("Status.Initial");
         this._jobs.ActiveJobChanged += this.OnActiveJobChanged;
         this._jobs.QueueStateChanged += this.OnQueueStateChanged;
@@ -192,6 +196,78 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable 
     public IReadOnlyDictionary<string, string> ArchiveMetadata =>
         this._session.Info?.Metadata
         ?? new Dictionary<string, string>(StringComparer.Ordinal);
+
+    public IArchivePrintService ArchivePrintService => this._printService;
+
+    public Task<Bitmap?> RenderPrintPreviewPageAsync(
+        int pageIndex,
+        int maxSize,
+        CancellationToken cancellationToken = default) {
+        return this._session.RenderThumbnailAsync(pageIndex, maxSize, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<PrintLayoutPage>> ReadPrintLayoutPagesAsync(
+        IReadOnlyList<int> pageIndices,
+        CancellationToken cancellationToken = default) {
+
+        string archivePath = this._session.ArchivePath
+            ?? throw new InvalidOperationException("The archive is not open.");
+        return Task.Run(
+            () => PrintSheetPdfComposer.ReadLayoutPages(archivePath, pageIndices, cancellationToken),
+            cancellationToken);
+    }
+
+    public async Task<bool> SavePendingForPrintAsync() {
+        if (!this._session.HasArchive) {
+            this.Status = Loc.T("Status.OpenFirst");
+            return false;
+        }
+        if (!this._session.HasUnsavedChanges) {
+            return true;
+        }
+        return await this.RunAsync(Loc.T("Progress.Stage.Save"), "Save", async (cancellationToken, progress) => {
+            await this.SavePendingIfDirtyAsync(cancellationToken, progress).ConfigureAwait(true);
+            this.Rebuild();
+            this.NotifyEditState();
+            this.Status = Loc.F("Status.Saved", this._session.ArchivePath ?? "");
+        });
+    }
+
+    public async Task<bool> PrintAsync(
+        ArchivePrintRequest request,
+        CancellationToken cancellationToken = default) {
+
+        if (!this._session.HasArchive) {
+            this.Status = Loc.T("Status.OpenFirst");
+            return false;
+        }
+        if (request == null) {
+            throw new ArgumentNullException(nameof(request));
+        }
+        string archive = this._session.ArchivePath!;
+        var effectiveRequest = new ArchivePrintRequest {
+            ArchivePath = archive,
+            PageIndices = request.PageIndices,
+            PrinterName = request.PrinterName,
+            Paper = request.Paper,
+            Orientation = request.Orientation,
+            PagesPerSheet = request.PagesPerSheet,
+            Copies = request.Copies,
+            Title = request.Title,
+            KeepPdfPath = request.KeepPdfPath,
+        };
+        return await this.RunAsync(Loc.T("Status.Printing"), "Print", async (operationToken, progress) => {
+            await this.SavePendingIfDirtyAsync(operationToken, progress);
+            ArchivePrintResult result = await Task.Run(
+                () => this._printService.Print(effectiveRequest, operationToken, progress),
+                operationToken).ConfigureAwait(true);
+            this.Status = Loc.F(
+                "Status.PrintDone",
+                result.PageCount,
+                result.SheetCount,
+                result.PrinterName);
+        }, cancellationToken);
+    }
 
     public void ApplySettings(AppSettings settings) {
         this._session.CreationSettings = new ArchiveCreationSettings(
